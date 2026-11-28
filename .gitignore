@@ -1,0 +1,9 @@
+# 저작권이 있는 시험용 원고 — 절대 커밋하지 않는다
+samples/
+
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.pyc
