@@ -16,6 +16,11 @@ Box = tuple[float, float, float, float]
 
 # 0단계 검증 3: text_free는 잡음이 많아 기준을 높인다
 MIN_SCORE = {"bubble_text": 0.35, "free_text": 0.5}
+# 확실한 말풍선 안의 글자는 기준을 낮춘다: 모델이 같은 상자를 두 클래스로 반씩 나눠 보는 경우가 있다
+# (예: 작은 「ん〜」이 text_bubble 0.33 + text_free 0.33). 오검출은 AI가 "글자 아님"으로 거른다.
+MIN_SCORE_IN_BUBBLE = 0.25
+MIN_BUBBLE_SCORE = 0.4
+DETECTOR_FLOOR = min(MIN_SCORE_IN_BUBBLE, *MIN_SCORE.values())
 DUPLICATE_OVERLAP = 0.7  # 작은 상자의 70% 이상이 겹치면 같은 영역으로 본다
 
 
@@ -77,11 +82,16 @@ def select_text_regions(dets: list[tuple[int, float, Box]], height: int, rtl: bo
     """감지 결과 → 텍스트 영역: 점수 기준, 중복 제거, 담은 말풍선 연결, 읽는 순서."""
     from .models import Detector
 
-    bubbles = [b for lab, _, b in dets if lab == Detector.BUBBLE]
+    bubbles = [b for lab, s, b in dets if lab == Detector.BUBBLE and s >= MIN_BUBBLE_SCORE]
+
+    def in_bubble(b: Box) -> bool:
+        cx, cy = _center(b)
+        return any(x0 <= cx <= x1 and y0 <= cy <= y1 for x0, y0, x1, y1 in bubbles)
+
     cands = []
     for lab, s, b in dets:
         kind = {Detector.TEXT_BUBBLE: "bubble_text", Detector.TEXT_FREE: "free_text"}.get(lab)
-        if kind and s >= MIN_SCORE[kind]:
+        if kind and s >= (MIN_SCORE_IN_BUBBLE if in_bubble(b) else MIN_SCORE[kind]):
             cands.append(DetectedRegion(b, kind, s, None))
     kept: list[DetectedRegion] = []
     for r in sorted(cands, key=lambda r: -r.score):
@@ -115,7 +125,7 @@ class Vision:
 
     def find_text(self, img: np.ndarray) -> list[DetectedRegion]:
         h, w = img.shape[:2]
-        regions = select_text_regions(self.detector(img), h, rtl=self.source_lang == "ja")
+        regions = select_text_regions(self.detector(img, DETECTOR_FLOOR), h, rtl=self.source_lang == "ja")
         for r in regions:
             x0, y0, x1, y1 = pad_box(r.box, w, h, 0.06)
             r.ocr_text = self.recognizer(img[y0:y1, x0:x1])

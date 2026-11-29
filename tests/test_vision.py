@@ -16,6 +16,13 @@ def test_score_thresholds_differ_by_kind():
     assert [(r.kind_hint, r.score) for r in got] == [("bubble_text", 0.40), ("free_text", 0.55)]
 
 
+def test_weak_text_inside_a_confident_bubble_is_kept():
+    dets = [(B, 0.49, (70, 1588, 266, 1898)), (TB, 0.33, (132, 1691, 207, 1808)), (TF, 0.33, (132, 1691, 207, 1808)),
+            (TB, 0.33, (500, 500, 560, 600))]  # 말풍선 밖의 약한 후보는 버림
+    got = select_text_regions(dets, height=3500, rtl=True)
+    assert [(r.box, r.bubble_box) for r in got] == [((132, 1691, 207, 1808), (70, 1588, 266, 1898))]
+
+
 def test_duplicate_detection_keeps_higher_score():
     dets = [(TB, 0.6, (10, 10, 50, 90)), (TB, 0.9, (12, 12, 48, 88)), (TB, 0.8, (200, 10, 240, 90))]
     got = select_text_regions(dets, height=300, rtl=True)
