@@ -15,7 +15,7 @@
 
 ## 개발
 
-필요한 것: Python 3.12 이상과 [uv](https://docs.astral.sh/uv/), Node 20 이상
+필요한 것: [uv](https://docs.astral.sh/uv/)(Python 3.13은 uv가 알아서 받는다), Node 22 이상
 
 ```sh
 uv sync                      # 엔진 의존성
@@ -27,6 +27,7 @@ uv run kotonoha --dev        # 엔진(8765) + 앱 창
 
 uv run pytest                # 테스트
 uv run kotonoha --self-test  # 창 없이 엔진만 확인
+uv run kotonoha --self-test-ui  # 창을 띄워 화면까지 확인하고 닫음
 ```
 
 배포 빌드는 [packaging/README.md](packaging/README.md)를 본다.

@@ -14,7 +14,7 @@ export default function App() {
       <header className="glass bar">
         <span className="wordmark">言の葉 Kotonoha</span>
       </header>
-      <section className="glass card">
+      <section className="glass card" data-engine={health ? "ok" : error ? "error" : "pending"}>
         <h1>엔진 연결</h1>
         {health && (
           <p className="ok">
