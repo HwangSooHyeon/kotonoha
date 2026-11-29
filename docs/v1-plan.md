@@ -178,6 +178,12 @@ cleaning(region_id, method, mask_asset)
 job(id, bundle_id, target_lang, spec, stage, checkpoint, status)
 ```
 
+M2에서 실제로 만든 스키마는 [`src/kotonoha/library.py`](../src/kotonoha/library.py)에 있다. 위 요약과 다른 점은 다음과 같다.
+
+- 체크포인트는 따로 두지 않고 단계별 결과 행이 곧 체크포인트다: 캔버스의 `detected_at`, 작업의 `bible_version`, `job_canvas`의 `translated_at`·`rendered_at`, 작업의 `exported_at`.
+- 감지 결과(`region`)는 묶음에 속해 번역 작업끼리 같이 쓰고, 번역 결과(`translation`)는 작업에 속한다. 같은 묶음을 다시 번역하면 감지는 건너뛴다.
+- 설정집은 아직 (작품, 번역 언어)별 버전 JSON 하나다. 등장인물·호칭 관계 표로 나누는 일은 설정집 화면과 함께 M4에서 한다.
+
 ## 4. 마일스톤
 
 모든 마일스톤은 "끝까지 동작하는 세로 조각"으로 만든다. **완료 기준**을 통과해야 다음으로 간다.

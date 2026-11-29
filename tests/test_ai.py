@@ -15,48 +15,14 @@ from kotonoha.ai import (
     Translator,
 )
 from kotonoha.ai.claude_cli import parse_stream
-from kotonoha.ai.provider import AuthRequired, BadOutput, Completion, LimitReached, Refused, Transient
+from kotonoha.ai.provider import AuthRequired, BadOutput, LimitReached, Refused, Transient
 
-
-class FakeProvider:
-    """미리 정한 응답(dict 또는 예외)을 차례로 돌려주고, 받은 요청을 기록한다."""
-
-    def __init__(self, *responses):
-        self.responses = list(responses)
-        self.requests = []
-
-    def complete(self, system, content, schema, model, effort):
-        self.requests.append({"system": system, "content": content, "model": model})
-        r = self.responses.pop(0)
-        if isinstance(r, Exception):
-            raise r
-        return Completion(r, model)
-
-
-def region(id_, **kw):
-    base = {
-        "id": id_,
-        "is_text": True,
-        "reading_order": id_,
-        "kind": "dialogue",
-        "tone": "normal",
-        "speaker": "mayu",
-        "speaker_confidence": "high",
-        "addressee": "ani",
-        "source_text": f"src{id_}",
-        "translation": f"번역 {id_}",
-        "memo": "",
-    }
-    return base | kw
+from .fakes import FakeProvider, region, texts
 
 
 def page(n=1, ids=(1, 2, 3)):
     regs = [RegionInput(i, (10.0 * i, 10, 10.0 * i + 8, 40), "bubble_text", f"ocr{i}", 12) for i in ids]
     return PageInput(n, np.full((200, 150, 3), 255, np.uint8), regs)
-
-
-def texts(req):
-    return "\n".join(b["text"] for b in req["content"] if b["type"] == "text")
 
 
 def test_missing_ids_are_requested_again_and_merged():
@@ -129,6 +95,23 @@ def test_analysis_sends_a_sample_of_images_but_all_ocr_text():
     content = fake.requests[0]["content"]
     assert sum(b["type"] == "image" for b in content) == ANALYSIS_MAX_IMAGES
     assert all(f"ocr{n}" in texts(fake.requests[0]) for n in range(1, 41))
+
+
+def test_analysis_sends_images_only_for_pages_that_have_one():
+    """작업 실행기는 견본 페이지만 읽어서 넘긴다 (원고 수백 장을 메모리에 들고 있지 않도록)."""
+    pages = [page(n, ids=(n,)) for n in range(1, 6)]
+    for p in pages[1:4]:
+        p.image = None
+    fake = FakeProvider({"summary": "", "characters": []})
+    Translator(fake, "ja", "ko").analyze(pages)
+    assert sum(b["type"] == "image" for b in fake.requests[0]["content"]) == 2
+    assert all(f"ocr{n}" in texts(fake.requests[0]) for n in range(1, 6))
+
+
+def test_broken_output_twice_leaves_page_untranslated_instead_of_failing():
+    fake = FakeProvider(BadOutput("x"), BadOutput("y"))
+    res = Translator(fake, "ja", "ko").translate_page(page(), {})
+    assert all(FLAG_UNTRANSLATED in r.flags and r.source_text == f"ocr{i}" for i, r in res.regions.items())
 
 
 def test_previous_page_translations_are_sent_for_flow():

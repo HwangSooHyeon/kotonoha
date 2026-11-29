@@ -1,0 +1,132 @@
+"""작품 저장소: 스키마, 대기열 규칙, 상태 바꾸기, 실행기 잠금, 감지 결과 저장."""
+
+import numpy as np
+import pytest
+
+from kotonoha.library import (
+    CANCELLED,
+    DONE,
+    PAUSED,
+    QUEUED,
+    RUNNING,
+    SCHEMA_VERSION,
+    WAITING,
+    JobSpec,
+    Library,
+    RunnerBusy,
+)
+from kotonoha.vision import DetectedRegion, GlyphMask
+
+from .fakes import make_bundle
+
+
+@pytest.fixture
+def lib(tmp_path):
+    lib = Library(tmp_path / "lib")
+    yield lib
+    lib.close()
+
+
+def job_for(lib, tmp_path, name, work=None, volume=None):
+    root, _ = make_bundle(tmp_path / name)
+    b = lib.add_bundle(root, work_title=work, volume=volume)
+    return lib.create_job(b.id, JobSpec(), tmp_path / f"{name} [ko]")
+
+
+def test_schema_is_created_once_and_reopens(tmp_path):
+    a = Library(tmp_path / "lib")
+    root, _ = make_bundle(tmp_path / "vol")
+    b = a.add_bundle(root)
+    a.close()
+    again = Library(tmp_path / "lib")
+    assert again._one("PRAGMA user_version")[0] == SCHEMA_VERSION
+    assert again.add_bundle(root).id == b.id  # 같은 경로 → 같은 묶음
+    assert [str(c.rel_path) for c in again.canvases(b.id)] == ["1.png", "2.png", "3.png"]
+    assert again.work(b.work_id).title == "vol"
+    again.close()
+
+
+def test_queue_runs_one_work_in_volume_order(lib, tmp_path):
+    a2 = job_for(lib, tmp_path, "a2", work="A", volume=2)
+    b1 = job_for(lib, tmp_path, "b1", work="B", volume=1)
+    a1 = job_for(lib, tmp_path, "a1", work="A", volume=1)
+    order = []
+    while nxt := lib.next_job(0):
+        order.append(nxt[1].id)
+        lib.claim(nxt[1].id)
+        lib.finish(nxt[1].id)
+    assert order == [a1.id, a2.id, b1.id]  # 먼저 넣은 작품 A를 권수 순서로, 그다음 B
+
+
+def test_job_waiting_for_limit_blocks_the_queue_until_reset(lib, tmp_path):
+    first = job_for(lib, tmp_path, "x")
+    job_for(lib, tmp_path, "y")
+    lib.claim(first.id)
+    lib.wait(first.id, 500.0, "limit")
+    assert lib.next_job(100.0) == ("wait", lib.job(first.id))  # 한도는 계정 전체: 다른 작업도 시작하지 않는다
+    what, job = lib.next_job(500.0)
+    assert (what, job.id) == ("run", first.id) and lib.claim(first.id)
+
+
+def test_status_changes_are_conditional(lib, tmp_path):
+    j = job_for(lib, tmp_path, "x")
+    assert lib.pause(j.id) and lib.job(j.id).status == PAUSED
+    assert not lib.claim(j.id)  # 멈춘 작업은 실행기가 가져가지 않는다
+    assert not lib.finish(j.id)  # 다른 곳에서 멈췄으면 "끝남"으로 덮어쓰지 않는다
+    assert lib.resume(j.id) and lib.job(j.id).status == QUEUED
+    assert lib.claim(j.id) and lib.job(j.id).status == RUNNING
+    assert lib.cancel(j.id) and lib.job(j.id).status == CANCELLED
+    assert not lib.resume(j.id)
+
+
+def test_runner_lock_is_exclusive_and_recovers_jobs_left_running(lib, tmp_path):
+    j = job_for(lib, tmp_path, "x")
+    lib.claim(j.id)  # 실행기가 이 상태로 죽었다고 치자
+    other = Library(lib.root)
+    with lib.runner_lock():
+        assert lib.job(j.id).status == QUEUED  # 잠금을 잡으면 "실행 중"을 되돌린다
+        lib.claim(j.id)
+        with pytest.raises(RunnerBusy), other.runner_lock():
+            pass
+        other.try_recover()  # 실행기가 살아 있으면 건드리지 않는다
+        assert lib.job(j.id).status == RUNNING
+    other.try_recover()
+    assert other.job(j.id).status == QUEUED
+    other.close()
+
+
+def test_detection_round_trip_keeps_glyph_mask(lib, tmp_path):
+    root, _ = make_bundle(tmp_path / "vol")
+    b = lib.add_bundle(root)
+    c = lib.canvases(b.id)[0]
+    mask = np.zeros((20, 30), bool)
+    mask[5:15, 3:27] = True
+    det = DetectedRegion((10.0, 20.0, 40.0, 40.0), "bubble_text", 0.8, (0.0, 0.0, 100.0, 100.0), "あ", GlyphMask(7, 18, mask))
+    lib.save_detection(c.id, "abc", (600, 800), [det, DetectedRegion((1.0, 2.0, 3.0, 4.0), "free_text", 0.6, None, "い")])
+    regs = lib.regions(c.id)
+    assert [r.tag for r in regs] == [1, 2]
+    back = lib.detected(regs[0])
+    assert back.box == det.box and back.bubble_box == det.bubble_box and back.ocr_text == "あ"
+    assert (back.glyph.x, back.glyph.y) == (7, 18) and np.array_equal(back.glyph.mask, mask)
+    assert lib.detected(regs[1]).glyph is None
+    assert lib.canvases(b.id)[0].detected and lib.canvases(b.id)[0].size == (600, 800)
+
+
+def test_files_are_content_addressed(lib):
+    k1 = lib.put_file(b"hello", ".bin")
+    assert lib.put_file(b"hello", ".bin") == k1 and lib.read_file(k1) == b"hello"
+    assert lib.put_file(b"other", ".bin") != k1
+
+
+def test_unknown_job_is_a_key_error(lib):
+    with pytest.raises(KeyError):
+        lib.job(999)
+
+
+def test_done_is_terminal(lib, tmp_path):
+    j = job_for(lib, tmp_path, "x")
+    lib.claim(j.id)
+    assert lib.finish(j.id) and lib.job(j.id).status == DONE
+    assert not lib.pause(j.id) and not lib.cancel(j.id) and not lib.resume(j.id)
+    assert lib.unfinished_job(j.bundle_id, "ko") is None
+    assert WAITING not in {x.status for x in lib.jobs()}

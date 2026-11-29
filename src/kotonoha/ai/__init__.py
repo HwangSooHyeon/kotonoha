@@ -66,7 +66,7 @@ class RegionInput:
 @dataclass
 class PageInput:
     number: int  # 묶음 안의 페이지 번호 (1부터)
-    image: np.ndarray
+    image: np.ndarray | None  # 작품 분석에서는 견본으로 보낼 페이지만 있다 (analysis_sample)
     regions: list[RegionInput]
 
 
@@ -104,11 +104,16 @@ class PageTranslation:
     calls: list[Completion] = field(default_factory=list)
 
 
-def encode_image(img: np.ndarray, max_edge: int) -> Block:
+def shrink(img: np.ndarray, max_edge: int) -> np.ndarray:
     im = Image.fromarray(img)
     s = min(1.0, max_edge / max(im.size))
     if s < 1:
         im = im.resize((round(im.size[0] * s), round(im.size[1] * s)), Image.LANCZOS)
+    return np.array(im)
+
+
+def encode_image(img: np.ndarray, max_edge: int) -> Block:
+    im = Image.fromarray(shrink(img, max_edge))
     buf = io.BytesIO()
     im.save(buf, "JPEG", quality=90)
     data = base64.b64encode(buf.getvalue()).decode()
@@ -145,11 +150,15 @@ def region_lines(page: PageInput) -> str:
     return "\n".join(out)
 
 
+def analysis_sample(n_pages: int, n: int = ANALYSIS_MAX_IMAGES) -> list[int]:
+    """작품 분석에 이미지를 보낼 페이지(0부터). 묶음 전체에 고르게 퍼뜨린다."""
+    if n_pages <= n:
+        return list(range(n_pages))
+    return sorted({round(i * (n_pages - 1) / (n - 1)) for i in range(n)})
+
+
 def _sample(pages: list[PageInput], n: int) -> list[PageInput]:
-    if len(pages) <= n:
-        return pages
-    idx = sorted({round(i * (len(pages) - 1) / (n - 1)) for i in range(n)})
-    return [pages[i] for i in idx]
+    return [pages[i] for i in analysis_sample(len(pages), n)]
 
 
 class Translator:
@@ -192,10 +201,11 @@ class Translator:
 
     # ---------- 작품 분석 ----------
     def analyze(self, pages: list[PageInput]) -> dict:
+        """이미지가 있는 페이지 가운데 견본만 이미지로 보내고, 인식 결과 글자는 전부 보낸다."""
         content: list[Block] = [
             {"type": "text", "text": "Pages in order. Images are a sample; OCR text covers every page."}
         ]
-        shown = {p.number for p in _sample(pages, ANALYSIS_MAX_IMAGES)}
+        shown = {p.number for p in _sample([p for p in pages if p.image is not None], ANALYSIS_MAX_IMAGES)}
         for p in pages:
             content.append({"type": "text", "text": f"Page {p.number}:"})
             if p.number in shown:
@@ -219,6 +229,8 @@ class Translator:
             )
         except Refused:
             return self._text_only(page, bible)
+        except BadOutput:  # 다시 받아도 형식이 깨짐 → 원문 유지, 번역되지 않음 표시 (product-decisions "오류와 한도")
+            return PageTranslation({r.id: _untranslated(r) for r in page.regions})
         result.calls.append(out)
         self._merge(result, out.output, page, known)
         if missing := [r for r in page.regions if r.id not in result.regions]:
@@ -232,7 +244,7 @@ class Translator:
                 )
                 result.calls.append(out)
                 self._merge(result, out.output, page, {r.id for r in missing}, with_missing=False)
-            except Refused:
+            except (Refused, BadOutput):
                 pass
         for r in page.regions:
             if r.id not in result.regions:
@@ -294,7 +306,7 @@ class Translator:
             self._merge(result, out.output, page, {r.id for r in page.regions}, with_missing=False)
             for r in result.regions.values():
                 r.flags.append(FLAG_TEXT_ONLY)
-        except Refused:
+        except (Refused, BadOutput):
             pass
         for r in page.regions:
             if r.id not in result.regions:

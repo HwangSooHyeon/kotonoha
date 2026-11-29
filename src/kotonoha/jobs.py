@@ -1,0 +1,277 @@
+"""번역 작업 실행기 (v1-plan 2.8).
+
+    job, _ = enqueue(lib, Path("원고.zip"), JobSpec())
+    Runner(lib, ClaudeCodeCLI()).run()                 # 대기열이 빌 때까지 (명령줄)
+    lib.pause(job.id) / lib.resume(job.id) / lib.cancel(job.id)   # 어느 프로세스에서든
+
+숨기는 것:
+- 대기열 규칙 (Library.next_job): 한 번에 하나, 같은 작품은 권수 순서
+- 단계별 체크포인트에서 이어서 하기 (JobPipeline)
+- 일시정지·취소: 단계 사이마다 저장소의 상태를 다시 읽는다. 진행 중인 단계는 끝까지 한다
+- 사용 한도: 풀리는 시각까지 기다렸다가 자동 재개(끄면 일시정지). 한도는 계정 전체라 다른 작업도 기다린다
+- 일시적 오류가 재시도 뒤에도 이어지면 잠시 뒤 다시
+- 로그인 필요: 작업을 멈추고 실행기도 멈춘다 (다른 작업도 같은 이유로 실패하므로)
+- 작업 중 잠자기 방지
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+import traceback
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .ai.provider import AuthRequired, LimitReached, Provider, Transient
+from .cleaning import Inpaint, lazy_lama
+from .export import default_output
+from .library import CANCELLED, FAILED, PAUSED, RUNNING, WAITING, Job, JobSpec, Library
+from .pipeline import JobPipeline, SourceChanged
+from .power import KeepAwake
+from .typesetting import FontBook
+
+LIMIT_MARGIN = 60.0  # 한도가 풀린다는 시각에서 조금 더 기다린다
+LIMIT_UNKNOWN_WAIT = 30 * 60.0  # 풀리는 시각을 모르면 이만큼 뒤에 다시 해 본다
+TRANSIENT_WAIT = 5 * 60.0
+IDLE_POLL = 2.0
+WAIT_CHUNK = 30.0  # 기다리는 동안에도 이 간격으로 저장소를 다시 본다 (다른 곳에서 재개·취소했을 수 있다)
+
+
+@dataclass(frozen=True)
+class JobEvent:
+    job_id: int
+    kind: str  # status | progress | note
+    status: str = ""
+    stage: str = ""  # progress: detect | analyze | translate | render | export
+    index: int = 0
+    total: int = 0
+    label: str = ""
+    message: str = ""  # status: 멈춘 이유나 오류 / note: 알림
+    resume_at: float | None = None
+    at: float = field(default_factory=time.time)
+
+
+class EventBus:
+    """진행 상황 알림. 명령줄은 출력하고, 화면(M3)은 SSE로 내보낸다."""
+
+    def __init__(self) -> None:
+        self._subs: list[Callable[[JobEvent], None]] = []
+        self._lock = threading.Lock()
+
+    def subscribe(self, fn: Callable[[JobEvent], None]) -> Callable[[], None]:
+        with self._lock:
+            self._subs.append(fn)
+        return lambda: self._remove(fn)
+
+    def _remove(self, fn) -> None:
+        with self._lock:
+            if fn in self._subs:
+                self._subs.remove(fn)
+
+    def publish(self, ev: JobEvent) -> None:
+        with self._lock:
+            subs = list(self._subs)
+        for fn in subs:
+            try:
+                fn(ev)
+            except Exception:  # noqa: BLE001 — 듣는 쪽의 오류가 작업을 멈추게 하지 않는다
+                traceback.print_exc()
+
+
+def enqueue(
+    lib: Library,
+    source: Path,
+    spec: JobSpec,
+    *,
+    out: Path | None = None,
+    work_title: str | None = None,
+    volume: float | None = None,
+    source_lang: str = "ja",
+) -> tuple[Job, bool]:
+    """묶음을 저장소에 넣고 번역 작업을 대기열에 넣는다.
+
+    같은 묶음·번역 언어의 끝나지 않은 작업이 있으면 그것을 이어서 한다(멈춘 작업이면 다시 대기열로).
+    반환: (작업, 새로 만들었는가)
+    """
+    b = lib.add_bundle(source, work_title, volume, source_lang)
+    if job := lib.unfinished_job(b.id, spec.target):
+        if job.status in (PAUSED, FAILED):
+            lib.resume(job.id)
+        return lib.job(job.id), False
+    if out is not None:
+        out = Path(out).resolve()
+        if out.exists() or lib.output_taken(out):
+            raise ValueError(f"출력 위치가 이미 있습니다: {out}")
+    else:
+        out = _unique(lib, default_output(b, spec.target), is_file=b.kind != "folder")
+    return lib.create_job(b.id, spec, out), True
+
+
+def _unique(lib: Library, path: Path, is_file: bool) -> Path:
+    """원본 옆 `<이름> [ko]`가 이미 있으면 `<이름> [ko] (2)` (이전 결과나 사용자 파일을 덮어쓰지 않는다)."""
+    stem, suffix = (path.stem, path.suffix) if is_file else (path.name, "")
+    n = 1
+    cand = path
+    while cand.exists() or lib.output_taken(cand):
+        n += 1
+        cand = path.with_name(f"{stem} ({n}){suffix}")
+    return cand
+
+
+class Runner:
+    def __init__(
+        self,
+        lib: Library,
+        provider: Provider,
+        *,
+        vision: Callable[[str], object] | None = None,
+        fonts: Callable[[], FontBook] | None = None,
+        inpaint: Inpaint | None = None,
+        events: EventBus | None = None,
+        auto_resume: bool = True,
+        clock: Callable[[], float] = time.time,
+        sleep: Callable[[float], None] | None = None,
+    ):
+        self.lib, self.provider = lib, provider
+        self.events = events or EventBus()
+        self.auto_resume = auto_resume
+        self.clock = clock
+        self._vision_factory = vision or _default_vision
+        self._fonts_factory = fonts or FontBook.korean
+        self._visions: dict[str, object] = {}
+        self._fonts: FontBook | None = None
+        self.inpaint = inpaint or lazy_lama()
+        self._stop = threading.Event()
+        self._wake = threading.Event()
+        self._sleep = sleep or self._wait
+        self.awake = KeepAwake()
+        self._announced: tuple[int, float | None] | None = None
+
+    # ---------- 바깥에서 ----------
+    def stop(self) -> None:
+        """지금 단계가 끝나면 멈춘다. 돌던 작업은 대기열로 돌아간다."""
+        self._stop.set()
+        self._wake.set()
+
+    def wake(self) -> None:
+        """기다리는 중이면 바로 저장소를 다시 본다 (화면에서 재개·취소했을 때)."""
+        self._wake.set()
+
+    def run(self, until_idle: bool = True, wait_for_limit: bool = True) -> str:
+        """대기열을 처리한다. 반환: idle(할 일 없음) | stopped | auth(로그인 필요) | limit(기다리지 않기로 함)
+
+        until_idle=False면 새 작업을 기다리며 계속 돈다(앱). 다른 실행기가 돌고 있으면 RunnerBusy.
+        """
+        with self.lib.runner_lock():
+            try:
+                return self._loop(until_idle, wait_for_limit)
+            finally:
+                self.awake.release()
+
+    # ---------- 안에서 ----------
+    def _wait(self, seconds: float) -> None:
+        self._wake.wait(max(0.0, seconds))
+        self._wake.clear()
+
+    def _emit(self, ev: JobEvent) -> None:
+        self.events.publish(ev)
+
+    def _emit_status(self, job_id: int) -> None:
+        j = self.lib.job(job_id)
+        self._emit(JobEvent(job_id, "status", j.status, message=j.error or j.pause_reason, resume_at=j.resume_at))
+
+    def _loop(self, until_idle: bool, wait_for_limit: bool) -> str:
+        while not self._stop.is_set():
+            nxt = self.lib.next_job(self.clock())
+            if nxt is None:
+                self.awake.release()
+                if until_idle:
+                    return "idle"
+                self._sleep(IDLE_POLL)
+                continue
+            what, job = nxt
+            self.awake.hold()
+            if what == "wait":
+                if self._announced != (job.id, job.resume_at):
+                    self._announced = (job.id, job.resume_at)
+                    self._emit_status(job.id)
+                if not wait_for_limit:
+                    return "limit"
+                self._sleep(min(WAIT_CHUNK, job.resume_at - self.clock()))
+                continue
+            if not self.lib.claim(job.id):
+                continue
+            self._emit_status(job.id)
+            if self._run_job(job.id) == "auth":
+                return "auth"
+        return "stopped"
+
+    def _vision(self, lang: str):
+        if lang not in self._visions:
+            self._visions[lang] = self._vision_factory(lang)
+        return self._visions[lang]
+
+    def _fonts_book(self) -> FontBook:
+        if self._fonts is None:
+            self._fonts = self._fonts_factory()
+        return self._fonts
+
+    def _run_job(self, job_id: int) -> str | None:
+        def note(msg: str) -> None:
+            self._emit(JobEvent(job_id, "note", message=msg))
+
+        result = None
+        try:
+            pipe = JobPipeline(self.lib, job_id, self.provider, self._vision, self._fonts_book, self.inpaint, note)
+            while True:
+                if self.lib.job(job_id).status != RUNNING:  # 다른 곳에서 일시정지·취소
+                    break
+                if self._stop.is_set():
+                    self.lib.requeue(job_id)
+                    break
+                step = pipe.next_step()
+                if step is None:
+                    self.lib.finish(job_id)
+                    break
+                self._emit(JobEvent(job_id, "progress", RUNNING, step.stage, step.index, step.total, step.label))
+                step.run()
+        except LimitReached as e:
+            until = self._limit_until(e.reset_at)
+            if self.auto_resume:
+                self.lib.wait(job_id, until, "limit")
+            else:
+                self.lib.pause(job_id, "limit")
+        except AuthRequired as e:
+            self.lib.pause(job_id, "auth")
+            note(f"Claude Code 로그인이 필요합니다: {e}")
+            result = "auth"
+        except Transient as e:
+            self.lib.wait(job_id, self.clock() + TRANSIENT_WAIT, "transient")
+            note(f"일시적 오류가 이어집니다: {e}")
+        except SourceChanged as e:
+            self.lib.fail(job_id, str(e))
+        except Exception as e:  # noqa: BLE001 — 버그도 작업 하나만 실패로 두고 실행기는 계속 돈다
+            self.lib.fail(job_id, f"{type(e).__name__}: {e}")
+            note(traceback.format_exc())
+        finally:
+            j = self.lib.job(job_id)
+            if j.status == CANCELLED:
+                self.lib.clear_staging(job_id)
+            self._announced = (job_id, j.resume_at) if j.status == WAITING else None
+            self._emit_status(job_id)
+        return result
+
+    def _limit_until(self, reset_at: float | None) -> float:
+        now = self.clock()
+        if reset_at is None:
+            return now + LIMIT_UNKNOWN_WAIT
+        if reset_at > 1e12:  # 밀리초로 온 경우
+            reset_at /= 1000
+        return max(reset_at, now) + LIMIT_MARGIN
+
+
+def _default_vision(lang: str):
+    from .vision import Vision
+
+    return Vision(lang)

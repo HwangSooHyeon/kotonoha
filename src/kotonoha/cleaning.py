@@ -203,3 +203,15 @@ class Lama:
         out = self.s.run(None, {"image": x.transpose(2, 0, 1)[None], "mask": mk[None, None]})[0][0]
         out = np.clip(out.transpose(1, 2, 0) * 255 + 0.5, 0, 255).astype(np.uint8)
         return out[:h, :w]
+
+
+def lazy_lama() -> Inpaint:
+    """처음 쓸 때 한 번만 LaMa를 띄운다 (모델을 읽는 데 시간이 걸리고, 단색 채우기만 하는 페이지도 많다)."""
+    holder: list[Lama] = []
+
+    def inpaint(crop: np.ndarray, mask: np.ndarray) -> np.ndarray:
+        if not holder:
+            holder.append(Lama())
+        return holder[0](crop, mask)
+
+    return inpaint

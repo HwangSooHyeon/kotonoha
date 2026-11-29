@@ -10,6 +10,7 @@ from __future__ import annotations
 import shutil
 import tempfile
 import zipfile
+from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 
 from .canvas import OutputImage
@@ -23,15 +24,19 @@ def default_output(bundle: Bundle, target_lang: str) -> Path:
     return src.parent / f"{stem} [{target_lang}]{suffix}"
 
 
-def export(bundle: Bundle, changed: dict[PurePosixPath, bytes], out: Path) -> Path:
-    """changed: 바뀐 이미지의 경로 → 인코딩된 바이트. 나머지는 원본을 복사한다."""
+def export(bundle: Bundle, changed: Mapping[PurePosixPath, bytes | Path], out: Path) -> Path:
+    """changed: 바뀐 이미지의 경로 → 인코딩된 바이트, 또는 그 바이트를 담은 파일(다 그려 둔 페이지).
+    나머지는 원본을 복사한다."""
     out = Path(out)
     if out.resolve() == bundle.source.resolve():
         raise ValueError("refusing to overwrite the source")
     names = list(bundle.names) + bundle.other_files()
 
     def content(n: PurePosixPath) -> bytes:
-        return changed[n] if n in changed else bundle.read(n)
+        if n not in changed:
+            return bundle.read(n)
+        v = changed[n]
+        return v.read_bytes() if isinstance(v, Path) else v
 
     if bundle.kind == "folder":
         # 임시 폴더에 다 쓴 뒤 바꿔치기: 중간에 실패해도 반쯤 쓴 출력이 남지 않는다
