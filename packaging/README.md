@@ -26,6 +26,8 @@ dist\Kotonoha\Kotonoha.exe --self-test-ui --self-test-out selftest-ui.json
 - 빌드 뒤 `packaging/macos/sign.sh`가 서명 → DMG → 공증 → 스테이플을 한 번에 한다. 결과는 `dist/Kotonoha-<버전>-macos-arm64.dmg`.
   - 모든 Mach-O를 안쪽부터 hardened runtime으로 서명하고, 서명된 앱으로 `--self-test`를 돌린 뒤 DMG를 만든다.
   - 추가 권한(entitlements)은 아직 없다. hardened runtime에서 창과 엔진이 뜨는 것을 확인했다(2026-11-29). onnxruntime 등을 넣어 깨지면 그때 `--entitlements`를 붙인다.
+  - 첫 공증(2026-11-29)은 약 30분 걸렸고 문제 없이 통과했다. 보통은 몇 분이다.
+  - TODO(M8): 공증 확인(티켓)은 DMG에만 붙는다. DMG에서 꺼낸 앱을 오프라인에서 처음 열면 Gatekeeper가 확인하지 못한다. 앱을 먼저 공증하고 티켓을 붙인 뒤 DMG를 공증하는 두 단계로 바꾼다.
   - `--no-notarize`: 공증 없이 서명과 DMG만. Apple Development 인증서로 미리 점검할 때 쓴다.
 
     ```sh
