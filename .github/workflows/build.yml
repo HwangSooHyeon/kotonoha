@@ -19,6 +19,7 @@ jobs:
         with: { node-version: 22, cache: npm, cache-dependency-path: ui/package-lock.json }
       - run: npm --prefix ui ci && npm --prefix ui run build
       - run: uv sync --frozen
+      - run: uv run kotonoha-cli assets fetch --fonts-only  # 식자 테스트용 (약 3MB). 모델은 받지 않음
       - run: uv run pytest -q
       - run: uv run kotonoha --self-test
 

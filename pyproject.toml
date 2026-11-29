@@ -18,6 +18,7 @@ dependencies = [
 
 [project.scripts]
 kotonoha = "kotonoha.desktop:main"
+kotonoha-cli = "kotonoha.cli:main"
 
 [dependency-groups]
 dev = [
