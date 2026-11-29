@@ -95,6 +95,7 @@ class AppState:
     pick: Callable[[str], list[str] | None] | None = None  # "files" | "folder" → 고른 경로들 (앱 창이 있을 때)
     reveal: Callable[[Path], None] = reveal_in_file_manager
     planned: set[str] = field(default_factory=set)  # 표지 미리보기를 허락한 경로 (가져오기 계획에 나온 것만)
+    drops_seen: int = 0  # 창에서 받은 drop 이벤트 수 (자체 시험의 진단용)
 
     def poke(self) -> None:
         if self.runner is not None:

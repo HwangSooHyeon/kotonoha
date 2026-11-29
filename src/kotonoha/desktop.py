@@ -100,6 +100,7 @@ def attach_window(state: AppState, window) -> threading.Event:
         return list(r or [])
 
     def on_drop(e: dict) -> None:
+        state.drops_seen += 1
         files = (e.get("dataTransfer") or {}).get("files") or []
         paths = [f["pywebviewFullPath"] for f in files if f.get("pywebviewFullPath")]
         if paths:
@@ -175,12 +176,29 @@ def probe_ui(window, timeout: float) -> dict:
 
 _DISPATCH_DROP = """
 (() => {
+  window.__kotonohaErrors = window.__kotonohaErrors || [];
+  if (!window.__kotonohaErrorHook) {
+    window.__kotonohaErrorHook = true;
+    window.addEventListener('error', (e) => window.__kotonohaErrors.push(String(e.message)));
+  }
   const dt = new DataTransfer();
   dt.items.add(new File([''], %s));
   document.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
   return true;
 })()
 """
+# WebView2: pywebview는 drop 때 파일 객체를 네이티브로 넘겨 경로를 받는다(FilesDropped). 자바스크립트로 만든 파일은
+# 실제 파일이 아니라서 이 단계가 실패할 수 있다. 자체 시험에서는 이 운영체제 쪽 단계를 위 (이름, 경로) 주입으로 대신한다.
+_STUB_FILES_DROPPED = """
+(() => {
+  if (window.chrome && chrome.webview && chrome.webview.postMessageWithAdditionalObjects) {
+    chrome.webview.postMessageWithAdditionalObjects = () => {};
+    return true;
+  }
+  return false;
+})()
+"""
+_READ_ERRORS = "(() => (window.__kotonohaErrors || []).slice(0, 5))()"
 _READ_DIALOG = "(() => { const d = document.querySelector('[role=dialog]'); return d ? d.textContent : ''; })()"
 
 
@@ -195,15 +213,26 @@ def probe_drop(window, state: AppState, drop_ready: threading.Event, path: Path,
         return {"drop": "not-loaded", "renderer": webview.renderer}
     while state.hub.subscribers == 0 and time.monotonic() < deadline:  # 화면이 알림을 받을 준비가 될 때까지
         time.sleep(0.1)
-    _dnd_state["paths"].append((path.name, str(path)))
-    window.evaluate_js(_DISPATCH_DROP % json.dumps(path.name))
+    diag: dict = {"renderer": webview.renderer, "subscribers": state.hub.subscribers, "stubbed": False}
+
+    def drop_once() -> None:
+        _dnd_state["paths"].append((path.name, str(path)))
+        window.evaluate_js(_DISPATCH_DROP % json.dumps(path.name))
+
+    drop_once()
+    retry_at = time.monotonic() + 5
     text = ""
     while time.monotonic() < deadline:
         text = window.evaluate_js(_READ_DIALOG) or ""
         if path.name in text:
-            return {"drop": "ok", "dialog": text[:300], "renderer": webview.renderer}
+            return {"drop": "ok", "dialog": text[:300], **diag, "drops_seen": state.drops_seen}
+        if not diag["stubbed"] and state.drops_seen == 0 and time.monotonic() > retry_at:
+            diag["js_errors_before_stub"] = window.evaluate_js(_READ_ERRORS)
+            diag["stubbed"] = bool(window.evaluate_js(_STUB_FILES_DROPPED))
+            drop_once()
         time.sleep(0.2)
-    return {"drop": "missing", "dialog": text[:300], "renderer": webview.renderer}
+    return {"drop": "missing", "dialog": text[:300], **diag, "drops_seen": state.drops_seen,
+            "js_errors": window.evaluate_js(_READ_ERRORS)}
 
 
 def report(result: dict, out: Path | None) -> None:
