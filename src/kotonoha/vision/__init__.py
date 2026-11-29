@@ -1,0 +1,134 @@
+"""시각 처리: 캔버스에서 텍스트 영역을 찾고, 원문을 1차로 읽고, 글자 픽셀 마스크를 만든다 (v1-plan 2.3).
+
+    vision = Vision("ja")
+    regions = vision.find_text(canvas.image())
+
+로컬 모델은 위치와 픽셀만 맡는다(ADR-0005). 오검출 거르기, 인식 교정, 놓친 글자 찾기는 AI 단계에서 한다.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+Box = tuple[float, float, float, float]
+
+# 0단계 검증 3: text_free는 잡음이 많아 기준을 높인다
+MIN_SCORE = {"bubble_text": 0.35, "free_text": 0.5}
+# 확실한 말풍선 안의 글자는 기준을 낮춘다: 모델이 같은 상자를 두 클래스로 반씩 나눠 보는 경우가 있다
+# (예: 작은 「ん〜」이 text_bubble 0.33 + text_free 0.33). 오검출은 AI가 "글자 아님"으로 거른다.
+MIN_SCORE_IN_BUBBLE = 0.25
+MIN_BUBBLE_SCORE = 0.4
+DETECTOR_FLOOR = min(MIN_SCORE_IN_BUBBLE, *MIN_SCORE.values())
+DUPLICATE_OVERLAP = 0.7  # 작은 상자의 70% 이상이 겹치면 같은 영역으로 본다
+
+
+@dataclass
+class GlyphMask:
+    """글자 픽셀 마스크. 큰 페이지 전체 크기로 들고 다니지 않도록 crop과 그 위치만 둔다."""
+
+    x: int
+    y: int
+    mask: np.ndarray  # bool (h, w)
+
+    def full(self, shape: tuple[int, int]) -> np.ndarray:
+        out = np.zeros(shape, bool)
+        h, w = self.mask.shape
+        out[self.y : self.y + h, self.x : self.x + w] = self.mask
+        return out
+
+
+@dataclass
+class DetectedRegion:
+    box: Box  # 글자 상자 (x0, y0, x1, y1), 캔버스 좌표
+    kind_hint: str  # "bubble_text" | "free_text"
+    score: float
+    bubble_box: Box | None  # 이 글자를 담은 말풍선 상자
+    ocr_text: str = ""
+    glyph: GlyphMask | None = None
+
+
+def _area(b: Box) -> float:
+    return max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+
+
+def overlap_of_smaller(a: Box, b: Box) -> float:
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    small = min(_area(a), _area(b))
+    return ix * iy / small if small > 0 else 0.0
+
+
+def _center(b: Box) -> tuple[float, float]:
+    return (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+
+
+def reading_order(regions: list[DetectedRegion], height: int, rtl: bool) -> list[DetectedRegion]:
+    """대략적인 읽는 순서: 위→아래 띠, 띠 안에서는 오른쪽→왼쪽(일본 만화) 또는 왼쪽→오른쪽.
+
+    칸 구조를 모르므로 틀릴 수 있다. 최종 순서는 AI가 정한다(reading_order). 여기서는 번호를 안정적으로 매기는 용도다.
+    """
+    band = max(1.0, height / 6)
+
+    def key(r: DetectedRegion):
+        cx, cy = _center(r.box)
+        return (int(cy // band), -cx if rtl else cx)
+
+    return sorted(regions, key=key)
+
+
+def select_text_regions(dets: list[tuple[int, float, Box]], height: int, rtl: bool) -> list[DetectedRegion]:
+    """감지 결과 → 텍스트 영역: 점수 기준, 중복 제거, 담은 말풍선 연결, 읽는 순서."""
+    from .models import Detector
+
+    bubbles = [b for lab, s, b in dets if lab == Detector.BUBBLE and s >= MIN_BUBBLE_SCORE]
+
+    def in_bubble(b: Box) -> bool:
+        cx, cy = _center(b)
+        return any(x0 <= cx <= x1 and y0 <= cy <= y1 for x0, y0, x1, y1 in bubbles)
+
+    cands = []
+    for lab, s, b in dets:
+        kind = {Detector.TEXT_BUBBLE: "bubble_text", Detector.TEXT_FREE: "free_text"}.get(lab)
+        if kind and s >= (MIN_SCORE_IN_BUBBLE if in_bubble(b) else MIN_SCORE[kind]):
+            cands.append(DetectedRegion(b, kind, s, None))
+    kept: list[DetectedRegion] = []
+    for r in sorted(cands, key=lambda r: -r.score):
+        if all(overlap_of_smaller(r.box, k.box) < DUPLICATE_OVERLAP for k in kept):
+            kept.append(r)
+    for r in kept:
+        cx, cy = _center(r.box)
+        hosts = [b for b in bubbles if b[0] <= cx <= b[2] and b[1] <= cy <= b[3]]
+        r.bubble_box = min(hosts, key=_area) if hosts else None
+    return reading_order(kept, height, rtl)
+
+
+def pad_box(box: Box, w: int, h: int, ratio: float, extra: float = 0) -> tuple[int, int, int, int]:
+    x0, y0, x1, y1 = box
+    dx, dy = (x1 - x0) * ratio + extra, (y1 - y0) * ratio + extra
+    return (int(max(0, x0 - dx)), int(max(0, y0 - dy)), int(min(w, x1 + dx)), int(min(h, y1 + dy)))
+
+
+class Vision:
+    """모델을 한 번만 올리고 여러 캔버스에 쓴다."""
+
+    def __init__(self, source_lang: str):
+        from .models import Baberu, Detector, GlyphSegmenter
+
+        if source_lang != "ja":
+            raise NotImplementedError("Korean source (PP-OCRv5) arrives in M6")
+        self.source_lang = source_lang
+        self.detector = Detector()
+        self.recognizer = Baberu()
+        self.segmenter = GlyphSegmenter()
+
+    def find_text(self, img: np.ndarray) -> list[DetectedRegion]:
+        h, w = img.shape[:2]
+        regions = select_text_regions(self.detector(img, DETECTOR_FLOOR), h, rtl=self.source_lang == "ja")
+        for r in regions:
+            x0, y0, x1, y1 = pad_box(r.box, w, h, 0.06)
+            r.ocr_text = self.recognizer(img[y0:y1, x0:x1])
+            gx0, gy0, gx1, gy1 = pad_box(r.box, w, h, 0.10, extra=6)
+            r.glyph = GlyphMask(gx0, gy0, self.segmenter(img[gy0:gy1, gx0:gx1]))
+        return regions
