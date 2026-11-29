@@ -221,7 +221,17 @@ def cmd_control(a: argparse.Namespace) -> int:
     return 0
 
 
+def _utf8_output() -> None:
+    """윈도우에서 출력을 파일이나 파이프로 돌리면 지역 코드 페이지(cp1252 등)로 써서 한국어에서 죽는다."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _utf8_output()
     ap = argparse.ArgumentParser(prog="kotonoha-cli")
     ap.add_argument("--library", type=Path, help="작품 저장소 폴더 (기본: 앱 데이터 폴더의 library)")
     sub = ap.add_subparsers(dest="cmd", required=True)
