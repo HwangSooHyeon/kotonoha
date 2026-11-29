@@ -33,8 +33,10 @@ class OutputImage:
 
 
 class Canvas:
-    def __init__(self, source: SourceImage):
+    def __init__(self, source: SourceImage, data: bytes | None = None):
+        """data: 이미 읽어 둔 원본 바이트 (원본이 바뀌지 않았는지 확인하려고 먼저 읽은 경우)."""
         self.sources = [source]
+        self._data = data
         self._original: Image.Image | None = None
 
     @property
@@ -43,7 +45,8 @@ class Canvas:
 
     def _open(self) -> Image.Image:
         if self._original is None:
-            self._original = Image.open(io.BytesIO(self.sources[0].read_bytes()))
+            data = self._data if self._data is not None else self.sources[0].read_bytes()
+            self._original = Image.open(io.BytesIO(data))
             self._original.load()
         return self._original
 
