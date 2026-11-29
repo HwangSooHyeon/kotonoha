@@ -144,11 +144,14 @@ def run(
     for n, c in enumerate(pages, 1):
         img = c.image()
         regions = vision.find_text(img)
-        max_size, _ = default_sizes(img.shape)
+        # 글자 수 기준은 최대·최소 크기의 중간(기하평균)으로 잡는다. 최대 크기 기준이면 세로로 긴 말풍선에서
+        # 너무 적게 나와 AI가 문장을 잘라 버린다(실제 원고 시험: 30자 대사에 14자 기준 → 끝이 잘림).
+        max_size, min_size = default_sizes(img.shape)
+        hint_size = round(math.sqrt(max_size * min_size))
         ris = []
         for r in regions:
             ell = anchor_ellipse(r.box, r.bubble_box)
-            ris.append(RegionInput(next_id, r.box, r.kind_hint, r.ocr_text, capacity(ell, round(max_size * 0.75))))
+            ris.append(RegionInput(next_id, r.box, r.kind_hint, r.ocr_text, capacity(ell, hint_size)))
             next_id += 1
         found.append((c, img, regions))
         inputs.append(PageInput(n, img, ris))

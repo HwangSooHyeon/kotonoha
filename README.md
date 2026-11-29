@@ -12,6 +12,7 @@
 ## 문서
 
 - [제품 결정 요약](docs/product-decisions.md), [v1 개발 계획](docs/v1-plan.md), [용어집](GLOSSARY.md), [ADR](docs/adr/)
+- 검증 기록: [0단계](docs/research/2026-11-29-phase0-results.md), [M1](docs/research/2026-11-30-m1-results.md)
 
 ## 개발
 
@@ -29,6 +30,15 @@ uv run pytest                # 테스트
 uv run kotonoha --self-test  # 창 없이 엔진만 확인
 uv run kotonoha --self-test-ui  # 창을 띄워 화면까지 확인하고 닫음
 ```
+
+명령줄 번역 (M1, 페이지 만화 일→한, 화면 없음):
+
+```sh
+uv run kotonoha-cli assets fetch          # 모델·글꼴 받기 (약 670MB, 체크섬 확인)
+uv run kotonoha-cli translate 원고.zip     # → 원본 옆 "원고 [ko].zip" + 보고서 JSON
+```
+
+Claude Code에 로그인되어 있어야 한다. 결과는 [M1 결과](docs/research/2026-11-30-m1-results.md) 참고.
 
 배포 빌드는 [packaging/README.md](packaging/README.md)를 본다.
 

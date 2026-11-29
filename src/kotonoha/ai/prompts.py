@@ -124,7 +124,8 @@ SHORTEN_SCHEMA = {
 # 번역 관례 (product-decisions "작품 구조와 번역 맥락")
 CONVENTIONS = {
     ("ja", "ko"): "Render names by their original Japanese pronunciation in Hangul and honorifics with natural "
-    "Korean forms of address (e.g. 선배, 오빠, 씨), following current official Korean releases.",
+    "Korean forms of address (e.g. 선배, 오빠, 씨), following current official Korean releases. Use standard "
+    "Korean spelling and grammar (e.g. 네가, not 너가) unless the bible says a character speaks non-standard Korean.",
     ("ja", "en"): "Spell honorifics out naturally in English unless the bible says to keep them.",
     ("ko", "en"): "Spell honorifics out naturally in English unless the bible says to keep them.",
     ("ko", "ja"): "Write Korean names in katakana.",
