@@ -1,0 +1,120 @@
+"""시각 처리 모델 래퍼 (onnxruntime, CPU 기본 — 0단계 검증 3: CoreML은 감지 모델에서 실패, CPU로 충분히 빠름).
+
+- Detector: comic-text-and-bubble-detector (RT-DETR-v2, Apache-2.0). 클래스 0 bubble / 1 text_bubble / 2 text_free
+- Baberu: 일본어 인식 (Apache-2.0). 디코드 루프는 공식 onnx_infer.py를 옮겼다.
+- GlyphSegmenter: comic-text-mask (MIT, UNet/ResNet-18). 텍스트 영역 crop → 픽셀별 글자 확률
+"""
+
+from __future__ import annotations
+
+import json
+import unicodedata
+
+import cv2
+import numpy as np
+import onnxruntime as ort
+from PIL import Image
+
+from .. import assets
+
+Box = tuple[float, float, float, float]
+
+
+def _session(asset: assets.Asset) -> ort.InferenceSession:
+    so = ort.SessionOptions()
+    so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    so.log_severity_level = 3
+    return ort.InferenceSession(str(assets.path(asset)), so, providers=["CPUExecutionProvider"])
+
+
+class Detector:
+    BUBBLE, TEXT_BUBBLE, TEXT_FREE = 0, 1, 2
+
+    def __init__(self):
+        self.s = _session(assets.DETECTOR)
+
+    def __call__(self, img: np.ndarray, min_score: float = 0.3) -> list[tuple[int, float, Box]]:
+        """img: RGB uint8. 반환: (클래스, 점수, 원본 좌표 상자)."""
+        h, w = img.shape[:2]
+        x = cv2.resize(img, (640, 640), interpolation=cv2.INTER_LINEAR).astype(np.float32) / 255.0
+        labels, boxes, scores = self.s.run(
+            None, {"images": x.transpose(2, 0, 1)[None], "orig_target_sizes": np.array([[w, h]], np.int64)}
+        )
+        out = []
+        for lab, b, s in zip(labels[0], boxes[0], scores[0], strict=True):
+            if s >= min_score:
+                x0, y0, x1, y1 = (float(v) for v in b)
+                out.append((int(lab), float(s), (max(0.0, x0), max(0.0, y0), min(float(w), x1), min(float(h), y1))))
+        return out
+
+
+_MEAN = np.array([0.485, 0.456, 0.406], np.float32)
+_STD = np.array([0.229, 0.224, 0.225], np.float32)
+_PAST = [f"past_k{i}" for i in range(6)] + [f"past_v{i}" for i in range(6)]
+
+
+class Baberu:
+    """일본어(+영어, 중국어) 글자 인식. 한국어는 지원하지 않는다 (한국어 원문은 M6에서 PP-OCRv5)."""
+
+    def __init__(self):
+        self.vis = _session(assets.BABERU_VISION)
+        self.pre = _session(assets.BABERU_PREFILL)
+        self.stp = _session(assets.BABERU_STEP)
+        charset = json.loads(assets.path(assets.BABERU_VOCAB).read_text(encoding="utf-8"))
+        self.id2ch = {i + 4: ch for i, ch in enumerate(charset)}
+        self.content = {
+            i + 4
+            for i, ch in enumerate(charset)
+            if len(ch) == 1 and ch not in "ーｰ〜~" and unicodedata.category(ch)[0] in "LN"
+        }
+
+    def __call__(self, crop: np.ndarray, max_new: int = 256, rep: float = 1.2, cap_c: int = 12, cap_s: int = 16) -> str:
+        x = np.asarray(Image.fromarray(crop).resize((224, 224), Image.BICUBIC), np.float32) / 255.0
+        x = (x - _MEAN) / _STD
+        vis = self.vis.run(["vision_embeds"], {"pixel_values": x.transpose(2, 0, 1)[None]})[0]
+        out = self.pre.run(None, {"vision_embeds": vis, "input_ids": np.array([[1]], np.int64)})
+        logits, present = out[0][0, -1].astype(np.float64), out[1:]
+        seq, toks, pos = [1], [], vis.shape[1] + 1
+        for _ in range(max_new):
+            for tid in set(seq):  # 반복 벌점
+                s = logits[tid]
+                logits[tid] = s * rep if s < 0 else s / rep
+            last = toks[-1] if toks else 0
+            cap = cap_c if last in self.content else cap_s if last > 3 else 0
+            if cap:  # 같은 토큰이 너무 길게 이어지지 않게
+                run = 0
+                for t in reversed(toks):
+                    if t != last:
+                        break
+                    run += 1
+                if run >= cap:
+                    logits[last] = -np.inf
+            nxt = int(np.argmax(logits))
+            if nxt == 2:  # 끝
+                break
+            toks.append(nxt)
+            seq.append(nxt)
+            feed = {"input_ids": np.array([[nxt]], np.int64), "position_ids": np.array([[pos]], np.int64)}
+            feed.update(dict(zip(_PAST, present, strict=True)))
+            out = self.stp.run(None, feed)
+            logits, present = out[0][0, -1].astype(np.float64), out[1:]
+            pos += 1
+        return "".join(self.id2ch.get(t, "") for t in toks)
+
+
+class GlyphSegmenter:
+    SIZE = 384
+
+    def __init__(self):
+        self.s = _session(assets.TEXT_MASK)
+
+    def __call__(self, crop: np.ndarray) -> np.ndarray:
+        """crop: RGB uint8 → 같은 크기의 bool 마스크 (글자 픽셀)."""
+        ch, cw = crop.shape[:2]
+        sc = self.SIZE / max(ch, cw)
+        rw, rh = max(1, round(cw * sc)), max(1, round(ch * sc))
+        canvas = np.zeros((self.SIZE, self.SIZE, 3), np.uint8)  # 좌상단 정렬, 남는 곳은 0
+        canvas[:rh, :rw] = cv2.resize(crop, (rw, rh), interpolation=cv2.INTER_AREA)
+        prob = self.s.run(None, {"image": canvas.transpose(2, 0, 1)[None]})[0][0, 0]
+        m = (prob[:rh, :rw] > 0.5).astype(np.uint8)
+        return cv2.resize(m, (cw, ch), interpolation=cv2.INTER_NEAREST).astype(bool)
