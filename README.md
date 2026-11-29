@@ -12,7 +12,7 @@
 ## 문서
 
 - [제품 결정 요약](docs/product-decisions.md), [v1 개발 계획](docs/v1-plan.md), [용어집](GLOSSARY.md), [ADR](docs/adr/)
-- 검증 기록: [0단계](docs/research/2026-11-29-phase0-results.md), [M1](docs/research/2026-11-30-m1-results.md), [M2](docs/research/2026-11-30-m2-results.md)
+- 검증 기록: [0단계](docs/research/2026-11-29-phase0-results.md), [M1](docs/research/2026-11-30-m1-results.md), [M2](docs/research/2026-11-30-m2-results.md), [M3](docs/research/2026-11-30-m3-results.md)
 
 ## 개발
 
@@ -29,9 +29,20 @@ uv run kotonoha --dev        # 엔진(8765) + 앱 창
 uv run pytest                # 테스트
 uv run kotonoha --self-test  # 창 없이 엔진만 확인
 uv run kotonoha --self-test-ui  # 창을 띄워 화면까지 확인하고 닫음
+uv run kotonoha --self-test-drop 원고.zip  # 창에 놓은 것처럼 해서 가져오기 미리보기가 뜨는지 확인
 ```
 
-명령줄 번역 (페이지 만화 일→한, 화면 없음):
+앱 (페이지 만화 일→한):
+
+```sh
+uv run kotonoha-cli assets fetch   # 처음 한 번: 모델·글꼴 받기 (앱 안에서 받기는 M8)
+npm --prefix ui run build && uv run kotonoha          # 창에 zip·CBZ·폴더를 끌어다 놓으면 가져오기 미리보기
+uv run kotonoha 원고.zip                               # 열면서 바로 가져오기 미리보기
+```
+
+서재(작품 목록) → 가져오기 미리보기(작품별·권수 순서, 고칠 수 있음) → 작업 진행 → 결과 보기(원문과 번역 나란히·겹쳐 보기, 검토 필요 표시)로 이어진다. 작품 저장소는 명령줄과 같은 곳을 쓴다.
+
+명령줄 번역 (화면 없음):
 
 ```sh
 uv run kotonoha-cli assets fetch          # 모델·글꼴 받기 (약 670MB, 체크섬 확인)
