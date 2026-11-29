@@ -377,17 +377,20 @@ class Library:
 
     # ---------- 작품과 묶음 ----------
     def add_bundle(self, source: Path, work_title: str | None = None, volume: float | None = None,
-                   source_lang: str = "ja") -> BundleRec:
+                   source_lang: str = "ja", work_id: int | None = None) -> BundleRec:
+        """같은 경로의 묶음이 이미 있으면 그것을 돌려준다. work_id를 주면 그 작품에, 아니면 work_title과
+        같은 제목의 작품에(없으면 새로) 넣는다."""
+        if existing := self.find_bundle(source):
+            return existing
         src = Path(source).resolve()
-        if row := self._one("SELECT * FROM bundle WHERE source_path=?", (str(src),)):
-            return _bundle(row)
         b = read_bundle(src)
         title = work_title or (src.name if b.kind == "folder" else src.stem)
         now = time.time()
         with self._tx() as db:
-            w = db.execute("SELECT id FROM work WHERE title=?", (title,)).fetchone() if work_title else None
-            work_id = w["id"] if w else db.execute(
-                "INSERT INTO work(title, created_at) VALUES (?, ?)", (title, now)).lastrowid
+            if work_id is None:
+                w = db.execute("SELECT id FROM work WHERE title=?", (title,)).fetchone() if work_title else None
+                work_id = w["id"] if w else db.execute(
+                    "INSERT INTO work(title, created_at) VALUES (?, ?)", (title, now)).lastrowid
             bid = db.execute(
                 "INSERT INTO bundle(work_id, source_path, kind, volume, source_lang, created_at) VALUES (?,?,?,?,?,?)",
                 (work_id, str(src), b.kind, volume, source_lang, now)).lastrowid
@@ -395,12 +398,42 @@ class Library:
                            [(bid, i, str(n)) for i, n in enumerate(b.names)])
         return self.bundle(bid)
 
+    def find_bundle(self, source: Path) -> BundleRec | None:
+        row = self._one("SELECT * FROM bundle WHERE source_path=?", (str(Path(source).resolve()),))
+        return _bundle(row) if row else None
+
     def bundle(self, bundle_id: int) -> BundleRec:
-        return _bundle(self._one("SELECT * FROM bundle WHERE id=?", (bundle_id,)))
+        if (r := self._one("SELECT * FROM bundle WHERE id=?", (bundle_id,))) is None:
+            raise KeyError(f"no bundle #{bundle_id}")
+        return _bundle(r)
+
+    def bundles(self, work_id: int) -> list[BundleRec]:
+        """권수 순서 (권수를 모르면 넣은 순서로 뒤에)."""
+        return [_bundle(r) for r in self._all(
+            "SELECT * FROM bundle WHERE work_id=? ORDER BY volume IS NULL, volume, id", (work_id,))]
+
+    def create_work(self, title: str, author: str = "") -> int:
+        with self._tx() as db:
+            return db.execute("INSERT INTO work(title, author, created_at) VALUES (?,?,?)",
+                              (title, author, time.time())).lastrowid
 
     def work(self, work_id: int) -> Work:
-        r = self._one("SELECT * FROM work WHERE id=?", (work_id,))
+        if (r := self._one("SELECT * FROM work WHERE id=?", (work_id,))) is None:
+            raise KeyError(f"no work #{work_id}")
         return Work(r["id"], r["title"], r["author"])
+
+    def works(self) -> list[Work]:
+        """최근에 손댄 작품부터 (작업이 바뀐 때, 없으면 만든 때)."""
+        rows = self._all(
+            "SELECT w.*, MAX(COALESCE((SELECT MAX(j.updated_at) FROM job j WHERE j.bundle_id=b.id), b.created_at), "
+            "w.created_at) AS touched FROM work w LEFT JOIN bundle b ON b.work_id=w.id GROUP BY w.id "
+            "ORDER BY touched DESC, w.id DESC")
+        return [Work(r["id"], r["title"], r["author"]) for r in rows]
+
+    def canvas(self, canvas_id: int) -> CanvasRec:
+        if (r := self._one("SELECT * FROM canvas WHERE id=?", (canvas_id,))) is None:
+            raise KeyError(f"no canvas #{canvas_id}")
+        return _canvas(r)
 
     def canvases(self, bundle_id: int) -> list[CanvasRec]:
         return [_canvas(r) for r in self._all("SELECT * FROM canvas WHERE bundle_id=? ORDER BY idx", (bundle_id,))]
@@ -461,6 +494,11 @@ class Library:
 
     def jobs(self) -> list[Job]:
         return [_job(r) for r in self._all(_JOB_SELECT + " ORDER BY j.id")]
+
+    def latest_job(self, bundle_id: int, target: str | None = None) -> Job | None:
+        sql = _JOB_SELECT + " WHERE j.bundle_id=?" + (" AND j.target_lang=?" if target else "") + " ORDER BY j.id DESC"
+        r = self._one(sql, (bundle_id, target) if target else (bundle_id,))
+        return _job(r) if r else None
 
     def unfinished_job(self, bundle_id: int, target: str) -> Job | None:
         r = self._one(_JOB_SELECT + f" WHERE j.bundle_id=? AND j.target_lang=? AND j.status IN ({_qs(UNFINISHED)}) "
@@ -670,6 +708,21 @@ class Library:
             "translated, SUM(jc.rendered_at IS NOT NULL) rendered FROM job_canvas jc "
             "JOIN canvas c ON c.id=jc.canvas_id WHERE jc.job_id=?", (job_id,))
         return {k: r[k] or 0 for k in ("total", "detected", "translated", "rendered")}
+
+    def review_flags(self, job_id: int) -> dict[int, list[str]]:
+        """캔버스 id → 그 페이지의 검토 필요 표시들 (위치 확인 필요 포함). 결과 화면의 페이지 목록용."""
+        out: dict[int, list[str]] = {}
+        for r in self._all("SELECT g.canvas_id, t.flags FROM translation t JOIN region g ON g.id=t.region_id "
+                           "WHERE t.job_id=?", (job_id,)):
+            out.setdefault(r["canvas_id"], []).extend(json.loads(r["flags"]))
+        for r in self._all("SELECT canvas_id FROM missing_region WHERE job_id=?", (job_id,)):
+            out.setdefault(r["canvas_id"], []).append("locate")
+        return out
+
+    def missing_regions(self, job_id: int, canvas_id: int) -> list[dict]:
+        return [dict(r) for r in self._all(
+            "SELECT location_hint, kind, source_text, translation FROM missing_region WHERE job_id=? AND canvas_id=? "
+            "ORDER BY id", (job_id, canvas_id))]
 
     def report(self, job_id: int) -> dict:
         """번역 기록 요약 (검토용 JSON). 화면이 생기기 전까지 명령줄이 출력 옆에 쓴다."""

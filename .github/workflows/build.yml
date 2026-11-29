@@ -53,6 +53,15 @@ jobs:
           Get-Content selftest-ui.json
           if ($p.ExitCode -ne 0) { exit 1 }
           if (-not (Select-String -Path selftest-ui.json -Pattern '"renderer": "edgechromium"' -Quiet)) { Write-Error "not WebView2"; exit 1 }
+      - name: self-test drop (a file dropped on the window opens the import preview)
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          # M3: 창에 파일을 놓으면 pywebview → 엔진 → 화면의 가져오기 미리보기까지 이어지는지 (WebView2)
+          uv run python -c "import io,zipfile;from PIL import Image;b=io.BytesIO();Image.new('RGB',(600,850),'white').save(b,'PNG');z=zipfile.ZipFile('drop-test.zip','w');[z.writestr(f'{i}.png',b.getvalue()) for i in range(3)];z.close()"
+          $p = Start-Process -FilePath .\dist\Kotonoha\Kotonoha.exe -ArgumentList '--self-test-drop','drop-test.zip','--self-test-out','selftest-drop.json' -Wait -PassThru
+          Get-Content selftest-drop.json
+          if ($p.ExitCode -ne 0) { exit 1 }
       - uses: actions/upload-artifact@v7
         with:
           name: Kotonoha-windows-x64

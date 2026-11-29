@@ -1,7 +1,13 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from kotonoha import __version__
-from kotonoha.server import create_app
+from kotonoha.jobs import Runner
+from kotonoha.library import DONE, PAUSED, QUEUED, Library
+from kotonoha.server import AppState, create_app
+from kotonoha.typesetting import FontBook
+
+from .fakes import BIBLE, PAGE1, PAGE3, FakeProvider, FakeVision, make_bundle, no_inpaint
 
 
 def test_health_requires_token():
@@ -22,3 +28,95 @@ def test_serves_ui_when_built(tmp_path):
     client = TestClient(create_app(token="t", ui_dir=tmp_path))
     r = client.get("/")
     assert r.status_code == 200 and "Kotonoha" in r.text
+
+
+# ---------- 서재·가져오기·작업 API (M3) ----------
+H = {"X-Kotonoha-Token": "t"}
+
+
+class Poked:
+    state = "running"
+
+    def __init__(self):
+        self.pokes = 0
+
+    def poke(self):
+        self.pokes += 1
+
+
+@pytest.fixture
+def api(tmp_path):
+    lib = Library(tmp_path / "lib")
+    st = AppState(lib, runner=Poked())
+    yield TestClient(create_app("t", state=st)), st, lib
+    lib.close()
+
+
+@pytest.mark.fonts
+def test_import_then_translate_then_browse_results(api, tmp_path):
+    client, st, lib = api
+    root, dets = make_bundle(tmp_path / "vol")
+
+    plan = client.post("/api/import/plan", json={"paths": [str(root)]}, headers=H).json()
+    (work,) = plan["works"]
+    assert work["title"] == "vol" and work["bundles"][0]["pages"] == 3 and work["work_id"] is None
+    cover = client.get("/api/import/cover", params={"source": work["bundles"][0]["source"], "token": "t"})
+    assert cover.status_code == 200 and cover.headers["content-type"] == "image/jpeg"
+    assert client.get("/api/import/cover", params={"source": "/etc/hosts", "token": "t"}).status_code == 403
+
+    work["title"] = "내 작품"
+    r = client.post("/api/import/commit", json={"plan": plan, "preset": "balanced"}, headers=H).json()
+    (job_id,) = r["jobs"]
+    assert st.runner.pokes == 1 and lib.job(job_id).status == QUEUED
+
+    (w,) = client.get("/api/works", headers=H).json()
+    assert w["title"] == "내 작품" and w["bundles"][0]["job"]["status"] == QUEUED and w["cover"]
+
+    # 작업 실행기 대신 여기서 끝까지 돌린다
+    Runner(lib, FakeProvider(BIBLE, PAGE1, PAGE3), vision=lambda _: FakeVision(dets), fonts=FontBook.korean,
+           inpaint=no_inpaint).run()
+    j = client.get(f"/api/jobs/{job_id}", headers=H).json()
+    assert j["status"] == DONE and j["fraction"] == 1.0 and j["stage"] == "done" and j["output_exists"]
+
+    pages = client.get(f"/api/jobs/{job_id}/pages", headers=H).json()["pages"]
+    assert [p["changed"] for p in pages] == [True, False, False]
+    assert pages[0]["flags"] == ["speaker_check"]
+    detail = client.get(f"/api/jobs/{job_id}/pages/{pages[0]['canvas_id']}", headers=H).json()
+    (reg,) = detail["regions"]
+    assert reg["translation"] == "오늘은 일찍 들어가고 싶은데" and reg["treatment"] == "replace" and reg["text_bbox"]
+
+    for p in pages:  # 번역본(내보낸 출력에서)과 원본 미리보기
+        img = client.get(f"/api/jobs/{job_id}/pages/{p['canvas_id']}/image", params={"w": 300, "token": "t"})
+        orig = client.get(f"/api/canvases/{p['canvas_id']}/image", params={"w": 300, "token": "t"})
+        assert img.status_code == orig.status_code == 200
+        assert (img.content == orig.content) == (not p["changed"])
+
+    revealed = []
+    st.reveal = revealed.append
+    assert client.post(f"/api/jobs/{job_id}/reveal", headers=H).status_code == 200
+    assert revealed == [lib.job(job_id).output]
+
+
+def test_job_controls_and_auth_resume_all(api, tmp_path):
+    client, _, lib = api
+    jobs = []
+    for name in ("a", "b"):
+        root, _ = make_bundle(tmp_path / name)
+        plan = client.post("/api/import/plan", json={"paths": [str(root)]}, headers=H).json()
+        jobs += client.post("/api/import/commit", json={"plan": plan}, headers=H).json()["jobs"]
+    a, b = jobs
+    assert client.post(f"/api/jobs/{a}/pause", headers=H).json()["status"] == PAUSED
+    assert client.post(f"/api/jobs/{a}/pause", headers=H).status_code == 409
+    assert client.post(f"/api/jobs/{a}/resume", headers=H).json()["status"] == QUEUED
+    # 로그인 문제로 멈춘 작업 하나를 재개하면 같은 이유로 멈춘 작업이 모두 대기열로
+    for j in (a, b):
+        lib.pause(j, "auth")
+    client.post(f"/api/jobs/{a}/resume", headers=H)
+    assert lib.job(b).status == QUEUED
+    assert client.post("/api/jobs/999/pause", headers=H).status_code == 404
+    assert client.get("/api/status", headers=H).json()["runner"] == "running"
+
+
+def test_events_stream_requires_token(api):
+    client, _, _ = api
+    assert client.get("/api/events").status_code == 401
