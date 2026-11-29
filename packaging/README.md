@@ -35,8 +35,10 @@ dist\Kotonoha\Kotonoha.exe --self-test-ui --self-test-out selftest-ui.json
 
 ### 처음 한 번 준비
 
-1. **Developer ID Application 인증서** (Account Holder만 만들 수 있다). 지금 키체인에는 *Apple Development* 인증서만 있다(2026-11-29 확인).
-   - 가장 쉬운 길: Xcode → Settings → Accounts → 팀 선택 → Manage Certificates → `+` → **Developer ID Application**
+1. **Developer ID Application 인증서** (Account Holder만 만들 수 있다). 이 맥의 로그인 키체인에 있다(2026-11-29 발급, 2027-12-29 만료).
+   - Xcode 26은 개인 등록 팀의 Account Holder도 역할을 "Admin"으로 표시하고 Developer ID 생성을 막는다. 그래서 웹에서 만든다.
+   - 웹으로 만들기: CSR을 만들고(`openssl req -new`), developer.apple.com → Certificates → `+` → Developer ID Application에 올린다. 받은 `.cer`와 비밀 키를 로그인 키체인에 넣는다. 비밀 키는 `security import`가 읽도록 PKCS#1(`openssl rsa -traditional`)로 바꾼다.
+   - 비밀 키는 이 맥에만 있다. 키체인 접근 → 내 인증서에서 `.p12`로 내보내 안전한 곳에 보관한다.
    - 확인: `security find-identity -v -p codesigning`에 `Developer ID Application: …`이 보이면 된다.
 2. **공증용 자격 증명**을 키체인에 저장한다.
    - [appleid.apple.com](https://appleid.apple.com) → 로그인 및 보안 → 앱 암호에서 앱 전용 암호를 만든다.
