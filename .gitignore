@@ -7,3 +7,10 @@ samples/
 # Python
 __pycache__/
 *.pyc
+
+# Node / build outputs
+ui/node_modules/
+ui/dist/
+/build/
+/dist/
+.venv/
