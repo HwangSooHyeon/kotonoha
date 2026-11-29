@@ -1,0 +1,326 @@
+"""AI: 작품 분석과 번역 (v1-plan 2.4). 의미를 맡는다 — 설정집, 화자 판단, 원문 교정, 번역, 종류·어조 (ADR-0005).
+
+    tr = Translator(ClaudeCodeCLI(), "ja", "ko", display="ko")
+    bible = tr.analyze(pages)
+    result = tr.translate_page(page, bible, previous)
+
+숨기는 것: 프롬프트와 스키마, 영역 번호 꼬리표(Set-of-Mark), 빠진 번호 재요청, 일시적 오류 재시도,
+거절된 페이지의 "이미지 없이 대사만" 1회 재요청, 검토 필요 표시.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+from . import prompts
+from .provider import BadOutput, Block, Completion, Provider, Refused, Transient
+
+Box = tuple[float, float, float, float]
+
+ANALYSIS_MAX_IMAGES = 20  # 작품 분석에 보내는 페이지 이미지 수 (인식 결과 글자는 전부 보낸다)
+ANALYSIS_EDGE = 1024
+TRANSLATE_EDGE = 1568
+RETRY_SLEEPS = (2.0, 8.0)  # 일시적 오류 재시도 간격
+
+# 검토 필요 표시 (화면에서 화면 언어로 풀어 보여 준다)
+FLAG_SPEAKER = "speaker_check"  # 화자 확인
+FLAG_TEXT_ONLY = "text_only"  # 이미지 없이 대사만 번역됨: 화자와 호칭을 확인하고 직접 고치세요
+FLAG_UNTRANSLATED = "untranslated"  # 번역되지 않음 (거절 또는 응답 누락)
+
+
+@dataclass
+class ModelChoice:
+    model: str
+    effort: str
+
+    @classmethod
+    def parse(cls, spec: str) -> ModelChoice:
+        model, _, effort = spec.partition(":")
+        return cls(model, effort or "medium")
+
+
+# 프리셋 (product-decisions "모델 조합"). 균형: 분석은 Opus, 번역은 Sonnet (0단계 2+3: 설정집이 있으면 Sonnet도 화자 오류 0)
+PRESETS = {
+    "quality": (ModelChoice("opus", "high"), ModelChoice("opus", "medium")),
+    "balanced": (ModelChoice("opus", "high"), ModelChoice("sonnet", "medium")),
+}
+
+
+@dataclass
+class RegionInput:
+    id: int
+    box: Box
+    kind_hint: str
+    ocr_text: str
+    capacity: int  # 번역 언어로 대략 몇 글자 들어가는가
+
+
+@dataclass
+class PageInput:
+    number: int  # 묶음 안의 페이지 번호 (1부터)
+    image: np.ndarray
+    regions: list[RegionInput]
+
+
+@dataclass
+class RegionResult:
+    id: int
+    is_text: bool
+    reading_order: int
+    kind: str
+    tone: str
+    speaker: str
+    speaker_confidence: str
+    addressee: str
+    source_text: str
+    translation: str
+    memo: str
+    flags: list[str] = field(default_factory=list)
+
+
+@dataclass
+class MissingRegion:
+    """AI가 찾았지만 감지가 놓친 글자. AI가 말하는 위치는 믿을 수 없다 → 위치 확인 필요."""
+
+    page: int
+    location_hint: str
+    kind: str
+    source_text: str
+    translation: str
+
+
+@dataclass
+class PageTranslation:
+    regions: dict[int, RegionResult]
+    missing: list[MissingRegion] = field(default_factory=list)
+    calls: list[Completion] = field(default_factory=list)
+
+
+def encode_image(img: np.ndarray, max_edge: int) -> Block:
+    im = Image.fromarray(img)
+    s = min(1.0, max_edge / max(im.size))
+    if s < 1:
+        im = im.resize((round(im.size[0] * s), round(im.size[1] * s)), Image.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=90)
+    data = base64.b64encode(buf.getvalue()).decode()
+    return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": data}}
+
+
+def mark_regions(img: np.ndarray, regions: list[RegionInput]) -> np.ndarray:
+    """Set-of-Mark: 영역마다 번호 꼬리표를 그린 사본 (AI에게만 보낸다)."""
+    im = Image.fromarray(img)
+    d = ImageDraw.Draw(im)
+    f = ImageFont.load_default(max(20, im.size[0] // 45))
+    line = max(2, im.size[0] // 800)
+    for r in regions:
+        x0, y0, x1, y1 = r.box
+        d.rectangle([x0, y0, x1, y1], outline=(255, 0, 255), width=line)
+        tag = str(r.id)
+        tw, th = d.textbbox((0, 0), tag, font=f)[2:]
+        tx, ty = x0, max(0, y0 - th - 10)
+        d.rectangle([tx, ty, tx + tw + 12, ty + th + 10], fill=(255, 0, 255))
+        d.text((tx + 6, ty + 2), tag, font=f, fill="white")
+    return np.array(im)
+
+
+def region_lines(page: PageInput) -> str:
+    h, w = page.image.shape[:2]
+    out = []
+    for r in page.regions:
+        x0, y0, x1, y1 = r.box
+        out.append(
+            f"#{r.id} [{r.kind_hint}] box(x,y,w,h %)=({100 * x0 / w:.0f},{100 * y0 / h:.0f},"
+            f"{100 * (x1 - x0) / w:.0f},{100 * (y1 - y0) / h:.0f}) fits≈{r.capacity} chars "
+            f"ocr={json.dumps(r.ocr_text, ensure_ascii=False)}"
+        )
+    return "\n".join(out)
+
+
+def _sample(pages: list[PageInput], n: int) -> list[PageInput]:
+    if len(pages) <= n:
+        return pages
+    idx = sorted({round(i * (len(pages) - 1) / (n - 1)) for i in range(n)})
+    return [pages[i] for i in idx]
+
+
+class Translator:
+    def __init__(
+        self,
+        provider: Provider,
+        source: str,
+        target: str,
+        display: str = "ko",
+        analysis: ModelChoice | None = None,
+        translation: ModelChoice | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ):
+        self.provider = provider
+        self.source, self.target, self.display = source, target, display
+        self.analysis = analysis or PRESETS["balanced"][0]
+        self.translation = translation or PRESETS["balanced"][1]
+        self.sleep = sleep
+        self.calls: list[Completion] = []
+
+    # ---------- 호출 ----------
+    def _call(self, system: str, content: list[Block], schema: dict, choice: ModelChoice) -> Completion:
+        """일시적 오류는 간격을 두고 재시도, 형식 깨짐은 한 번 더. 거절·한도·로그인은 그대로 올린다."""
+        bad_output_retried = False
+        attempt = 0
+        while True:
+            try:
+                c = self.provider.complete(system, content, schema, choice.model, choice.effort)
+                self.calls.append(c)
+                return c
+            except Transient:
+                if attempt >= len(RETRY_SLEEPS):
+                    raise
+                self.sleep(RETRY_SLEEPS[attempt])
+                attempt += 1
+            except BadOutput:
+                if bad_output_retried:
+                    raise
+                bad_output_retried = True
+
+    # ---------- 작품 분석 ----------
+    def analyze(self, pages: list[PageInput]) -> dict:
+        content: list[Block] = [
+            {"type": "text", "text": "Pages in order. Images are a sample; OCR text covers every page."}
+        ]
+        shown = {p.number for p in _sample(pages, ANALYSIS_MAX_IMAGES)}
+        for p in pages:
+            content.append({"type": "text", "text": f"Page {p.number}:"})
+            if p.number in shown:
+                content.append(encode_image(p.image, ANALYSIS_EDGE))
+            ocr = "\n".join(r.ocr_text for r in p.regions) or "(no text)"
+            content.append({"type": "text", "text": "OCR:\n" + ocr})
+        system = prompts.analysis_system(self.source, self.target, self.display)
+        return self._call(system, content, prompts.BIBLE_SCHEMA, self.analysis).output
+
+    # ---------- 번역 ----------
+    def translate_page(self, page: PageInput, bible: dict, previous: list[str] | None = None) -> PageTranslation:
+        """페이지 하나를 번역한다. 응답에 빠진 영역 번호는 한 번 더 요청한다."""
+        known = {r.id for r in page.regions}
+        result = PageTranslation({})
+        if not known:
+            return result
+        system = prompts.translation_system(self.source, self.target, self.display, bible)
+        try:
+            out = self._call(
+                system, self._page_content(page, page.regions, previous), prompts.TRANSLATE_SCHEMA, self.translation
+            )
+        except Refused:
+            return self._text_only(page, bible)
+        result.calls.append(out)
+        self._merge(result, out.output, page, known)
+        if missing := [r for r in page.regions if r.id not in result.regions]:
+            note = f"Answer only for these region ids: {[r.id for r in missing]}."
+            try:
+                out = self._call(
+                    system,
+                    self._page_content(page, missing, previous, note),
+                    prompts.TRANSLATE_SCHEMA,
+                    self.translation,
+                )
+                result.calls.append(out)
+                self._merge(result, out.output, page, {r.id for r in missing}, with_missing=False)
+            except Refused:
+                pass
+        for r in page.regions:
+            if r.id not in result.regions:
+                result.regions[r.id] = _untranslated(r)
+        return result
+
+    def _page_content(
+        self, page: PageInput, regions: list[RegionInput], previous: list[str] | None, note: str = ""
+    ) -> list[Block]:
+        content: list[Block] = []
+        if previous:
+            content.append(
+                {
+                    "type": "text",
+                    "text": "Previous page, for flow (speaker: source → translation):\n" + "\n".join(previous),
+                }
+            )
+        sub = PageInput(page.number, page.image, regions)
+        content += [
+            {"type": "text", "text": f"Page {page.number}:"},
+            encode_image(mark_regions(page.image, page.regions), TRANSLATE_EDGE),
+            {"type": "text", "text": "Regions:\n" + region_lines(sub) + (f"\n\n{note}" if note else "")},
+        ]
+        return content
+
+    def _merge(self, result: PageTranslation, output: dict, page: PageInput, ids: set[int], with_missing=True):
+        for raw in output.get("regions", []):
+            try:
+                r = RegionResult(**{k: raw[k] for k in prompts._REGION_PROPS})
+            except (KeyError, TypeError):
+                continue
+            if r.id not in ids or r.id in result.regions:
+                continue
+            r.translation = " ".join(r.translation.split())  # 줄바꿈은 식자가 정한다
+            if r.is_text and r.speaker_confidence == "low" and r.kind in ("dialogue", "aside"):
+                r.flags.append(FLAG_SPEAKER)
+            result.regions[r.id] = r
+        if with_missing:
+            for m in output.get("missing_regions", []):
+                result.missing.append(
+                    MissingRegion(
+                        page.number,
+                        m.get("location_hint", ""),
+                        m.get("kind", ""),
+                        m.get("source_text", ""),
+                        m.get("translation", ""),
+                    )
+                )
+
+    def _text_only(self, page: PageInput, bible: dict) -> PageTranslation:
+        """페이지가 거절되면 대사만 한 번 더 (원문 그대로, 같은 모델). 다시 거절되면 번역되지 않음으로 둔다."""
+        result = PageTranslation({})
+        system = prompts.text_only_system(self.source, self.target, self.display, bible)
+        lines = "\n".join(f"#{r.id} [{r.kind_hint}] {json.dumps(r.ocr_text, ensure_ascii=False)}" for r in page.regions)
+        content: list[Block] = [{"type": "text", "text": f"Page {page.number} dialogue (OCR):\n{lines}"}]
+        try:
+            out = self._call(system, content, prompts.TRANSLATE_SCHEMA, self.translation)
+            result.calls.append(out)
+            self._merge(result, out.output, page, {r.id for r in page.regions}, with_missing=False)
+            for r in result.regions.values():
+                r.flags.append(FLAG_TEXT_ONLY)
+        except Refused:
+            pass
+        for r in page.regions:
+            if r.id not in result.regions:
+                result.regions[r.id] = _untranslated(r)
+        return result
+
+    # ---------- 넘칠 때 ----------
+    def shorten(self, items: list[tuple[int, str, int]]) -> dict[int, str]:
+        """(id, 번역문, 최대 글자 수) → 더 짧은 번역문. 실패하면 빈 dict."""
+        if not items:
+            return {}
+        lines = "\n".join(f"#{i} (max {n} chars): {json.dumps(t, ensure_ascii=False)}" for i, t, n in items)
+        try:
+            out = self._call(
+                prompts.shorten_system(self.target),
+                [{"type": "text", "text": lines}],
+                prompts.SHORTEN_SCHEMA,
+                self.translation,
+            )
+        except (Refused, BadOutput, Transient):
+            return {}
+        wanted = {i for i, _, _ in items}
+        return {
+            x["id"]: " ".join(x["translation"].split()) for x in out.output.get("items", []) if x.get("id") in wanted
+        }
+
+
+def _untranslated(r: RegionInput) -> RegionResult:
+    return RegionResult(r.id, True, 0, "dialogue", "normal", "", "low", "", r.ocr_text, "", "", [FLAG_UNTRANSLATED])

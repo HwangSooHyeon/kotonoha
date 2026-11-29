@@ -1,0 +1,198 @@
+"""AI 단계: 가짜 제공자로 결정적으로 돌린다 (v1-plan 5. 테스트 방침)."""
+
+import json
+
+import numpy as np
+import pytest
+
+from kotonoha.ai import (
+    ANALYSIS_MAX_IMAGES,
+    FLAG_SPEAKER,
+    FLAG_TEXT_ONLY,
+    FLAG_UNTRANSLATED,
+    PageInput,
+    RegionInput,
+    Translator,
+)
+from kotonoha.ai.claude_cli import parse_stream
+from kotonoha.ai.provider import AuthRequired, BadOutput, Completion, LimitReached, Refused, Transient
+
+
+class FakeProvider:
+    """미리 정한 응답(dict 또는 예외)을 차례로 돌려주고, 받은 요청을 기록한다."""
+
+    def __init__(self, *responses):
+        self.responses = list(responses)
+        self.requests = []
+
+    def complete(self, system, content, schema, model, effort):
+        self.requests.append({"system": system, "content": content, "model": model})
+        r = self.responses.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return Completion(r, model)
+
+
+def region(id_, **kw):
+    base = {
+        "id": id_,
+        "is_text": True,
+        "reading_order": id_,
+        "kind": "dialogue",
+        "tone": "normal",
+        "speaker": "mayu",
+        "speaker_confidence": "high",
+        "addressee": "ani",
+        "source_text": f"src{id_}",
+        "translation": f"번역 {id_}",
+        "memo": "",
+    }
+    return base | kw
+
+
+def page(n=1, ids=(1, 2, 3)):
+    regs = [RegionInput(i, (10.0 * i, 10, 10.0 * i + 8, 40), "bubble_text", f"ocr{i}", 12) for i in ids]
+    return PageInput(n, np.full((200, 150, 3), 255, np.uint8), regs)
+
+
+def texts(req):
+    return "\n".join(b["text"] for b in req["content"] if b["type"] == "text")
+
+
+def test_missing_ids_are_requested_again_and_merged():
+    fake = FakeProvider(
+        {"regions": [region(1), region(3, translation="여러\n줄"), region(99)], "missing_regions": []},
+        {"regions": [region(2)], "missing_regions": []},
+    )
+    res = Translator(fake, "ja", "ko").translate_page(page(), {"characters": []})
+    assert set(res.regions) == {1, 2, 3}  # 모르는 번호(99)는 버림
+    assert res.regions[3].translation == "여러 줄"
+    assert "Answer only for these region ids: [2]" in texts(fake.requests[1])
+
+
+def test_low_speaker_confidence_gets_review_flag():
+    fake = FakeProvider({"regions": [region(1, speaker_confidence="low"), region(2), region(3)], "missing_regions": []})
+    res = Translator(fake, "ja", "ko").translate_page(page(), {})
+    assert res.regions[1].flags == [FLAG_SPEAKER] and res.regions[2].flags == []
+
+
+def test_missing_text_found_by_ai_is_kept_for_location_check():
+    miss = {
+        "location_hint": "TV screen",
+        "kind": "scene_text",
+        "source_text": "地域活性化",
+        "translation": "지역 활성화",
+    }
+    fake = FakeProvider({"regions": [region(1), region(2), region(3)], "missing_regions": [miss]})
+    res = Translator(fake, "ja", "ko").translate_page(page(n=4), {})
+    assert [(m.page, m.source_text) for m in res.missing] == [(4, "地域活性化")]
+
+
+def test_refused_page_is_retried_once_as_text_only_without_image():
+    fake = FakeProvider(Refused("no"), {"regions": [region(1), region(2), region(3)], "missing_regions": []})
+    res = Translator(fake, "ja", "ko").translate_page(page(), {})
+    assert all(r.flags == [FLAG_TEXT_ONLY] for r in res.regions.values())
+    second = fake.requests[1]
+    assert not any(b["type"] == "image" for b in second["content"])
+    assert "ocr1" in texts(second) and "published comic" in second["system"]
+    assert second["model"] == fake.requests[0]["model"]  # 모델을 바꾸지 않는다
+
+
+def test_refused_twice_leaves_source_untranslated():
+    fake = FakeProvider(Refused("no"), Refused("no"))
+    res = Translator(fake, "ja", "ko").translate_page(page(), {})
+    assert all(r.flags == [FLAG_UNTRANSLATED] and r.translation == "" for r in res.regions.values())
+    assert len(fake.requests) == 2
+
+
+def test_transient_errors_retry_with_backoff_then_give_up():
+    slept = []
+    ok = {"regions": [region(1), region(2), region(3)], "missing_regions": []}
+    tr = Translator(FakeProvider(Transient("x"), Transient("x"), ok), "ja", "ko", sleep=slept.append)
+    assert len(tr.translate_page(page(), {}).regions) == 3 and slept == [2.0, 8.0]
+    tr = Translator(FakeProvider(Transient("x"), Transient("x"), Transient("x")), "ja", "ko", sleep=slept.append)
+    with pytest.raises(Transient):
+        tr.translate_page(page(), {})
+
+
+def test_limit_reached_is_not_retried():
+    fake = FakeProvider(LimitReached("limit", 123.0))
+    with pytest.raises(LimitReached):
+        Translator(fake, "ja", "ko").translate_page(page(), {})
+    assert len(fake.requests) == 1
+
+
+def test_analysis_sends_a_sample_of_images_but_all_ocr_text():
+    pages = [page(n, ids=(n,)) for n in range(1, 41)]
+    fake = FakeProvider({"summary": "", "characters": []})
+    Translator(fake, "ja", "ko").analyze(pages)
+    content = fake.requests[0]["content"]
+    assert sum(b["type"] == "image" for b in content) == ANALYSIS_MAX_IMAGES
+    assert all(f"ocr{n}" in texts(fake.requests[0]) for n in range(1, 41))
+
+
+def test_previous_page_translations_are_sent_for_flow():
+    fake = FakeProvider({"regions": [region(1), region(2), region(3)], "missing_regions": []})
+    Translator(fake, "ja", "ko").translate_page(page(), {}, previous=["mayu: えー → 에~"])
+    assert "mayu: えー → 에~" in texts(fake.requests[0])
+
+
+# ---------- Claude CLI 출력 해석 ----------
+def stream(*events):
+    return "\n".join(json.dumps(e) for e in events)
+
+
+RESULT_OK = {
+    "type": "result",
+    "subtype": "success",
+    "is_error": False,
+    "result": "{}",
+    "structured_output": {"ok": True},
+    "total_cost_usd": 0.01,
+    "usage": {},
+}
+
+
+def test_parse_success():
+    c = parse_stream(stream({"type": "system"}, RESULT_OK), "", 0, "sonnet", 1.0)
+    assert c.output == {"ok": True} and c.cost_usd == 0.01
+
+
+def test_parse_translation_mentioning_login_is_still_success():
+    ok = RESULT_OK | {"result": '{"t": "please /login"}', "structured_output": {"t": "please /login"}}
+    assert parse_stream(stream(ok), "", 0, "sonnet", 1.0).output == {"t": "please /login"}
+
+
+@pytest.mark.parametrize(
+    ("events", "stderr", "error"),
+    [
+        (
+            [
+                {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1795986600}},
+                RESULT_OK | {"is_error": True, "structured_output": None},
+            ],
+            "",
+            LimitReached,
+        ),
+        (
+            [{"type": "assistant", "message": {"stop_reason": "refusal"}}, RESULT_OK | {"structured_output": None}],
+            "",
+            Refused,
+        ),
+        ([RESULT_OK | {"is_error": True, "api_error_status": 529, "result": "Overloaded"}], "", Transient),
+        ([RESULT_OK | {"is_error": True, "api_error_status": 401, "result": "Invalid API key"}], "", AuthRequired),
+        ([], "Not logged in · Please run /login", AuthRequired),
+        ([], "segfault", Transient),
+        ([RESULT_OK | {"structured_output": None, "result": "I cannot"}], "", BadOutput),
+    ],
+)
+def test_parse_errors_by_kind(events, stderr, error):
+    with pytest.raises(error):
+        parse_stream(stream(*events), stderr, 1, "sonnet", 1.0)
+
+
+def test_limit_carries_reset_time():
+    ev = {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1795986600}}
+    with pytest.raises(LimitReached) as e:
+        parse_stream(stream(ev), "", 1, "sonnet", 1.0)
+    assert e.value.reset_at == 1795986600
