@@ -252,3 +252,17 @@ def test_comparison_runs_each_combo_on_the_sample_without_touching_the_library(t
     assert events
     svc.cancel()
     lib.close()
+
+
+def test_estimate_counts_the_analysis_once_and_scales_translation_by_pages(tmp_path):
+    """실측(M7): 작품 분석 사용량은 이미지 수가 늘어도 거의 그대로 → 쪽 수로 늘리지 않는다."""
+    from pathlib import PurePosixPath
+
+    from kotonoha.ai import ModelChoice
+    from kotonoha.compare import Comparison
+
+    cmp = Comparison(tmp_path, tmp_path, [(ModelChoice("sonnet", "high"), ModelChoice("haiku", "medium"))])
+    cmp.sample, cmp.total_pages = [PurePosixPath(f"{i}.jpg") for i in range(3)], 12
+    r = cmp.results[0]
+    r.state, r.calls, r.cost_usd, r.analysis_cost, r.wall_s, r.analysis_wall = "done", 4, 0.1859, 0.1716, 212.1, 113.6
+    assert cmp.estimate(r) == {"cost_usd": 0.23, "wall_s": 508, "calls": 13}  # 같은 조합 10쪽 실제: $0.24

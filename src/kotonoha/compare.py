@@ -7,7 +7,8 @@
 숨기는 것:
 - 샘플 고르기: 페이지 만화는 고르게 퍼진 후보 몇 쪽에서 글자가 가장 많은 쪽, 웹툰은 첫 화의 앞 조각들
 - 샘플은 앱 데이터 폴더(compare/)에 복사해 쓰고, 다음 비교나 취소 때 지운다. 원본은 건드리지 않는다
-- 묶음 전체 예상치: 샘플의 쪽당 번역 사용량 × 쪽 수 + 작품 분석 사용량(이미지 20장까지 늘려 잡음). 대략이다
+- 묶음 전체 예상치: 샘플의 작품 분석 사용량 + 쪽당 번역 사용량 × 쪽 수. 대략이다
+  (작품 분석은 이미지 수가 늘어도 거의 그대로였다: 3장 $0.172, 12장 $0.199. 대부분이 출력이라서. M7 결과 참고)
 """
 
 from __future__ import annotations
@@ -25,7 +26,6 @@ from .library import DONE, JobSpec, Library
 SAMPLE_PAGES = 3
 CANDIDATES = 6  # 페이지 만화: 이만큼 후보를 감지해서 글자가 많은 쪽을 고른다
 MAX_COMBOS = 4
-ANALYSIS_IMAGES = 20  # 작품 분석에 보내는 이미지 수 (ai.ANALYSIS_MAX_IMAGES)
 
 
 @dataclass
@@ -149,15 +149,15 @@ class Comparison:
 
     # ---------- 보기 ----------
     def estimate(self, res: ComboResult) -> dict | None:
-        """묶음 전체 예상치 (대략): 쪽당 번역 사용량 × 쪽 수 + 작품 분석(이미지 수만큼 늘려 잡음)."""
+        """묶음 전체 예상치 (대략): 작품 분석 한 번 + 쪽당 번역 사용량 × 쪽 수.
+        작품 분석은 이미지 수에 비례해 늘리지 않는다 (실측에서 거의 그대로였다)."""
         n = max(1, len(self.sample))
         if res.state != "done":
             return None
-        scale = max(1.0, min(self.total_pages, ANALYSIS_IMAGES) / n)
         per_cost = (res.cost_usd - res.analysis_cost) / n
         per_wall = (res.wall_s - res.analysis_wall) / n
-        return {"cost_usd": round(res.analysis_cost * scale + per_cost * self.total_pages, 2),
-                "wall_s": round(res.analysis_wall * scale + per_wall * self.total_pages),
+        return {"cost_usd": round(res.analysis_cost + per_cost * self.total_pages, 2),
+                "wall_s": round(res.analysis_wall + per_wall * self.total_pages),
                 "calls": round(1 + (res.calls - 1) / n * self.total_pages) if res.calls else 0}
 
     def to_dict(self) -> dict:
