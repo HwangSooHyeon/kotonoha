@@ -1,0 +1,88 @@
+"""M8 모델 다운로드 관리: 묶음 단위로 받고 지우고 확인한다. 처음 쓰는 언어의 작업은 그 언어의 묶음을 먼저 받는다."""
+
+import pytest
+
+from kotonoha import assets
+from kotonoha.connect import AssetDownload
+from kotonoha.jobs import Runner, enqueue
+from kotonoha.library import DONE, WAITING, JobSpec, Library
+from kotonoha.typesetting import FontBook
+
+from .fakes import BIBLE, PAGE1, PAGE3, FakeProvider, FakeVision, make_bundle, no_inpaint
+
+
+@pytest.fixture
+def cache(tmp_path, monkeypatch):
+    """가짜 묶음 하나를 받아 둔 개발용 폴더 (같은 구조)."""
+    monkeypatch.setenv("KOTONOHA_DATA_DIR", str(tmp_path / "data"))
+    src = tmp_path / "cache"
+    files = []
+    for name, data in (("models/a.bin", b"aaaa"), ("models/b.bin", b"bbbbbb")):
+        (src / name).parent.mkdir(parents=True, exist_ok=True)
+        (src / name).write_bytes(data)
+        files.append(assets.Asset(name, "https://example.invalid/" + name, assets._sha256(src / name), len(data), "MIT"))
+    monkeypatch.setitem(assets.PACKS, "src_xx", files)
+    return src, files
+
+
+def test_packs_cover_every_file_once():
+    files = [a for p in assets.PACKS.values() for a in p]
+    assert sorted(a.name for a in files) == sorted(a.name for a in assets.ALL)
+    assert assets.packs_for("ja", "ko") == ["base", "src_ja", "font_ko"]
+    assert {a for p in assets.packs_for("ko", "en") for a in assets.PACKS[p]} == set(assets.needed("ko", "en"))
+
+
+def test_fetch_a_pack_then_verify_and_remove(cache):
+    src, files = cache
+    d = AssetDownload(source_dir=src)
+    d._fetch(files)
+    info = assets.pack_info("src_xx")
+    assert info["ready"] and info["size"] == 10 and info["files"][0]["source"] == "example.invalid"
+    assets.path(files[1]).write_bytes(b"tamper")  # 크기는 같고 내용이 다름
+    assert assets.verify("src_xx") == ["models/b.bin"]
+    assert assets.pack_info("src_xx")["partial"]
+    assets.remove("src_xx")
+    assert assets.pack_info("src_xx")["missing_bytes"] == 10
+
+
+@pytest.mark.fonts
+def test_a_job_fetches_the_files_its_languages_need_first(tmp_path, monkeypatch):
+    fetched = []
+    fake = assets.Asset("models/new-lang.bin", "https://example.invalid/x", "0" * 64, 3, "MIT")
+    monkeypatch.setattr(assets, "needed", lambda s, t: [fake])
+    monkeypatch.setattr(assets, "missing", lambda files: [a for a in files if a == fake and not fetched])
+
+    def fetch(files):
+        fetched.extend(files)
+
+    root, dets = make_bundle(tmp_path / "vol")
+    lib = Library(tmp_path / "lib")
+    job, _ = enqueue(lib, root, JobSpec(pilot=0))
+    stages = []
+    runner = Runner(lib, FakeProvider(BIBLE, PAGE1, PAGE3), vision=lambda _: FakeVision(dets), fonts=FontBook.for_target,
+                    inpaint=no_inpaint, sleep=lambda s: None, fetch_assets=fetch)
+    runner.events.subscribe(lambda ev: ev.stage and stages.append(ev.stage))
+    runner.run()
+    assert fetched == [fake] and stages[0] == "assets"
+    assert lib.job(job.id).status == DONE
+    lib.close()
+
+
+@pytest.mark.fonts
+def test_offline_fetch_makes_the_job_wait_and_retry(tmp_path, monkeypatch):
+    fake = assets.Asset("models/new-lang.bin", "https://example.invalid/x", "0" * 64, 3, "MIT")
+    monkeypatch.setattr(assets, "needed", lambda s, t: [fake])
+    monkeypatch.setattr(assets, "missing", lambda files: [a for a in files if a == fake])
+
+    def offline(files):
+        raise OSError("no network")
+
+    root, dets = make_bundle(tmp_path / "vol")
+    lib = Library(tmp_path / "lib")
+    job, _ = enqueue(lib, root, JobSpec(pilot=0))
+    runner = Runner(lib, FakeProvider(), vision=lambda _: FakeVision(dets), fonts=FontBook.for_target,
+                    inpaint=no_inpaint, sleep=lambda s: runner.stop(), fetch_assets=offline)
+    runner.run()
+    j = lib.job(job.id)
+    assert j.status == WAITING and j.pause_reason == "transient"
+    lib.close()

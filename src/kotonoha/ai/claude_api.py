@@ -16,6 +16,7 @@ import time
 
 import anthropic
 
+from ..i18n import tr
 from .provider import AuthRequired, BadOutput, Block, Completion, LimitReached, Refused, Transient
 
 # Claude Code의 모델 별칭 → API 모델 id (2026-11 기준 최신)
@@ -61,11 +62,15 @@ class ClaudeAPI:
         try:
             self.client.models.retrieve(MODELS["sonnet"])
         except anthropic.AuthenticationError as e:
-            raise AuthRequired("API 키가 올바르지 않습니다 (401). 키를 다시 확인하세요.") from e
+            raise AuthRequired(tr("API 키가 올바르지 않습니다 (401). 키를 다시 확인하세요.",
+                                   "The API key is not valid (401). Check the key.",
+                                   "APIキーが正しくありません (401)。キーを確認してください。")) from e
         except anthropic.PermissionDeniedError as e:
-            raise AuthRequired("이 키로는 모델을 쓸 수 없습니다 (403). 키의 권한을 확인하세요.") from e
+            raise AuthRequired(tr("이 키로는 모델을 쓸 수 없습니다 (403). 키의 권한을 확인하세요.",
+                                   "This key can't use the models (403). Check the key's permissions.",
+                                   "このキーではモデルを使えません (403)。キーの権限を確認してください。")) from e
         except anthropic.APIConnectionError as e:
-            raise Transient(f"연결할 수 없습니다: {e}") from e
+            raise Transient(tr("연결할 수 없습니다: {e}", "Can't connect: {e}", "接続できません: {e}", e=e)) from e
 
     def complete(self, system: str, content: list[Block], schema: dict, model: str, effort: str) -> Completion:
         model_id = MODELS.get(model, model)
@@ -80,31 +85,35 @@ class ClaudeAPI:
             ) as stream:
                 msg = stream.get_final_message()
         except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as e:
-            raise AuthRequired(f"API 키 오류: {e.message}") from e
+            raise AuthRequired(tr("API 키 오류: {m}", "API key error: {m}", "APIキーのエラー: {m}", m=e.message)) from e
         except (anthropic.PaymentRequiredError, anthropic.EnforcedSpendLimitReachedError) as e:
-            raise LimitReached(f"크레딧이나 지출 한도가 부족합니다: {e.message}") from e
+            raise LimitReached(tr("크레딧이나 지출 한도가 부족합니다: {m}", "Out of credits or over the spend limit: {m}",
+                                   "クレジットか支出上限が不足しています: {m}", m=e.message)) from e
         except anthropic.RateLimitError as e:  # SDK가 두 번 재시도한 뒤에도
-            raise LimitReached(f"사용 한도: {e.message}", _retry_at(e)) from e
+            raise LimitReached(tr("사용 한도: {m}", "Usage limit: {m}", "使用上限: {m}", m=e.message), _retry_at(e)) from e
         except (anthropic.APIConnectionError, anthropic.APITimeoutError, anthropic.InternalServerError) as e:
-            raise Transient(f"일시적 오류: {e}") from e
+            raise Transient(tr("일시적 오류: {e}", "Temporary error: {e}", "一時的なエラー: {e}", e=e)) from e
         except anthropic.BadRequestError as e:
-            raise BadOutput(f"요청 오류: {e.message}") from e
+            raise BadOutput(tr("요청 오류: {m}", "Request error: {m}", "リクエストのエラー: {m}", m=e.message)) from e
         except anthropic.APIStatusError as e:
             if e.status_code >= 500 or e.status_code in (408, 409):
-                raise Transient(f"API 오류 {e.status_code}: {e.message}") from e
-            raise BadOutput(f"API 오류 {e.status_code}: {e.message}") from e
+                raise Transient(tr("API 오류 {c}: {m}", "API error {c}: {m}", "APIエラー {c}: {m}", c=e.status_code,
+                                   m=e.message)) from e
+            raise BadOutput(tr("API 오류 {c}: {m}", "API error {c}: {m}", "APIエラー {c}: {m}", c=e.status_code,
+                               m=e.message)) from e
         wall = round(time.monotonic() - t, 1)
         if msg.stop_reason == "refusal":
             raise Refused(getattr(msg.stop_details, "explanation", None) or "refused")
         if msg.stop_reason == "max_tokens":
-            raise BadOutput("응답이 최대 길이에서 잘렸습니다")
+            raise BadOutput(tr("응답이 최대 길이에서 잘렸습니다", "The response was cut off at the maximum length",
+                               "応答が最大長で途切れました"))
         text = next((b.text for b in msg.content if b.type == "text"), "")
         try:
             out = json.loads(text)
         except json.JSONDecodeError as e:
-            raise BadOutput(f"JSON이 아닌 응답: {text[:200]}") from e
+            raise BadOutput(tr("JSON이 아닌 응답: {t}", "Not a JSON response: {t}", "JSONではない応答: {t}", t=text[:200])) from e
         if not isinstance(out, dict):
-            raise BadOutput("객체가 아닌 응답")
+            raise BadOutput(tr("객체가 아닌 응답", "The response is not an object", "オブジェクトではない応答"))
         usage = msg.usage.model_dump() if hasattr(msg.usage, "model_dump") else {}
         return Completion(out, model, wall, cost(model_id, msg.usage), usage)
 

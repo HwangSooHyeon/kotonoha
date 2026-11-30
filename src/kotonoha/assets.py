@@ -1,6 +1,8 @@
 """모델과 글꼴 파일: 검증한 버전을 고정해 두고, 필요할 때 받아서 체크섬을 확인한다.
 
-받은 파일은 앱 데이터 폴더(`data_dir()`) 아래 `assets/<이름>`에 둔다.
+받은 파일은 앱 데이터 폴더(`data_dir()`) 아래 `assets/<이름>`에 둔다. 파일은 묶음(PACKS)으로 받고 지운다:
+공통(감지·글자 분할·지우기), 원문 언어별 인식, 번역 언어별 글꼴. 처음에는 쓸 것만 받고, 다른 언어의 작업을
+시작하면 그때 받는다 (product-decisions "AI 모델 파일은 처음 실행할 때 필요한 것만 받는다").
 TODO(M8): 받는 곳을 우리 GitHub Releases로 옮긴다 (product-decisions "AI 모델 파일"). 지금은 원래 배포처의 고정 커밋.
 """
 
@@ -125,9 +127,51 @@ TYPESETTING = {"ko": FOR_KO_TYPESETTING, "ja": FOR_JA_TYPESETTING, "en": FOR_EN_
 ALL = list(dict.fromkeys(FOR_JA + FOR_KO + FOR_KO_TYPESETTING + FOR_JA_TYPESETTING + FOR_EN_TYPESETTING))
 
 
+BASE = [DETECTOR, TEXT_MASK, LAMA]  # 원문 언어와 상관없이 쓰는 것
+# 묶음: 받기·지우기 단위. 화면에는 이 순서로 보인다
+PACKS: dict[str, list[Asset]] = {
+    "base": BASE,
+    "src_ja": [a for a in FOR_JA if a not in BASE],
+    "src_ko": [a for a in FOR_KO if a not in BASE],
+    "font_ko": FOR_KO_TYPESETTING,
+    "font_ja": FOR_JA_TYPESETTING,
+    "font_en": FOR_EN_TYPESETTING,
+}
+
+
 def needed(source: str, target: str) -> list[Asset]:
     """그 원문·번역 언어로 번역하는 데 필요한 파일."""
     return list(dict.fromkeys(SOURCE.get(source, []) + TYPESETTING.get(target, [])))
+
+
+def packs_for(source: str, target: str) -> list[str]:
+    return ["base", f"src_{source}", f"font_{target}"]
+
+
+def pack_info(pid: str) -> dict:
+    files = PACKS[pid]
+    miss = missing(files)
+    return {"id": pid, "size": sum(a.size for a in files), "missing_bytes": sum(a.size for a in miss),
+            "ready": not miss, "partial": bool(miss) and len(miss) < len(files),
+            "files": [{"name": a.name, "size": a.size, "license": a.license, "ready": a not in miss,
+                       "source": a.url.split("/")[2]} for a in files]}
+
+
+def remove(pid: str) -> None:
+    """묶음을 지운다 (다시 받을 수 있다)."""
+    for a in PACKS[pid]:
+        path(a).unlink(missing_ok=True)
+
+
+def verify(pid: str) -> list[str]:
+    """받아 둔 파일의 체크섬을 다시 확인한다. 틀린 파일은 지우고(다시 받게) 이름을 돌려준다."""
+    bad = []
+    for a in PACKS[pid]:
+        p = path(a)
+        if p.exists() and _sha256(p) != a.sha256:
+            p.unlink(missing_ok=True)
+            bad.append(a.name)
+    return bad
 
 
 def data_dir() -> Path:

@@ -4,6 +4,100 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, useSyncExternalStore } from "react";
 import { api, LANG_LABEL, useJobs, useStatus, type ExportOptions, type Job, type Lang } from "./api";
 import { Button, Segmented, Sheet } from "./components";
+import { msgs, useT } from "./i18n";
+
+const M = msgs({
+  ko: {
+    title: "내보내기",
+    intro: (name: string, lang: string) => `${name} → ${lang}. 설정은 이 작품의 다음 묶음에도 그대로 써요.`,
+    close: "닫기",
+    form: "묶음 형태",
+    folder: "폴더",
+    sameAs: (kind: string) => `원본과 같게 (${kind})`,
+    image: "이미지 포맷",
+    same: "원본과 같게",
+    pdfNote: "PDF에는 JPEG는 그대로, 나머지는 무손실로 넣어요.",
+    quality: "품질",
+    matchOriginal: "원본에 맞춤",
+    lossyNote: "JPEG·WebP에 써요. 원본에 맞춤은 JPEG 원본의 압축 설정을 그대로 써요.",
+    pngNote: "PNG는 무손실이에요.",
+    scope: "처리 범위",
+    changedOnly: "바뀐 페이지만 다시 저장",
+    all: "전체 다시 저장",
+    where: "위치",
+    beside: "원본 옆",
+    chosen: "고른 폴더",
+    choose: "고르기",
+    result: "결과",
+    copyNote: "글자를 바꾸지 않은 페이지는 원본을 그대로 복사해요. ",
+    allNote: "모든 페이지를 고른 포맷으로 다시 저장해요. ",
+    noOverwrite: "원본은 덮어쓰지 않아요.",
+    redrawNote: " 포맷이나 품질이 바뀌어 번역한 페이지를 다시 그려요(AI는 다시 부르지 않아요).",
+    cancel: "취소",
+    exportNow: "이 설정으로 내보내기",
+    save: "저장",
+  },
+  en: {
+    title: "Export",
+    intro: (name: string, lang: string) => `${name} → ${lang}. These settings are also used for this work's next volumes.`,
+    close: "Close",
+    form: "Package",
+    folder: "Folder",
+    sameAs: (kind: string) => `Same as original (${kind})`,
+    image: "Image format",
+    same: "Same as original",
+    pdfNote: "In a PDF, JPEG pages go in as they are and everything else is stored losslessly.",
+    quality: "Quality",
+    matchOriginal: "Match original",
+    lossyNote: "Used for JPEG and WebP. Match original keeps the compression settings of the original JPEG.",
+    pngNote: "PNG is lossless.",
+    scope: "Pages to re-save",
+    changedOnly: "Changed pages only",
+    all: "All pages",
+    where: "Location",
+    beside: "Next to the original",
+    chosen: "Chosen folder",
+    choose: "Choose",
+    result: "Output",
+    copyNote: "Pages whose text wasn't changed are copied from the original as they are. ",
+    allNote: "Every page is saved again in the chosen format. ",
+    noOverwrite: "The original is never overwritten.",
+    redrawNote: " The format or quality changed, so translated pages will be redrawn (no AI calls).",
+    cancel: "Cancel",
+    exportNow: "Export with these settings",
+    save: "Save",
+  },
+  ja: {
+    title: "書き出し",
+    intro: (name: string, lang: string) => `${name} → ${lang}。設定はこの作品の次の巻にもそのまま使います。`,
+    close: "閉じる",
+    form: "形式",
+    folder: "フォルダー",
+    sameAs: (kind: string) => `元と同じ (${kind})`,
+    image: "画像形式",
+    same: "元と同じ",
+    pdfNote: "PDFにはJPEGはそのまま、それ以外は可逆圧縮で入れます。",
+    quality: "品質",
+    matchOriginal: "元に合わせる",
+    lossyNote: "JPEG・WebPに使います。「元に合わせる」では元のJPEGの圧縮設定をそのまま使います。",
+    pngNote: "PNGは可逆圧縮です。",
+    scope: "保存範囲",
+    changedOnly: "変更したページのみ再保存",
+    all: "すべて再保存",
+    where: "保存先",
+    beside: "元ファイルの隣",
+    chosen: "選んだフォルダー",
+    choose: "選択",
+    result: "出力",
+    copyNote: "文字を変えていないページは元の画像をそのままコピーします。",
+    allNote: "すべてのページを選んだ形式で保存し直します。",
+    noOverwrite: "元ファイルは上書きしません。",
+    redrawNote: "形式や品質が変わったため、翻訳したページを描き直します(AIは呼び出しません)。",
+    cancel: "キャンセル",
+    exportNow: "この設定で書き出し",
+    save: "保存",
+  },
+});
 
 const QUALITIES = [0, 95, 90, 85, 80, 70];
 
@@ -47,6 +141,7 @@ function preview(job: Job, o: ExportOptions) {
 }
 
 export function ExportSheet({ job, onClose }: { job: Job; onClose: () => void }) {
+  const m = useT(M);
   const qc = useQueryClient();
   const { data: status } = useStatus();
   const [o, setO] = useState<ExportOptions>(job.export);
@@ -65,26 +160,24 @@ export function ExportSheet({ job, onClose }: { job: Job; onClose: () => void })
   };
   const redraw = o.image !== job.export.image || o.quality !== job.export.quality;
   const lossy = o.image === "jpeg" || o.image === "webp" || o.image === "same";
-  const sameAs = job.bundle_name.match(/\.(zip|cbz)$/i) ? job.bundle_name.split(".").pop()!.toUpperCase() : "폴더";
+  const sameAs = job.bundle_name.match(/\.(zip|cbz)$/i) ? job.bundle_name.split(".").pop()!.toUpperCase() : m.folder;
 
   return (
     <Sheet onClose={onClose}>
       <header className="sheet-head">
         <div>
-          <h2>내보내기</h2>
-          <div className="muted small">
-            {job.bundle_name} → {LANG_LABEL[job.target as Lang] ?? job.target}. 설정은 이 작품의 다음 묶음에도 그대로 써요.
-          </div>
+          <h2>{m.title}</h2>
+          <div className="muted small">{m.intro(job.bundle_name, LANG_LABEL[job.target as Lang] ?? job.target)}</div>
         </div>
-        <Button kind="plain" icon="close" onClick={onClose} title="닫기" />
+        <Button kind="plain" icon="close" onClick={onClose} title={m.close} />
       </header>
       <div className="sheet-body export-grid">
-        <span className="export-label">묶음 형태</span>
+        <span className="export-label">{m.form}</span>
         <Segmented
           value={o.form}
           options={[
-            { value: "same", label: `원본과 같게 (${sameAs})` },
-            { value: "folder", label: "폴더" },
+            { value: "same", label: m.sameAs(sameAs) },
+            { value: "folder", label: m.folder },
             { value: "zip", label: "zip" },
             { value: "cbz", label: "CBZ" },
             { value: "pdf", label: "PDF" },
@@ -92,22 +185,22 @@ export function ExportSheet({ job, onClose }: { job: Job; onClose: () => void })
           onChange={(form) => set(form === "pdf" && o.image === "webp" ? { form, image: "same" } : { form })}
         />
 
-        <span className="export-label">이미지 포맷</span>
+        <span className="export-label">{m.image}</span>
         <div className="setup-col">
           <Segmented
             value={o.image}
             options={[
-              { value: "same", label: "원본과 같게" },
+              { value: "same", label: m.same },
               { value: "png", label: "PNG" },
               { value: "jpeg", label: "JPEG" },
               ...(o.form === "pdf" ? [] : [{ value: "webp" as const, label: "WebP" }]),
             ]}
             onChange={(image) => set({ image })}
           />
-          {o.form === "pdf" && <div className="small muted">PDF에는 JPEG는 그대로, 나머지는 무손실로 넣어요.</div>}
+          {o.form === "pdf" && <div className="small muted">{m.pdfNote}</div>}
         </div>
 
-        <span className="export-label">품질</span>
+        <span className="export-label">{m.quality}</span>
         <div className="row gap-sm">
           <select
             className="field"
@@ -117,30 +210,30 @@ export function ExportSheet({ job, onClose }: { job: Job; onClose: () => void })
           >
             {QUALITIES.map((q) => (
               <option key={q} value={q}>
-                {q === 0 ? "원본에 맞춤" : q}
+                {q === 0 ? m.matchOriginal : q}
               </option>
             ))}
           </select>
-          <span className="small muted">{lossy ? "JPEG·WebP에 써요. 원본에 맞춤은 JPEG 원본의 압축 설정을 그대로 써요." : "PNG는 무손실이에요."}</span>
+          <span className="small muted">{lossy ? m.lossyNote : m.pngNote}</span>
         </div>
 
-        <span className="export-label">처리 범위</span>
+        <span className="export-label">{m.scope}</span>
         <Segmented
           value={o.scope}
           options={[
-            { value: "changed", label: "바뀐 페이지만 다시 저장" },
-            { value: "all", label: "전체 다시 저장" },
+            { value: "changed", label: m.changedOnly },
+            { value: "all", label: m.all },
           ]}
           onChange={(scope) => set({ scope })}
         />
 
-        <span className="export-label">위치</span>
+        <span className="export-label">{m.where}</span>
         <div className="setup-col">
           <Segmented
             value={o.folder ? "folder" : "beside"}
             options={[
-              { value: "beside", label: "원본 옆" },
-              { value: "folder", label: "고른 폴더" },
+              { value: "beside", label: m.beside },
+              { value: "folder", label: m.chosen },
             ]}
             onChange={(v) => (v === "beside" ? set({ folder: "" }) : canPick ? pick() : set({ folder: o.folder || dirname(job.output) }))}
           />
@@ -149,28 +242,28 @@ export function ExportSheet({ job, onClose }: { job: Job; onClose: () => void })
               <input className="field grow" value={o.folder} onChange={(e) => set({ folder: e.target.value })} spellCheck={false} />
               {canPick && (
                 <Button size="sm" icon="folder" onClick={pick}>
-                  고르기
+                  {m.choose}
                 </Button>
               )}
             </div>
           )}
         </div>
 
-        <span className="export-label">결과</span>
+        <span className="export-label">{m.result}</span>
         <div className="setup-col">
           <code className="export-path">{preview(job, o)}</code>
           <div className="small muted">
-            {o.scope === "changed" ? "글자를 바꾸지 않은 페이지는 원본을 그대로 복사해요. " : "모든 페이지를 고른 포맷으로 다시 저장해요. "}
-            원본은 덮어쓰지 않아요.
-            {redraw && " 포맷이나 품질이 바뀌어 번역한 페이지를 다시 그려요(AI는 다시 부르지 않아요)."}
+            {o.scope === "changed" ? m.copyNote : m.allNote}
+            {m.noOverwrite}
+            {redraw && m.redrawNote}
           </div>
         </div>
         {save.error && <div className="err small export-err">{String((save.error as Error).message).replace(/^\d+ /, "")}</div>}
       </div>
       <footer className="sheet-foot end">
-        <Button onClick={onClose}>취소</Button>
+        <Button onClick={onClose}>{m.cancel}</Button>
         <Button kind="primary" icon="export" onClick={() => save.mutate()} disabled={save.isPending}>
-          {job.status === "done" ? "이 설정으로 내보내기" : "저장"}
+          {job.status === "done" ? m.exportNow : m.save}
         </Button>
       </footer>
     </Sheet>

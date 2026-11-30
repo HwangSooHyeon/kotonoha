@@ -38,7 +38,7 @@ from pathlib import Path, PurePosixPath
 import numpy as np
 from PIL import Image
 
-from . import ai
+from . import ai, assets
 from . import bible as B
 from .ai import (
     FLAG_PARTICLE,
@@ -51,10 +51,11 @@ from .ai import (
     ReviseItem,
     Translator,
 )
-from .ai.provider import BadOutput, Provider, Refused
+from .ai.provider import BadOutput, Provider, Refused, Transient
 from .canvas import Canvas
 from .cleaning import Brush, CleanResult, Inpaint, RegionClean, RegionToClean, clean
 from .export import export, out_name
+from .i18n import tr
 from .importing import Bundle, ImportError_, read_bundle
 from .korean import particle_errors, rename
 from .library import (
@@ -205,8 +206,11 @@ class JobPipeline:
         fonts: Callable[[str, bool], FontBook],
         inpaint: Inpaint | None = None,
         note: Note = print,
+        fetch_assets: Callable[[list], None] | None = None,
     ):
+        """fetch_assets: 빠진 모델·글꼴 파일을 받는 함수 (앱). None이면 받지 않는다 (시험, 명령줄은 미리 받는다)."""
         self.lib, self.job_id = lib, job_id
+        self.fetch_assets = fetch_assets
         job = lib.job(job_id)
         self.rec = lib.bundle(job.bundle_id)
         spec = job.spec
@@ -215,8 +219,27 @@ class JobPipeline:
         self._bundle: Bundle | None = None
 
     # ---------- 다음 단계 고르기 ----------
+    def _assets_step(self, target: str) -> Step | None:
+        """이 묶음의 원문·번역 언어에 필요한 모델·글꼴이 없으면 먼저 받는다 (처음 쓰는 언어)."""
+        if self.fetch_assets is None:
+            return None
+        if not (miss := assets.missing(assets.needed(self.rec.source_lang, target))):
+            return None
+        a = miss[0]
+
+        def fetch() -> None:
+            try:
+                self.fetch_assets([a])
+            except (OSError, assets.ChecksumMismatch) as e:  # 네트워크 등: 잠시 뒤 다시
+                raise Transient(tr("모델 파일을 받지 못했습니다 ({n}): {e}", "Couldn't download a model file ({n}): {e}",
+                                   "モデルファイルをダウンロードできませんでした ({n}): {e}", n=a.name, e=e)) from e
+
+        return self._step("assets", 1, len(miss), None, fetch, label=a.name)
+
     def next_step(self) -> Step | None:
         job = self.lib.job(self.job_id)
+        if step := self._assets_step(job.spec.target):
+            return step
         pages = self.lib.job_canvases(self.job_id)
         n = len(pages)
         for i, p in enumerate(pages, 1):
@@ -253,6 +276,8 @@ class JobPipeline:
         job = self.lib.job(self.job_id)
         if job.status == CANCELLED or job.bible_version is None:
             return None
+        if step := self._assets_step(job.spec.target):
+            return step
         if step := self._recognize_step():
             return step
         if step := self._redo(job):
@@ -276,7 +301,8 @@ class JobPipeline:
         done = set(self.lib.translations(self.job_id, c.id))
         k = sum(all(r.id in done for r in self.in_unit(regs, u)) for u in units)
         name = str(c.rel_path.parent) if str(c.rel_path.parent) != "." else str(c.rel_path)
-        return f"{name} · 창 {min(k + 1, len(units))}/{len(units)}" if units else name
+        return tr("{name} · 창 {i}/{n}", "{name} · window {i}/{n}", "{name} · ウィンドウ {i}/{n}", name=name,
+                  i=min(k + 1, len(units)), n=len(units)) if units else name
 
     def _page_edit(self, p: JobCanvas, i: int, n: int, need: dict[int, list[int]]) -> Step | None:
         """번역한 페이지에 남은 일: 번역이 없는 영역만 번역, 다시 그리기."""
@@ -303,10 +329,12 @@ class JobPipeline:
             try:
                 b = read_bundle(self.rec.source)
             except (OSError, ImportError_) as e:
-                raise SourceChanged(f"원본을 읽을 수 없습니다: {self.rec.source} ({e})") from e
+                raise SourceChanged(tr("원본을 읽을 수 없습니다: {p} ({e})", "Can't read the original: {p} ({e})",
+                                       "元ファイルを読めません: {p} ({e})", p=self.rec.source, e=e)) from e
             expected = [f for c in self.lib.canvases(self.rec.id) for f in c.files]
             if list(b.names) != expected:
-                raise SourceChanged(f"묶음 구성이 바뀌었습니다: {self.rec.source}")
+                raise SourceChanged(tr("묶음 구성이 바뀌었습니다: {p}", "The files in this volume changed: {p}",
+                                       "ファイルの構成が変わりました: {p}", p=self.rec.source))
             self._bundle = b
         return self._bundle
 
@@ -317,11 +345,13 @@ class JobPipeline:
         try:
             datas = [s.read_bytes() for s in srcs]
         except (OSError, KeyError) as e:
-            raise SourceChanged(f"원본 이미지를 읽을 수 없습니다: {c.rel_path} ({e})") from e
+            raise SourceChanged(tr("원본 이미지를 읽을 수 없습니다: {p} ({e})", "Can't read the original image: {p} ({e})",
+                                   "元画像を読めません: {p} ({e})", p=c.rel_path, e=e)) from e
         shas = [hashlib.sha256(d).hexdigest() for d in datas]
         sha = shas[0] if len(shas) == 1 else hashlib.sha256("".join(shas).encode()).hexdigest()
         if c.sha256 and sha != c.sha256:
-            raise SourceChanged(f"원본 이미지가 바뀌었습니다: {c.rel_path}")
+            raise SourceChanged(tr("원본 이미지가 바뀌었습니다: {p}", "The original image changed: {p}", "元画像が変わりました: {p}",
+                                   p=c.rel_path))
         canvas = Canvas(srcs, datas) if c.parts else Canvas(srcs[0], datas[0])
         return canvas, canvas.image(), sha
 
@@ -419,10 +449,18 @@ class JobPipeline:
             raw = self.tr.analyze(inputs, existing)
         except Refused:  # TODO: 구간을 나눠 다시, 빠진 구간 표시
             note = "refused"
-            self.note("작품 분석이 거절되어 " + ("기존 설정집으로" if existing else "설정집 없이") + " 진행합니다.")
+            self.note(tr("작품 분석이 거절되어 기존 설정집으로 진행합니다.", "The work analysis was refused; continuing with the existing series bible.",
+                         "作品分析が拒否されたため、既存の設定集で進めます。") if existing else
+                      tr("작품 분석이 거절되어 설정집 없이 진행합니다.", "The work analysis was refused; continuing without a series bible.",
+                         "作品分析が拒否されたため、設定集なしで進めます。"))
         except BadOutput:
             note = "bad_output"
-            self.note("작품 분석 응답 형식이 깨져서 " + ("기존 설정집으로" if existing else "설정집 없이") + " 진행합니다.")
+            self.note(tr("작품 분석 응답 형식이 깨져서 기존 설정집으로 진행합니다.",
+                         "The work analysis came back malformed; continuing with the existing series bible.",
+                         "作品分析の応答形式が壊れていたため、既存の設定集で進めます。") if existing else
+                      tr("작품 분석 응답 형식이 깨져서 설정집 없이 진행합니다.",
+                         "The work analysis came back malformed; continuing without a series bible.",
+                         "作品分析の応答形式が壊れていたため、設定集なしで進めます。"))
         analysed = B.normalize(raw)
         bible = B.merge(existing, analysed) if existing else analysed
         first = {}
@@ -460,7 +498,9 @@ class JobPipeline:
                 bible = B.localize(bible, self.tr.localize(bible))
             except (Refused, BadOutput):
                 note = "localize_failed"
-                self.note("번역 방침을 정하지 못해 원작 정보만으로 진행합니다.")
+                self.note(tr("번역 방침을 정하지 못해 원작 정보만으로 진행합니다.",
+                              "Couldn't set the localization; continuing with the canon only.",
+                              "翻訳方針を決められなかったため、原作情報だけで進めます。"))
         pages = self.lib.job_canvases(self.job_id)
         theirs = {p.canvas.id: p.story for p in self.lib.job_canvases(other.id)}
         stories = {p.canvas.id: theirs.get(p.canvas.id, "") for p in pages}
@@ -572,7 +612,7 @@ class JobPipeline:
         self._check_particles(job, bible, result.regions.values())
         by_tag = {r.tag: r.id for r in inside}
         for m in result.missing:  # 긴 스트립에서 어디쯤인지
-            m.location_hint = f"{m.location_hint} (세로 {y0}~{y1}px)"
+            m.location_hint = tr("{h} (세로 {a}~{b}px)", "{h} (y {a}–{b}px)", "{h} (縦 {a}〜{b}px)", h=m.location_hint, a=y0, b=y1)
         self.lib.save_unit(self.job_id, c.id, {by_tag[t]: r for t, r in result.regions.items() if t in by_tag},
                            result.missing, job.bible_version, done=len(todo) == 1)
 
@@ -659,7 +699,8 @@ class JobPipeline:
                 flags.append(FLAG_PARTICLE)
             updates[line.region_id] = (text, memo, flags)
         changed = self.lib.save_revision(job.id, updates, job.bible_version)
-        self.note(f"설정집 반영: 대사 {len(batch)}개 가운데 {changed}개가 바뀌었습니다.")
+        self.note(tr("설정집 반영: 대사 {n}개 가운데 {c}개가 바뀌었습니다.", "Series bible applied: {c} of {n} lines changed.",
+                     "設定集を反映: セリフ{n}個のうち{c}個が変わりました。", n=len(batch), c=changed))
 
     # ---------- 화자를 고친 뒤 ----------
     def _redo(self, job: Job) -> Step | None:
@@ -701,7 +742,8 @@ class JobPipeline:
                 flags.append(FLAG_PARTICLE)
             updates[line.region_id] = (text, memo, flags)
         changed = self.lib.save_revision(job.id, updates, job.bible_version, clear_redo=True)
-        self.note(f"화자 반영: 대사 {len(batch)}개 가운데 {changed}개가 바뀌었습니다.")
+        self.note(tr("화자 반영: 대사 {n}개 가운데 {c}개가 바뀌었습니다.", "Speakers applied: {c} of {n} lines changed.",
+                     "話者を反映: セリフ{n}個のうち{c}個が変わりました。", n=len(batch), c=changed))
 
     # ---------- 그리기 ----------
     def _render(self, c: CanvasRec) -> None:
@@ -801,7 +843,8 @@ class JobPipeline:
         if lost:
             for p in lost:
                 self.lib.unrender(self.job_id, p.canvas.id)
-            self.note(f"다 그려 둔 페이지 {len(lost)}쪽을 찾을 수 없어 다시 그립니다.")
+            self.note(tr("다 그려 둔 페이지 {n}쪽을 찾을 수 없어 다시 그립니다.", "{n} finished pages are missing; redrawing them.",
+                         "描き終えたページが{n}ページ見つからないため、描き直します。", n=len(lost)))
             return
         export(self.bundle, changed, job.output, job.spec.export, lang=job.spec.target,
                title=self.lib.work(job.work_id).title)

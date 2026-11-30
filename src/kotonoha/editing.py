@@ -20,6 +20,7 @@ import numpy as np
 from . import cleaning
 from .ai import FLAG_PARTICLE, FLAG_REDO, FLAG_SPEAKER, FLAG_STALE, FLAG_TEXT_ONLY, FLAG_UNTRANSLATED
 from .bible import names, normalize
+from .i18n import tr
 from .korean import particle_errors
 from .library import CANCELLED, Library, RegionRec
 from .pipeline import FLAG_OVERFLOW
@@ -44,7 +45,7 @@ class EditError(ValueError):
 def _check_job(lib: Library, job_id: int, canvas_id: int) -> None:
     job = lib.job(job_id)
     if job.status == CANCELLED:
-        raise EditError("취소한 작업은 고칠 수 없습니다")
+        raise EditError(tr("취소한 작업은 고칠 수 없습니다", "A cancelled job can't be edited", "取り消したジョブは編集できません"))
     if lib.canvas(canvas_id).bundle_id != job.bundle_id:
         raise EditError(f"canvas #{canvas_id} is not in job #{job_id}")
 
@@ -73,7 +74,7 @@ def _box(v, size: tuple[int, int] | None) -> Box:
         w, h = size
         x0, y0, x1, y1 = max(0.0, x0), max(0.0, y0), min(float(w), x1), min(float(h), y1)
     if x1 - x0 < MIN_AREA or y1 - y0 < MIN_AREA:
-        raise EditError("상자가 너무 작습니다")
+        raise EditError(tr("상자가 너무 작습니다", "The box is too small", "ボックスが小さすぎます"))
     return (round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1))
 
 
@@ -92,7 +93,7 @@ def edit_region(lib: Library, job_id: int, canvas_id: int, tag: int, changes: di
     r = _region(lib, canvas_id, tag)
     t = lib.translation(job_id, r.id)
     if t is None:
-        raise EditError("아직 번역하지 않은 영역입니다")
+        raise EditError(tr("아직 번역하지 않은 영역입니다", "This region isn't translated yet", "まだ翻訳していない領域です"))
     unknown = set(changes) - {"translation", "treatment", "speaker", "addressee", "retranslate", "size", "role", "box",
                               "reset_layout", "reviewed"}
     if unknown:
@@ -185,7 +186,7 @@ def add_region(lib: Library, job_id: int, canvas_id: int, area) -> int:
     _check_job(lib, job_id, canvas_id)
     c = lib.canvas(canvas_id)
     if not c.detected:
-        raise EditError("아직 감지하지 않은 페이지입니다")
+        raise EditError(tr("아직 감지하지 않은 페이지입니다", "This page hasn't been scanned for text yet", "まだ文字を検出していないページです"))
     return lib.add_region(canvas_id, _box(area, c.size)).tag
 
 
@@ -201,10 +202,10 @@ def merge_regions(lib: Library, job_id: int, canvas_id: int, tags: list[int]) ->
     반환: 새 영역 번호."""
     _check_job(lib, job_id, canvas_id)
     if len(set(tags)) < 2:
-        raise EditError("합칠 영역을 둘 이상 고르세요")
+        raise EditError(tr("합칠 영역을 둘 이상 고르세요", "Select two or more regions to merge", "結合する領域を2つ以上選んでください"))
     regs = [_region(lib, canvas_id, t) for t in dict.fromkeys(tags)]
     if any(r.pending for r in regs):
-        raise EditError("아직 읽는 중인 영역이 있습니다")
+        raise EditError(tr("아직 읽는 중인 영역이 있습니다", "Some regions are still being read", "まだ読み取り中の領域があります"))
     trs = lib.translations(job_id, canvas_id)
     regs.sort(key=lambda r: (trs[r.id].result.reading_order if r.id in trs else 10**6, r.tag))
     dets = [lib.detected(r) for r in regs]
@@ -236,9 +237,9 @@ def paint(lib: Library, job_id: int, canvas_id: int, strokes: list[dict]) -> Non
     _check_job(lib, job_id, canvas_id)
     c = lib.canvas(canvas_id)
     if not c.size:
-        raise EditError("아직 감지하지 않은 페이지입니다")
+        raise EditError(tr("아직 감지하지 않은 페이지입니다", "This page hasn't been scanned for text yet", "まだ文字を検出していないページです"))
     if not strokes or len(strokes) > MAX_STROKES:
-        raise EditError("붓질이 없거나 너무 많습니다")
+        raise EditError(tr("붓질이 없거나 너무 많습니다", "No brush strokes, or too many", "ブラシの塗りがないか、多すぎます"))
     for st in strokes:
         if st.get("mode") not in ("erase", "keep", "clear") or not st.get("points"):
             raise EditError(f"bad stroke {str(st)[:80]}")

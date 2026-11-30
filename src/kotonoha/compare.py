@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from .ai import ModelChoice
+from .i18n import lang, tr
 from .importing import read_bundle, strips
 from .library import DONE, JobSpec, Library
 
@@ -47,7 +48,7 @@ class Comparison:
     def __init__(self, root: Path, source: Path, combos: list[tuple[ModelChoice, ModelChoice]], target: str = "ko",
                  source_lang: str = "ja", format: str = "paged", display: str = "ko"):
         if not 1 <= len(combos) <= MAX_COMBOS:
-            raise ValueError(f"1~{MAX_COMBOS}개 조합을 고르세요")
+            raise ValueError(tr("1~{n}개 조합을 고르세요", "Choose 1 to {n} profiles", "組み合わせを1〜{n}個選んでください", n=MAX_COMBOS))
         self.root, self.source = Path(root), Path(source)
         self.target, self.source_lang, self.format, self.display = target, source_lang, format, display
         self.results = [ComboResult(a, t) for a, t in combos]
@@ -96,7 +97,7 @@ class Comparison:
                 best = sorted(i for _, i in sorted(counts, key=lambda x: (-x[0], x[1]))[:SAMPLE_PAGES])
                 chosen = [b.names[i] for i in best]
         if not chosen:
-            raise ValueError("샘플로 쓸 이미지가 없습니다")
+            raise ValueError(tr("샘플로 쓸 이미지가 없습니다", "No images to use as samples", "サンプルにする画像がありません"))
         shutil.rmtree(self.sample_dir, ignore_errors=True)
         for rel in chosen:
             name = f"{len(self.sample) + 1:02d}_{rel.name}"  # 순서를 지키고, 다른 화의 같은 이름이 겹치지 않게
@@ -204,10 +205,10 @@ class CompareService:
     def start(self, source: Path, combos: list[tuple[ModelChoice, ModelChoice]], target: str, source_lang: str,
               format: str) -> Comparison:
         if self.current and self.current.state in ("preparing", "running"):
-            raise RuntimeError("비교가 이미 진행 중입니다")
+            raise RuntimeError(tr("비교가 이미 진행 중입니다", "A comparison is already running", "比較はすでに実行中です"))
         if self.current:
             self.current.cleanup()
-        cmp = Comparison(self.root / str(int(time.time())), source, combos, target, source_lang, format)
+        cmp = Comparison(self.root / str(int(time.time())), source, combos, target, source_lang, format, lang())
         self.current, self.progress = cmp, {}
 
         def factory(lib: Library):

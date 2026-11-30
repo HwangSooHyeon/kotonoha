@@ -21,6 +21,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
+from .i18n import tr
 from .importing import ARCHIVE_EXTS, IMAGE_EXTS, Bundle, ImportError_, image_size, read_bundle
 from .jobs import enqueue
 from .library import DONE, Job, JobSpec, Library
@@ -108,11 +109,12 @@ def discover(paths: list[Path]) -> tuple[list[Path], list[Skipped]]:
                 sources += [s.resolve() for s in subs]
             sources += [z.resolve() for z in zips]
             if not zips and not _has_images(p):
-                skipped.append(Skipped(str(p), "이미지나 zip이 없어요"))
+                skipped.append(Skipped(str(p), tr("이미지나 zip이 없어요", "No images or zips", "画像も zip もありません")))
         elif p.exists():
-            skipped.append(Skipped(str(p), "지원하지 않는 형식이에요 (zip, CBZ, 폴더)"))
+            skipped.append(Skipped(str(p), tr("지원하지 않는 형식이에요 (zip, CBZ, 폴더)", "Unsupported (zip, CBZ or folder only)",
+                                              "対応していない形式です (zip、CBZ、フォルダー)")))
         else:
-            skipped.append(Skipped(str(p), "찾을 수 없어요"))
+            skipped.append(Skipped(str(p), tr("찾을 수 없어요", "Not found", "見つかりません")))
     seen: set[Path] = set()
     unique = [s for s in sources if not (s in seen or seen.add(s))]
     return unique, skipped
