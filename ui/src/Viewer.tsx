@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { imageUrl, usePage, usePages, type PageItem, type Region } from "./api";
+import { imageUrl, useBible, usePage, usePages, type Job, type PageItem, type Region } from "./api";
 import { Button, Icon, Segmented } from "./components";
-import { FLAG_LABEL, KIND_LABEL, volumeLabel } from "./format";
+import { FLAG_LABEL, KIND_LABEL, needsPilotReview, volumeLabel } from "./format";
+import { useJobAction } from "./WorkView";
 
 type Mode = "side" | "slider" | "translated";
 const MODES: { value: Mode; label: string; icon: "split" | "slider" | "single" }[] = [
@@ -72,7 +73,8 @@ function Framed({ src, size, regions, hover, label, fit }: {
   );
 }
 
-function Compare({ jobId, page, regions, hover, mode }: { jobId: number; page: PageItem; regions: Region[]; hover: number | null; mode: Mode }) {
+function Compare({ job, page, regions, hover, mode }: { job: Job; page: PageItem; regions: Region[]; hover: number | null; mode: Mode }) {
+  const jobId = job.id;
   const size = page.size ?? [1000, 1414];
   const side = mode === "side" && page.rendered;
   const { ref: stage, fit } = useFit(size[0] / size[1], side ? 2 : 1);
@@ -89,7 +91,11 @@ function Compare({ jobId, page, regions, hover, mode }: { jobId: number; page: P
     body = (
       <div className="pending-page">
         <Framed src={original(page, 1400)} {...common} fit={fit} label="원문" />
-        <div className="pending-note glass">아직 번역 중인 페이지예요</div>
+        <div className="pending-note glass">
+          {job.pilot === "pending" && !page.pilot
+            ? "시험 번역 범위 밖이에요. 계속 번역하면 이 페이지도 번역해요."
+            : "아직 번역 중인 페이지예요"}
+        </div>
       </div>
     );
   } else if (side) {
@@ -134,7 +140,8 @@ function Compare({ jobId, page, regions, hover, mode }: { jobId: number; page: P
   );
 }
 
-function ReviewPanel({ regions, missing, hover, setHover, pinned, setPinned }: {
+function ReviewPanel({ regions, missing, hover, setHover, pinned, setPinned, names }: {
+  names: Map<string, string>;
   regions: Region[];
   missing: { location_hint: string; kind: string; source_text: string; translation: string }[];
   hover: number | null;
@@ -157,7 +164,8 @@ function ReviewPanel({ regions, missing, hover, setHover, pinned, setPinned }: {
       <div className="row gap-sm baseline">
         <span className="tagnum">{r.id}</span>
         <span className="muted small">
-          {r.speaker || KIND_LABEL[r.kind] || ""}
+          {r.speaker ? names.get(r.speaker) || r.speaker : KIND_LABEL[r.kind] || ""}
+          {r.speaker && r.addressee && ` → ${names.get(r.addressee) || r.addressee}`}
           {r.treatment === "annotate" ? " · 주석" : r.treatment === "keep" ? " · 원문 유지" : ""}
         </span>
       </div>
@@ -201,8 +209,14 @@ function ReviewPanel({ regions, missing, hover, setHover, pinned, setPinned }: {
   );
 }
 
-export function Viewer({ jobId, startCanvas }: { jobId: number; startCanvas?: number }) {
+export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCanvas?: number; onBible: () => void }) {
   const { data } = usePages(jobId);
+  const { data: bible } = useBible(data?.job.work_id ?? -1);
+  const act = useJobAction();
+  const names = useMemo(
+    () => new Map((bible?.data?.characters ?? []).map((c) => [c.id, c.name_target || c.name_source])),
+    [bible],
+  );
   const pages = data?.pages ?? [];
   const [index, setIndex] = useState(0);
   const [mode, setModeState] = useState<Mode>(() => stored("viewer-mode", "side"));
@@ -291,11 +305,21 @@ export function Viewer({ jobId, startCanvas }: { jobId: number; startCanvas?: nu
             </span>
           </div>
           <div className="row gap-sm">
+            {needsPilotReview(job) && (
+              <>
+                <Button size="sm" icon="book" onClick={onBible}>
+                  설정집
+                </Button>
+                <Button size="sm" kind="primary" icon="play" onClick={() => act.mutate({ id: job.id, action: "approve" })} disabled={act.isPending}>
+                  계속 번역
+                </Button>
+              </>
+            )}
             <Segmented value={mode} options={MODES} onChange={setMode} />
             <Button size="sm" icon="panel" kind={panel ? "glass" : "plain"} onClick={togglePanel} title="검토 패널" />
           </div>
         </div>
-        <Compare jobId={jobId} page={page} regions={detail.data?.regions ?? []} hover={hover ?? pinned} mode={mode} />
+        <Compare job={job} page={page} regions={detail.data?.regions ?? []} hover={hover ?? pinned} mode={mode} />
       </div>
 
       {panel && (
@@ -306,6 +330,7 @@ export function Viewer({ jobId, startCanvas }: { jobId: number; startCanvas?: nu
           setHover={setHover}
           pinned={pinned}
           setPinned={setPinned}
+          names={names}
         />
       )}
     </div>

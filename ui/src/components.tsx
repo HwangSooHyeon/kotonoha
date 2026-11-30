@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect } from "react";
-import type { JobStatus } from "./api";
-import { STATUS_LABEL } from "./format";
+import type { Job, JobStatus } from "./api";
+import { statusLabel } from "./format";
 
 // ---------- 아이콘 (선 굵기 1.8, 24 격자) ----------
 const PATHS: Record<string, ReactNode> = {
@@ -64,6 +64,19 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M14.5 4.5v15" />
     </>
   ),
+  book: (
+    <>
+      <path d="M5 5.5A1.5 1.5 0 0 1 6.5 4h11.5v13.5H6.5A1.5 1.5 0 0 0 5 19z" />
+      <path d="M5 19a1.5 1.5 0 0 0 1.5 1.5H18v-3" />
+      <path d="M9 8h5" />
+    </>
+  ),
+  undo: (
+    <>
+      <path d="M9 7.5H15a4.5 4.5 0 0 1 0 9H8" />
+      <path d="M11.5 4.5 8.5 7.5l3 3" />
+    </>
+  ),
 };
 
 export function Icon({ name, size = 18 }: { name: keyof typeof PATHS; size?: number }) {
@@ -113,11 +126,12 @@ export function Button({ children, icon, kind = "glass", size = "md", onClick, d
 }
 
 // ---------- 상태 ----------
-export function StatusChip({ status }: { status: JobStatus }) {
+export function StatusChip({ job }: { job: Pick<Job, "status" | "pause_reason" | "held"> }) {
+  const pilot = job.status === "paused" && job.pause_reason === "pilot";
   return (
-    <span className={`chip chip-${status}`}>
-      {status === "running" && <span className="pulse" />}
-      {STATUS_LABEL[status]}
+    <span className={`chip chip-${pilot ? "pilot" : job.status}`}>
+      {job.status === "running" && <span className="pulse" />}
+      {statusLabel(job)}
     </span>
   );
 }

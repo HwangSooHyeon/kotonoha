@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityButton } from "./Activity";
+import { BibleView } from "./Bible";
 import { api, jobAction, useEngineEvents, useHealth, useJobs, useStatus, useWork, type Job } from "./api";
 import { Banner, Button, Icon } from "./components";
 import { volumeLabel } from "./format";
@@ -9,7 +10,11 @@ import { Library } from "./Library";
 import { Viewer } from "./Viewer";
 import { WorkView } from "./WorkView";
 
-type View = { kind: "library" } | { kind: "work"; id: number } | { kind: "viewer"; jobId: number; workId: number };
+type View =
+  | { kind: "library" }
+  | { kind: "work"; id: number }
+  | { kind: "bible"; workId: number }
+  | { kind: "viewer"; jobId: number; workId: number; canvas?: number };
 
 declare global {
   interface Window {
@@ -57,7 +62,7 @@ function useDragOverlay(onBrowserDrop: () => void) {
 }
 
 function Title({ view }: { view: View }) {
-  const workId = view.kind === "work" ? view.id : view.kind === "viewer" ? view.workId : -1;
+  const workId = view.kind === "work" ? view.id : view.kind === "library" ? -1 : view.workId;
   const { data: work } = useWork(workId);
   const { data: jobs } = useJobs();
   if (view.kind === "library" || !work) return <span className="wordmark">言の葉 Kotonoha</span>;
@@ -66,6 +71,7 @@ function Title({ view }: { view: View }) {
     <span className="crumb ellipsis">
       {work.title}
       {job && <span className="muted"> · {volumeLabel(job.volume, job.bundle_name)} 결과</span>}
+      {view.kind === "bible" && <span className="muted"> · 설정집</span>}
     </span>
   );
 }
@@ -126,6 +132,8 @@ export default function App() {
     openImport(r.paths);
   };
   const viewJob = (job: Job) => setView({ kind: "viewer", jobId: job.id, workId: job.work_id });
+  const back = (): View =>
+    view.kind === "viewer" || view.kind === "bible" ? { kind: "work", id: view.workId } : { kind: "library" };
   // 파일 고르기 대화상자는 앱 창(pywebview)에 뜬다. 같은 엔진에 붙은 브라우저(개발용)에서는 경로 입력으로.
   const canPick = (status?.can_pick ?? false) && !!window.pywebview;
 
@@ -137,7 +145,7 @@ export default function App() {
             <Button
               size="sm"
               icon="back"
-              onClick={() => setView(view.kind === "viewer" ? { kind: "work", id: view.workId } : { kind: "library" })}
+              onClick={() => setView(back())}
               title="뒤로"
             />
           )}
@@ -161,8 +169,23 @@ export default function App() {
         {view.kind === "library" && (
           <Library onOpen={(id) => setView({ kind: "work", id })} onPick={pick} canPick={canPick} onPaste={() => setPasting(true)} />
         )}
-        {view.kind === "work" && <WorkView workId={view.id} onView={viewJob} />}
-        {view.kind === "viewer" && <Viewer jobId={view.jobId} />}
+        {view.kind === "work" && (
+          <WorkView workId={view.id} onView={viewJob} onBible={() => setView({ kind: "bible", workId: view.id })} />
+        )}
+        {view.kind === "bible" && (
+          <BibleView
+            workId={view.workId}
+            onOpenPage={(jobId, canvas) => setView({ kind: "viewer", jobId, workId: view.workId, canvas })}
+          />
+        )}
+        {view.kind === "viewer" && (
+          <Viewer
+            key={`${view.jobId}:${view.canvas ?? ""}`}
+            jobId={view.jobId}
+            startCanvas={view.canvas}
+            onBible={() => setView({ kind: "bible", workId: view.workId })}
+          />
+        )}
       </div>
 
       {dragging && (

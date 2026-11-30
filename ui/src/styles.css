@@ -1182,3 +1182,314 @@ textarea.field {
   padding-left: 9px;
   border-left: 2px solid var(--line);
 }
+
+/* ---------- 시험 번역 (M4) ---------- */
+.chip-pilot {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.pilot-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 18px;
+  margin-bottom: 14px;
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--glass-border));
+}
+.pilot-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.pilot-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.pilot-title {
+  font-weight: 650;
+  font-size: 15px;
+}
+.pilot-actions {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+.check-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  color: var(--muted);
+}
+.check-line input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+
+/* ---------- 설정집 (M4) ---------- */
+.bible {
+  max-width: 1080px;
+  padding-bottom: 90px; /* 적용 막대에 가리지 않게 */
+}
+.bible-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 6px 4px 20px;
+}
+.bible-head h1 {
+  margin-bottom: 4px;
+}
+.bible-lede {
+  margin: 0;
+  max-width: 720px;
+}
+.bible-section {
+  padding: 16px 18px 18px;
+  margin-bottom: 14px;
+}
+.bible-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.bible-section-head h2 {
+  font-size: 16px;
+}
+.prose {
+  margin: 0;
+  line-height: 1.6;
+  max-width: 760px;
+}
+textarea.field.prose-field {
+  width: 100%;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.edited {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.people {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+}
+.person {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--faint);
+  border: 1px solid transparent;
+  transition: border-color 0.2s var(--ease);
+}
+.person.edited {
+  box-shadow: none;
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.person-top {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.face {
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 30%;
+  overflow: hidden;
+  background: var(--paper);
+  box-shadow: 0 2px 8px rgba(20, 30, 60, 0.14);
+}
+.face img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.face-initial {
+  font-weight: 700;
+  color: var(--muted);
+}
+.person-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.name-field {
+  font: inherit;
+  font-size: 18px;
+  font-weight: 650;
+  color: var(--text);
+  width: 100%;
+  min-width: 0;
+  padding: 3px 7px;
+  margin-left: -7px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  transition: background 0.15s, border-color 0.15s;
+}
+.name-field:hover {
+  background: var(--paper);
+  border-color: var(--line);
+}
+.name-field:focus {
+  background: var(--paper);
+  border-color: var(--line);
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.edit-note {
+  color: var(--accent);
+  font-weight: 600;
+}
+.person-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.person-scenes {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+.scene {
+  padding: 0;
+  border: 0;
+  height: 104px;
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--paper);
+  cursor: pointer;
+}
+.scene:disabled {
+  cursor: default;
+}
+.scene img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.3s var(--ease);
+}
+.scene:hover:not(:disabled) img {
+  transform: scale(1.04);
+}
+
+.rel-group + .rel-group {
+  margin-top: 14px;
+}
+.rel-story {
+  font-weight: 650;
+  font-size: 13px;
+  color: var(--muted);
+  margin: 0 2px 6px;
+}
+.rel-row,
+.term-row {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 11px;
+}
+.rel-row {
+  grid-template-columns: minmax(230px, 0.9fr) 2fr;
+}
+.rel-row:nth-child(even),
+.term-row:nth-child(even) {
+  background: var(--faint);
+}
+.rel-who {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--muted);
+}
+.rel-name {
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rel-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.rel-edit .field,
+.term-row .field {
+  width: 100%;
+}
+.term-row {
+  grid-template-columns: minmax(120px, auto) 16px minmax(160px, 1fr) minmax(0, 1.4fr);
+  color: var(--muted);
+}
+.term-src {
+  font-weight: 600;
+  color: var(--text);
+}
+.story-row {
+  padding: 10px 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.story-row + .story-row {
+  border-top: 1px solid var(--line);
+}
+.story-title {
+  font-weight: 650;
+}
+
+.edit-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  width: min(760px, calc(100vw - 40px));
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px 12px 18px;
+  z-index: 30;
+  background: var(--glass-strong);
+  animation: rise 0.22s var(--ease);
+}
+.edit-bar > svg {
+  color: var(--accent);
+  flex: none;
+}
+.edit-bar-title {
+  font-weight: 650;
+}
+
+@media (max-width: 760px) {
+  .pilot-card {
+    flex-wrap: wrap;
+  }
+  .rel-row,
+  .term-row {
+    grid-template-columns: 1fr;
+  }
+}

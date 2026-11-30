@@ -42,6 +42,13 @@ def scaled_jpeg(data: bytes, width: int) -> bytes:
     return buf.getvalue()
 
 
+def _crop(data: bytes, box: tuple[int, int, int, int]) -> bytes:
+    im = Image.open(io.BytesIO(data)).convert("RGB").crop(box)
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
 def _mtime(p: Path) -> int:
     try:
         return os.stat(p).st_mtime_ns
@@ -65,12 +72,16 @@ class Previews:
         os.replace(tmp, path)
         return data
 
-    def original(self, canvas_id: int, width: int) -> bytes:
+    def original(self, canvas_id: int, width: int, crop: tuple[int, int, int, int] | None = None) -> bytes:
+        """crop: 원본 픽셀 상자 (설정집 화면의 얼굴과 장면)."""
         c = self.lib.canvas(canvas_id)
         b = self.lib.bundle(c.bundle_id)
         stamp = _mtime(b.source if b.kind != "folder" else b.source.joinpath(*c.rel_path.parts))
-        key = f"o:{b.source}:{c.rel_path}:{stamp}:{width}"
-        return self._cached(key, lambda: read_member(b.source, b.kind, c.rel_path))
+        if crop is None:
+            key = f"o:{b.source}:{c.rel_path}:{stamp}:{width}"
+            return self._cached(key, lambda: read_member(b.source, b.kind, c.rel_path))
+        key = f"oc:{b.source}:{c.rel_path}:{stamp}:{','.join(map(str, crop))}:{width}"
+        return self._cached(key, lambda: _crop(read_member(b.source, b.kind, c.rel_path), crop))
 
     def translated(self, job_id: int, canvas_id: int, width: int) -> bytes | None:
         """다 그린 페이지. 바꿀 것이 없던 페이지는 원본. 아직 안 그렸거나 번역본을 찾을 수 없으면 None."""

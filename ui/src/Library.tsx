@@ -1,12 +1,12 @@
 import { imageUrl, useWorks, type Job, type Work } from "./api";
 import { Button, Icon, Progress, StatusChip } from "./components";
-import { isActive, jobLine } from "./format";
+import { isActive, jobLine, needsPilotReview } from "./format";
 
 /** 작품에서 지금 보여 줄 작업 하나: 진행 중 > 대기 > 멈춤·실패 > 마지막 */
 export function headlineJob(w: Work): Job | null {
   const jobs = w.bundles.map((b) => b.job).filter((j): j is Job => j !== null);
   const rank = (j: Job) =>
-    j.status === "running" ? 0 : j.status === "waiting" ? 1 : j.status === "queued" ? 2 : j.status === "failed" || j.status === "paused" ? 3 : 4;
+    needsPilotReview(j) ? -1 : j.status === "running" ? 0 : j.status === "waiting" ? 1 : j.status === "queued" ? 2 : j.status === "failed" || j.status === "paused" ? 3 : 4;
   return jobs.sort((a, b) => rank(a) - rank(b))[0] ?? null;
 }
 
@@ -35,8 +35,8 @@ function WorkCard({ work, onOpen }: { work: Work; onOpen: () => void }) {
         </div>
         {job && (job.status !== "done" || done === work.bundle_count) && (
           <div className="work-status">
-            <StatusChip status={job.status} />
-            {isActive(job.status) && <span className="muted small ellipsis">{jobLine(job)}</span>}
+            <StatusChip job={job} />
+            {(isActive(job.status) || needsPilotReview(job)) && <span className="muted small ellipsis">{jobLine(job)}</span>}
           </div>
         )}
       </div>

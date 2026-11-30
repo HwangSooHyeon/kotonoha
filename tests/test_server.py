@@ -120,3 +120,52 @@ def test_job_controls_and_auth_resume_all(api, tmp_path):
 def test_events_stream_requires_token(api):
     client, _, _ = api
     assert client.get("/api/events").status_code == 401
+
+
+# ---------- 시험 번역과 설정집 API (M4) ----------
+@pytest.mark.fonts
+def test_pilot_then_bible_screen_then_edit(api, tmp_path):
+    from .test_pilot_revision import ANALYSIS, P1
+
+    client, st, lib = api
+    root, dets = make_bundle(tmp_path / "vol")
+    plan = client.post("/api/import/plan", json={"paths": [str(root)]}, headers=H).json()
+    (job_id,) = client.post("/api/import/commit", json={"plan": plan}, headers=H).json()["jobs"]
+    assert lib.job(job_id).spec.pilot == 10
+    lib._update("UPDATE job SET spec=json_set(spec, '$.pilot', 1) WHERE id=?", (job_id,))  # 3쪽 묶음에서 시험 번역 1쪽
+    Runner(lib, FakeProvider(ANALYSIS, P1), vision=lambda _: FakeVision(dets), fonts=FontBook.korean,
+           inpaint=no_inpaint).run()
+
+    j = client.get(f"/api/jobs/{job_id}", headers=H).json()
+    assert (j["status"], j["pause_reason"], j["stage"], j["pilot"]) == ("paused", "pilot", "pilot", "pending")
+    pages = client.get(f"/api/jobs/{job_id}/pages", headers=H).json()["pages"]
+    assert [p["pilot"] for p in pages] == [True, False, False] and {p["story"] for p in pages} == {"s1"}
+
+    work_id = j["work_id"]
+    b = client.get(f"/api/works/{work_id}/bible", headers=H).json()
+    assert b["version"] == 1 and [c["id"] for c in b["data"]["characters"]] == ["haruto", "mayu"]
+    face, line = b["scenes"]["haruto"]
+    assert face["kind"] == "face" and line["kind"] == "line" and line["tag"] == 1
+    assert b["story_pages"]["s1"] == [{"job_id": job_id, "bundle": "vol", "volume": None, "first": 1, "last": 3,
+                                       "pilot": 1}]
+    crop = client.get(f"/api/canvases/{face['canvas_id']}/image",
+                      params={"w": 120, "crop": ",".join(map(str, face["crop"])), "token": "t"})
+    assert crop.status_code == 200 and crop.headers["content-type"] == "image/jpeg"
+    assert client.get(f"/api/canvases/{face['canvas_id']}/image", params={"crop": "1,2", "token": "t"}).status_code == 400
+
+    data = b["data"]
+    data["characters"][0]["name_target"] = "하룬"
+    pre = client.post(f"/api/works/{work_id}/bible/preview", json={"data": data, "base": 1}, headers=H).json()
+    assert (pre["lines"], pre["pages"], pre["jobs"]) == (1, 1, [job_id])
+    assert pre["changes"] == [{"kind": "name", "key": "haruto", "before": "하루토", "after": "하룬", "what": ""}]
+    assert client.post(f"/api/works/{work_id}/bible/preview", json={"data": data, "base": 0}, headers=H).status_code == 409
+    pokes = st.runner.pokes
+    saved = client.post(f"/api/works/{work_id}/bible", json={"data": data, "base": 1}, headers=H).json()
+    assert saved["version"] == 2 and st.runner.pokes == pokes + 1
+    assert lib.job(job_id).status == QUEUED  # 시험분의 그 대사를 다시 번역하러
+
+    Runner(lib, FakeProvider({"items": [{"id": 1, "translation": "하룬은 어디 있어?", "memo": ""}]}),
+           fonts=FontBook.korean, inpaint=no_inpaint).run()
+    assert client.get(f"/api/jobs/{job_id}", headers=H).json()["stage"] == "pilot"
+    assert client.post(f"/api/jobs/{job_id}/approve", headers=H).json()["status"] == QUEUED
+    assert client.post(f"/api/jobs/{job_id}/approve", headers=H).status_code == 409

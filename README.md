@@ -12,7 +12,7 @@
 ## 문서
 
 - [제품 결정 요약](docs/product-decisions.md), [v1 개발 계획](docs/v1-plan.md), [용어집](GLOSSARY.md), [ADR](docs/adr/)
-- 검증 기록: [0단계](docs/research/2026-11-29-phase0-results.md), [M1](docs/research/2026-11-30-m1-results.md), [M2](docs/research/2026-11-30-m2-results.md), [M3](docs/research/2026-11-30-m3-results.md)
+- 검증 기록: [0단계](docs/research/2026-11-29-phase0-results.md), [M1](docs/research/2026-11-30-m1-results.md), [M2](docs/research/2026-11-30-m2-results.md), [M3](docs/research/2026-11-30-m3-results.md), [M4](docs/research/2026-11-30-m4-results.md)
 
 ## 개발
 
@@ -42,19 +42,25 @@ uv run kotonoha 원고.zip                               # 열면서 바로 가�
 
 서재(작품 목록) → 가져오기 미리보기(작품별·권수 순서, 고칠 수 있음) → 작업 진행 → 결과 보기(원문과 번역 나란히·겹쳐 보기, 검토 필요 표시)로 이어진다. 작품 저장소는 명령줄과 같은 곳을 쓴다.
 
+- 새 작품은 이야기마다 앞 10쪽만 먼저 번역하고 멈춘다(시험 번역). 결과 보기와 설정집 화면에서 확인한 뒤 계속 번역을 누르면 나머지를 번역한다.
+- 설정집 화면에서는 등장인물(얼굴과 근거 장면), 호칭과 말투, 용어, 번역 방침 메모를 보고 고친다. 적용하면 고친 항목이 들어간 대사만 다시 번역하고 그 페이지만 다시 그린다.
+
 명령줄 번역 (화면 없음):
 
 ```sh
 uv run kotonoha-cli assets fetch          # 모델·글꼴 받기 (약 670MB, 체크섬 확인)
-uv run kotonoha-cli translate 원고.zip     # → 원본 옆 "원고 [ko].zip" + 보고서 JSON
+uv run kotonoha-cli translate 원고.zip     # → 원본 옆 "원고 [ko].zip" + 보고서 JSON (--pilot 0: 시험 번역 없이)
 uv run kotonoha-cli jobs                  # 작업 목록과 진행 상황
 uv run kotonoha-cli run                   # 꺼졌던 작업, 한도로 멈춘 작업을 이어서
 uv run kotonoha-cli pause|resume|cancel 번호
+uv run kotonoha-cli approve 번호           # 시험 번역을 승인하고 나머지를 대기열로
+uv run kotonoha-cli bible 작품번호          # 설정집 (JSON)
 ```
 
 - Claude Code에 로그인되어 있어야 한다.
 - 진행 상황은 Claude 호출이 하나 끝날 때마다 작품 저장소(앱 데이터 폴더의 `library`, `--library`로 바꿈)에 남는다. 중간에 꺼져도 같은 `translate`나 `run`을 다시 실행하면 이어서 한다.
 - 사용 한도에 걸리면 풀리는 시각까지 기다렸다가 자동으로 이어서 한다(`--no-wait`면 기다리지 않고 끝냄).
+- 새 이야기는 앞 10쪽(`--pilot`)을 번역하고 멈춘다. `approve`로 승인하면 나머지를 번역한다.
 - 결과는 [M1 결과](docs/research/2026-11-30-m1-results.md), [M2 결과](docs/research/2026-11-30-m2-results.md) 참고.
 
 배포 빌드는 [packaging/README.md](packaging/README.md)를 본다.

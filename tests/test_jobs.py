@@ -113,7 +113,8 @@ def test_killed_process_resumes_where_it_stopped(tmp_path):
     lib = Library(lib_dir)
     (job,) = lib.jobs()
     assert job.status == RUNNING  # 죽은 실행기가 남긴 상태
-    assert lib.progress(job.id) == {"total": 3, "detected": 3, "translated": 2, "rendered": 2}
+    assert lib.progress(job.id) == {"total": 3, "detected": 3, "translated": 2, "rendered": 2, "pilot": 0,
+                                     "pilot_rendered": 0}
 
     fake = FakeProvider(PAGE3)  # 남은 AI 호출은 3쪽 번역 하나뿐
     assert runner(lib, fake, dets=[]).run() == "idle"  # 감지도 다시 하지 않는다 (가짜 감지가 비어 있음)

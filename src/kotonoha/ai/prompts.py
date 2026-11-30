@@ -15,57 +15,108 @@ LANG = {"ja": "Japanese", "ko": "Korean", "en": "English"}
 KINDS = ["dialogue", "narration", "aside", "sfx", "scene_text"]
 TONES = ["normal", "shout", "thought", "whisper", "electronic", "none"]
 
-BIBLE_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "summary": {"type": "string", "description": "plot summary so far"},
-        "characters": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "id": {"type": "string", "description": "short stable id, e.g. 'mayu'"},
-                    "name_source": {"type": "string"},
-                    "name_target": {"type": "string"},
-                    "description": {"type": "string"},
-                    "visual_cues": {
-                        "type": "string",
-                        "description": "how to recognise this character's lines: appearance, bubble colour/shape, speech style",
-                    },
-                },
-                "required": ["id", "name_source", "name_target", "description", "visual_cues"],
+_BIBLE_PROPS = {
+    "summary": {"type": "string", "description": "plot summary of the whole work so far"},
+    "stories": {
+        "type": "array",
+        "description": "groups of chapters that share characters and forms of address. A serial is one story; "
+        "an omnibus has one per tale",
+        "items": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "short stable id, e.g. 's1'"},
+                "title": {"type": "string"},
+                "summary": {"type": "string"},
             },
-        },
-        "address_relations": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "from": {"type": "string"},
-                    "to": {"type": "string"},
-                    "speech_level": {"type": "string"},
-                    "form_of_address": {"type": "string"},
-                    "target_rendering": {"type": "string", "description": "how to render this in the target language"},
-                },
-                "required": ["from", "to", "speech_level", "form_of_address", "target_rendering"],
-            },
-        },
-        "terms": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {"source": {"type": "string"}, "target": {"type": "string"}, "note": {"type": "string"}},
-                "required": ["source", "target", "note"],
-            },
-        },
-        "style_notes": {"type": "string", "description": "translation policy: dialect, register, catchphrases"},
-        "line_attribution_cautions": {
-            "type": "array",
-            "items": {"type": "string"},
-            "description": "lines whose speaker is easy to get wrong, and why",
+            "required": ["id", "title", "summary"],
         },
     },
-    "required": ["summary", "characters", "address_relations", "terms", "style_notes", "line_attribution_cautions"],
+    "characters": {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "short stable id, e.g. 'mayu'"},
+                "name_source": {"type": "string"},
+                "name_target": {"type": "string"},
+                "aliases": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "other names and nicknames used for this character in the source text",
+                },
+                "description": {"type": "string"},
+                "visual_cues": {
+                    "type": "string",
+                    "description": "how to recognise this character's lines: appearance, bubble colour/shape, speech style",
+                },
+            },
+            "required": ["id", "name_source", "name_target", "aliases", "description", "visual_cues"],
+        },
+    },
+    "address_relations": {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "story": {"type": "string", "description": "story id, or '' if it holds in every story"},
+                "from": {"type": "string"},
+                "to": {"type": "string"},
+                "speech_level": {"type": "string"},
+                "form_of_address": {"type": "string"},
+                "target_rendering": {"type": "string", "description": "how to render this in the target language"},
+            },
+            "required": ["story", "from", "to", "speech_level", "form_of_address", "target_rendering"],
+        },
+    },
+    "terms": {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {"source": {"type": "string"}, "target": {"type": "string"}, "note": {"type": "string"}},
+            "required": ["source", "target", "note"],
+        },
+    },
+    "style_notes": {"type": "string", "description": "translation policy: dialect, register, catchphrases"},
+    "line_attribution_cautions": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "lines whose speaker is easy to get wrong, and why",
+    },
+}
+
+ANALYSIS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        **_BIBLE_PROPS,
+        "segments": {
+            "type": "array",
+            "description": "where each story starts in this volume, in page order",
+            "items": {
+                "type": "object",
+                "properties": {"story": {"type": "string"}, "start_page": {"type": "integer"}},
+                "required": ["story", "start_page"],
+            },
+        },
+        "appearances": {
+            "type": "array",
+            "description": "for each main character, up to two pages with an image where they clearly appear",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "character": {"type": "string"},
+                    "page": {"type": "integer"},
+                    "region": {"type": "integer", "description": "tag of a line they speak on that page, 0 if none"},
+                    "face": {
+                        "type": "array",
+                        "items": {"type": "number"},
+                        "description": "their face as [x, y, width, height] in percent of the page image, [] if unclear",
+                    },
+                },
+                "required": ["character", "page", "region", "face"],
+            },
+        },
+    },
+    "required": [*_BIBLE_PROPS, "segments", "appearances"],
 }
 
 _REGION_PROPS = {
@@ -80,6 +131,12 @@ _REGION_PROPS = {
     "source_text": {"type": "string", "description": "corrected transcription"},
     "translation": {"type": "string", "description": "one line, no line breaks"},
     "memo": {"type": "string"},
+    "mentions": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "ids of bible characters whose name or nickname appears in this line (source or translation)",
+    },
+    "terms": {"type": "array", "items": {"type": "string"}, "description": "bible term sources this line uses"},
 }
 
 TRANSLATE_SCHEMA = {
@@ -104,6 +161,21 @@ TRANSLATE_SCHEMA = {
         },
     },
     "required": ["regions", "missing_regions"],
+}
+
+REVISE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"id": {"type": "integer"}, "translation": {"type": "string"}, "memo": {"type": "string"}},
+                "required": ["id", "translation", "memo"],
+            },
+        }
+    },
+    "required": ["items"],
 }
 
 SHORTEN_SCHEMA = {
@@ -132,16 +204,34 @@ CONVENTIONS = {
 }
 
 
-def analysis_system(src: str, tgt: str, display: str) -> str:
+def analysis_system(src: str, tgt: str, display: str, existing: dict | None = None) -> str:
+    cont = ""
+    if existing:
+        cont = f"""
+This work already has a series bible from earlier volumes, below. Keep its ids, names and renderings exactly; when
+this volume continues one of its stories, use that story's id; add only what is new, and update the summary.
+
+Existing series bible:
+{json.dumps(existing, ensure_ascii=False)}"""
     return f"""You analyse a published comic before it is translated from {LANG[src]} to {LANG[tgt]}.
+Some page images are included as a sample; magenta numbered tags on them match the OCR lines (#n) of that page.
 From the pages and the OCR text, build a series bible:
-- the characters, and how to recognise each one's lines (appearance, bubble colour or shape, speech style)
-- how each character addresses each other (speech level and form of address, per direction) and how that should
-  be rendered in {LANG[tgt]} following current official-release conventions
+- the stories in this volume and where each one starts (segments, by page number)
+- the characters, the other names and nicknames used for them, and how to recognise each one's lines (appearance,
+  bubble colour or shape, speech style)
+- how each character addresses each other (speech level and form of address, per direction and per story) and how
+  that should be rendered in {LANG[tgt]} following current official-release conventions
 - recurring terms and their renderings, the translation policy for dialect and register
 - lines whose speaker is easy to get wrong (e.g. a line placed in one character's panel but spoken by another)
+- where each main character appears on the sample pages (a line they speak, and their face), so a reader who does
+  not know the source language can tell who is who
 {CONVENTIONS.get((src, tgt), "")}
-Write descriptions, notes and the summary in {LANG[display]}."""
+Write descriptions, notes and summaries in {LANG[display]}.{cont}"""
+
+
+def _story_line(bible: dict) -> str:
+    cur = bible.get("current_story")
+    return f"This page belongs to story {cur['id']} ({cur['title']}).\n" if cur else ""
 
 
 def translation_system(src: str, tgt: str, display: str, bible: dict) -> str:
@@ -154,10 +244,12 @@ For every listed region id:
 - correct the transcription using the image: fix only misread characters and keep the original spelling,
   kana and dialect forms as written
 - translate so the scene reads naturally and every speaker's speech level toward each addressee follows the bible;
-  keep it within the given length so it fits the bubble; write it as one line without line breaks
+  use the bible's names and term renderings; keep it within the given length so it fits the bubble; write it as one
+  line without line breaks
+- list the bible characters named in the line and the bible terms it uses (mentions, terms)
 Also list visible text that has no tag (missing_regions). Write memos in {LANG[display]}.
 {CONVENTIONS.get((src, tgt), "")}
-
+{_story_line(bible)}
 Series bible:
 {json.dumps(bible, ensure_ascii=False)}"""
 
@@ -173,6 +265,21 @@ Write memos in {LANG[display]}.
 {CONVENTIONS.get((src, tgt), "")}
 
 Series bible:
+{json.dumps(bible, ensure_ascii=False)}"""
+
+
+def revise_system(src: str, tgt: str, display: str, bible: dict) -> str:
+    """설정집을 고친 뒤 영향받은 대사만 다시 번역한다 (ADR-0006). 이름을 글자만 바꿔치기하지 않는다:
+    한국어 조사는 이름의 받침에 따라 바뀐다."""
+    return f"""You update existing {LANG[tgt]} translations of a licensed comic ({LANG[src]} → {LANG[tgt]}) after the
+user edited the series bible. For every listed line, apply the edits: change what the edits require, plus the grammar
+that depends on it (in Korean, the particles after a changed name: 은/는, 이/가, 을/를, 과/와, 아/야, (으)로, 이에요/예요,
+and the 이 that follows a name ending in a consonant), and keep the rest of the translation as it is. If an edit does
+not apply to a line, return that line unchanged. One line each, without line breaks. Leave memo empty unless the
+reviewer needs to know something; write memos in {LANG[display]}.
+{CONVENTIONS.get((src, tgt), "")}
+
+Series bible after the edits:
 {json.dumps(bible, ensure_ascii=False)}"""
 
 

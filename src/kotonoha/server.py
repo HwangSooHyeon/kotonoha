@@ -5,7 +5,7 @@
   EventSource를 위해 `?token=`.
 - 배포본에서는 빌드된 화면(ui/dist)을 / 에서 함께 내준다. 개발 중에는 Vite 개발 서버가 /api 를 이쪽으로 넘긴다.
 - 진행 상황은 /api/events (SSE)로 밀어 준다: job(작업 실행기 알림), library(서재가 바뀜), runner(실행기 상태),
-  drop(앱 창에 파일을 끌어다 놓음).
+  drop(앱 창에 파일을 끌어다 놓음), bible(설정집이 바뀜).
 """
 
 from __future__ import annotations
@@ -131,21 +131,22 @@ def create_app(token: str, ui_dir: Path | None = None, state: AppState | None = 
 
 def _library_routes(app: FastAPI, auth, st: AppState) -> None:
     from . import assets
+    from . import bible as B
     from .ai import PRESETS
     from .ai.claude_cli import find_claude
     from .importplan import commit_import, plan_import
     from .jobs import enqueue
-    from .library import DONE, PAUSED, JobSpec, Library
+    from .library import CANCELLED, DONE, PAUSED, PILOT_PAGES, PILOT_PENDING, BibleConflict, JobSpec, Library
     from .previews import Previews
 
     lib: Library = st.lib
     previews = Previews(lib)
 
-    def spec_for(preset: str) -> JobSpec:
+    def spec_for(preset: str, pilot: bool = True) -> JobSpec:
         if preset not in PRESETS:
             raise HTTPException(400, f"unknown preset {preset}")
         analysis, translation = PRESETS[preset]
-        return JobSpec("ko", "ko", analysis, translation)  # 번역 언어 선택은 M6
+        return JobSpec("ko", "ko", analysis, translation, PILOT_PAGES if pilot else 0)  # 번역 언어 선택은 M6
 
     def jpeg(data: bytes | None) -> Response:
         if data is None:
@@ -156,10 +157,17 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         p = lib.progress(j.id)
         b = lib.bundle(j.bundle_id)
         total = max(p["total"], 1)
+        pilot = j.pilot == PILOT_PENDING
         if p["detected"] < p["total"]:
             stage, frac = "detect", 0.1 * p["detected"] / total
         elif j.bible_version is None:
             stage, frac = "analyze", 0.1
+        elif j.status == PAUSED and j.pause_reason == "pilot":
+            stage, frac = "pilot", 1.0
+        elif j.status != DONE and lib.stale_count(j.id, j.bible_version):
+            stage, frac = "revise", 0.9
+        elif pilot:
+            stage, frac = "translate", 0.15 + 0.85 * p["pilot_rendered"] / max(p["pilot"], 1)
         elif p["rendered"] < p["total"]:
             stage, frac = "translate", 0.15 + 0.8 * (p["translated"] + p["rendered"]) / (2 * total)
         elif not j.exported:
@@ -171,7 +179,8 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             "bundle_name": b.source.name, "volume": b.volume, "status": j.status, "pause_reason": j.pause_reason,
             "resume_at": j.resume_at, "error": j.error, "target": j.spec.target, "output": str(j.output),
             "output_exists": j.output.exists(), "exported": j.exported, "progress": p, "stage": stage,
-            "fraction": round(frac if j.status != DONE else 1.0, 3),
+            "fraction": round(frac if j.status != DONE else 1.0, 3), "pilot": j.pilot,
+            "held": lib.held_for_pilot(j.id),
             "models": {"analysis": f"{j.spec.analysis.model}:{j.spec.analysis.effort}",
                        "translation": f"{j.spec.translation.model}:{j.spec.translation.effort}"},
             "usage": lib.usage(j.id),
@@ -232,8 +241,9 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         return jpeg(previews.cover(Path(source), w))
 
     @app.post("/api/import/commit", dependencies=auth)
-    def import_commit(plan: Annotated[dict, Body()], preset: Annotated[str, Body()] = "balanced") -> dict:
-        jobs = commit_import(lib, plan, spec_for(preset))
+    def import_commit(plan: Annotated[dict, Body()], preset: Annotated[str, Body()] = "balanced",
+                      pilot: Annotated[bool, Body()] = True) -> dict:
+        jobs = commit_import(lib, plan, spec_for(preset, pilot))
         st.hub.publish("library", {})
         st.poke()
         return {"jobs": [j.id for j in jobs], "works": list(dict.fromkeys(j.work_id for j in jobs))}
@@ -263,11 +273,101 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             raise HTTPException(404, str(e)) from e
 
     @app.get("/api/canvases/{canvas_id}/image", dependencies=auth)
-    def canvas_image(canvas_id: int, w: int = 480) -> Response:
+    def canvas_image(canvas_id: int, w: int = 480, crop: str = "") -> Response:
+        """crop: "x0,y0,x1,y1" (원본 픽셀) — 설정집 화면의 얼굴과 근거 장면."""
+        box = None
+        if crop:
+            try:
+                box = tuple(int(float(v)) for v in crop.split(","))
+                if len(box) != 4 or box[2] <= box[0] or box[3] <= box[1]:
+                    raise ValueError(crop)
+            except ValueError as e:
+                raise HTTPException(400, f"bad crop {crop}") from e
         try:
-            return jpeg(previews.original(canvas_id, w))
+            return jpeg(previews.original(canvas_id, w, box))
         except (KeyError, OSError) as e:
             raise HTTPException(404, str(e)) from e
+
+    # ---------- 설정집 ----------
+    def _work(work_id: int):
+        try:
+            return lib.work(work_id)
+        except KeyError as e:
+            raise HTTPException(404, str(e)) from e
+
+    def scene_json(work_id: int) -> dict[str, list[dict]]:
+        """인물 id → 얼굴과 근거 장면. 얼굴 상자는 넉넉히, 대사 장면은 말풍선 둘레를 잘라 보인다."""
+        out: dict[str, list[dict]] = {}
+        sizes: dict[int, tuple[int, int] | None] = {}
+        regions: dict[int, dict[int, object]] = {}
+        for sc in lib.scenes(work_id):
+            if sc.canvas_id not in sizes:
+                sizes[sc.canvas_id] = lib.canvas(sc.canvas_id).size
+                regions[sc.canvas_id] = {r.tag: r for r in lib.regions(sc.canvas_id)}
+            size = sizes[sc.canvas_id]
+            if not size:
+                continue
+            items = out.setdefault(sc.character, [])
+            if sc.face:
+                items.append({"kind": "face", "canvas_id": sc.canvas_id, "job_id": sc.job_id,
+                              "crop": _grow(sc.face, size, 0.35, square=True)})
+            if sc.tag and (r := regions[sc.canvas_id].get(sc.tag)):
+                items.append({"kind": "line", "canvas_id": sc.canvas_id, "job_id": sc.job_id, "tag": sc.tag,
+                              "crop": _grow(r.bubble_box or r.box, size, 0.9)})
+        return out
+
+    def story_pages(work_id: int) -> dict[str, list[dict]]:
+        """이야기 id → 묶음마다 그 이야기의 페이지 범위."""
+        out: dict[str, list[dict]] = {}
+        for j in lib.jobs():
+            if j.work_id != work_id or j.status == CANCELLED or j.bible_version is None:
+                continue
+            b = lib.bundle(j.bundle_id)
+            for p in lib.job_canvases(j.id):
+                spans = out.setdefault(p.story, [])
+                if spans and spans[-1]["job_id"] == j.id and spans[-1]["last"] == p.canvas.idx:
+                    spans[-1]["last"] = p.canvas.idx + 1
+                    spans[-1]["pilot"] += int(p.pilot)
+                else:
+                    spans.append({"job_id": j.id, "bundle": b.source.name, "volume": b.volume,
+                                  "first": p.canvas.idx + 1, "last": p.canvas.idx + 1, "pilot": int(p.pilot)})
+        return out
+
+    @app.get("/api/works/{work_id}/bible", dependencies=auth)
+    def get_bible(work_id: int, target: str = "ko") -> dict:
+        _work(work_id)
+        rec = lib.latest_bible(work_id, target)
+        return {
+            "target": target, "version": rec.version if rec else None, "origin": rec.origin if rec else "",
+            "note": rec.note if rec else "", "data": B.normalize(rec.data) if rec else None,
+            "scenes": scene_json(work_id), "story_pages": story_pages(work_id),
+        }
+
+    def _plan(work_id: int, body: dict) -> B.EditPlan:
+        _work(work_id)
+        if not isinstance(body.get("data"), dict):
+            raise HTTPException(400, "data required")
+        try:
+            return B.plan_edit(lib, work_id, body.get("target", "ko"), body["data"], body.get("base"))
+        except BibleConflict as e:
+            raise HTTPException(409, str(e)) from e
+
+    @app.post("/api/works/{work_id}/bible/preview", dependencies=auth)
+    def preview_bible(work_id: int, body: Annotated[dict, Body()]) -> dict:
+        """고친 설정집을 적용하면 무엇이 다시 번역되는가 (적용하지 않는다)."""
+        return _plan(work_id, body).summary()
+
+    @app.post("/api/works/{work_id}/bible", dependencies=auth)
+    def save_bible(work_id: int, body: Annotated[dict, Body()]) -> dict:
+        plan = _plan(work_id, body)
+        try:
+            v = B.apply_edit(lib, plan)
+        except BibleConflict as e:
+            raise HTTPException(409, str(e)) from e
+        st.hub.publish("bible", {"work_id": work_id, "version": v})
+        st.hub.publish("library", {})
+        st.poke()
+        return {"version": v, **plan.summary()}
 
     # ---------- 작업 ----------
     def _job(job_id: int):
@@ -292,7 +392,7 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
                 raise HTTPException(404, "output not found")
             st.reveal(j.output)
             return job_json(j)
-        ops = {"pause": lib.pause, "resume": lib.resume, "cancel": lib.cancel}
+        ops = {"pause": lib.pause, "resume": lib.resume, "cancel": lib.cancel, "approve": lib.approve_pilot}
         if action not in ops:
             raise HTTPException(404, action)
         if action == "resume" and j.status == PAUSED and j.pause_reason == "auth":
@@ -316,7 +416,7 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             c = p.canvas
             out.append({"canvas_id": c.id, "idx": c.idx, "name": str(c.rel_path), "size": c.size,
                         "translated": p.translated, "rendered": p.rendered, "changed": bool(p.staged) or p.patch is not None,
-                        "flags": flags.get(c.id, [])})
+                        "flags": flags.get(c.id, []), "story": p.story, "pilot": p.pilot})
         return {"job": job_json(j), "pages": out}
 
     @app.get("/api/jobs/{job_id}/pages/{canvas_id}", dependencies=auth)
@@ -333,6 +433,7 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
                 "speaker": res.speaker if res else "", "addressee": res.addressee if res else "",
                 "source_text": res.source_text if res else "", "translation": res.translation if res else "",
                 "memo": res.memo if res else "", "flags": res.flags if res else [],
+                "mentions": res.mentions if res else [],
                 "font_size": t.font_size if t else 0, "text_bbox": t.text_bbox if t else None,
             })
         c = lib.canvas(canvas_id)
@@ -343,3 +444,15 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
     def page_image(job_id: int, canvas_id: int, w: int = 1600) -> Response:
         _job(job_id)
         return jpeg(previews.translated(job_id, canvas_id, w))
+
+
+def _grow(box, size: tuple[int, int], k: float, square: bool = False) -> list[int]:
+    """상자를 k배만큼 사방으로 넓혀 페이지 안으로 (얼굴은 정사각형에 가깝게)."""
+    x0, y0, x1, y1 = box
+    w, h = x1 - x0, y1 - y0
+    if square:
+        w = h = max(w, h)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    hw, hh = w * (1 + 2 * k) / 2, h * (1 + 2 * k) / 2
+    W, H = size
+    return [max(0, round(cx - hw)), max(0, round(cy - hh)), min(W, round(cx + hw)), min(H, round(cy + hh))]

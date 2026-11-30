@@ -102,12 +102,13 @@ export function ImportSheet({ paths, onClose, onDone }: { paths: string[]; onClo
   });
   const [plan, setPlan] = useState<ImportPlan | null>(null);
   const [preset, setPreset] = useState<Preset>("balanced");
+  const [pilot, setPilot] = useState(true);
   useEffect(() => {
     if (planQ.data) setPlan(planQ.data);
   }, [planQ.data]);
 
   const commit = useMutation({
-    mutationFn: () => api<{ jobs: number[]; works: number[] }>("/import/commit", { json: { plan, preset } }),
+    mutationFn: () => api<{ jobs: number[]; works: number[] }>("/import/commit", { json: { plan, preset, pilot } }),
     onSuccess: (r) => {
       qc.invalidateQueries();
       onDone(r.works);
@@ -154,6 +155,10 @@ export function ImportSheet({ paths, onClose, onDone }: { paths: string[]; onClo
         <div className="preset">
           <Segmented value={preset} options={PRESETS.map((p) => ({ value: p.value, label: p.label }))} onChange={setPreset} />
           <div className="muted small">{PRESETS.find((p) => p.value === preset)?.help}</div>
+          <label className="check-line small">
+            <input type="checkbox" checked={pilot} onChange={(e) => setPilot(e.target.checked)} />
+            <span>새 이야기는 앞 10쪽만 먼저 번역하고 확인받기</span>
+          </label>
         </div>
         <div className="row gap-sm">
           {commit.error && <span className="err small">{(commit.error as Error).message}</span>}

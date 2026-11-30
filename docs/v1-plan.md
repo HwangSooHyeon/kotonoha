@@ -182,7 +182,11 @@ M2에서 실제로 만든 스키마는 [`src/kotonoha/library.py`](../src/kotono
 
 - 체크포인트는 따로 두지 않고 단계별 결과 행이 곧 체크포인트다: 캔버스의 `detected_at`, 작업의 `bible_version`, `job_canvas`의 `translated_at`·`rendered_at`, 작업의 `exported_at`.
 - 감지 결과(`region`)는 묶음에 속해 번역 작업끼리 같이 쓰고, 번역 결과(`translation`)는 작업에 속한다. 같은 묶음을 다시 번역하면 감지는 건너뛴다.
-- 설정집은 아직 (작품, 번역 언어)별 버전 JSON 하나다. 등장인물·호칭 관계 표로 나누는 일은 설정집 화면과 함께 M4에서 한다.
+- 설정집은 (작품, 번역 언어)별로 버전을 매긴 JSON 문서 하나로 두었다(M4). 문서 모양과 이어 쓰기, 바뀐 항목 찾기는 [`bible.py`](../src/kotonoha/bible.py)가 숨긴다.
+  - 사람이 고칠 때마다 문서 전체가 새 버전이 된다. 항목별 표로 나누지 않아도 버전 둘을 비교하면 바뀐 항목이 나온다.
+  - 텍스트 영역이 기댄 항목은 `translation.refs`(이름이 나온 인물, 쓴 용어)와 화자·상대, 페이지의 이야기(`job_canvas.story`)로 기록한다. 번역할 때 쓴 설정집 버전은 `translation.bible_version`에 남는다.
+  - 얼굴과 근거 장면은 `scene` 표에 있다.
+  - 원작 정보를 번역 언어끼리 함께 쓰는 일은 번역 언어가 늘어나는 M6에서 한다.
 
 ## 4. 마일스톤
 
