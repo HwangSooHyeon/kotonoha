@@ -35,6 +35,7 @@ def find_claude() -> str | None:
     for p in (
         home / ".claude" / "local" / "claude",
         home / ".local" / "bin" / "claude",
+        home / ".local" / "bin" / "claude.exe",  # 공식 설치 프로그램 (윈도우)
         Path("/opt/homebrew/bin/claude"),
         Path("/usr/local/bin/claude"),
         home / "AppData" / "Roaming" / "npm" / "claude.cmd",

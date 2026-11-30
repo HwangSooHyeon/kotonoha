@@ -6,6 +6,7 @@
 - 배포본에서는 빌드된 화면(ui/dist)을 / 에서 함께 내준다. 개발 중에는 Vite 개발 서버가 /api 를 이쪽으로 넘긴다.
 - 진행 상황은 /api/events (SSE)로 밀어 준다: job(작업 실행기·편집 일꾼 알림), library(서재가 바뀜),
   runner(실행기 상태), drop(앱 창에 파일을 끌어다 놓음), bible(설정집이 바뀜).
+- 연결(M7)은 /api/connect… 이다: Claude Code 설치·로그인, API 키, 기본 프리셋, 모델·글꼴 받기. 알림은 connect.
 - 결과 고치기(편집 1~3단계)는 /api/jobs/{작업}/pages/{캔버스}/regions… 와 …/brush 이다. 고친 것은 저장소에 쓰고
   편집 일꾼을 깨운다. 응답은 고친 뒤의 페이지 (다시 그린 이미지는 알림 뒤에 version이 바뀐다).
 """
@@ -99,6 +100,8 @@ class AppState:
     planned: set[str] = field(default_factory=set)  # 표지 미리보기를 허락한 경로 (가져오기 계획에 나온 것만)
     drops_seen: int = 0  # 창에서 받은 drop 이벤트 수 (자체 시험의 진단용)
     editor: object | None = None  # EditWorker: 결과를 고치면 그 작업의 남은 일을 바로
+    conn: object | None = None  # connect.Connection: 연결 방식, 설치·로그인, 모델 받기
+    compare: object | None = None  # compare.CompareService: 모델 조합 비교
 
     def poke(self) -> None:
         if self.runner is not None:
@@ -141,8 +144,9 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
     from . import assets
     from . import bible as B
     from . import editing as E
-    from .ai import PRESETS
+    from .ai import PRESETS, ModelChoice
     from .ai.claude_cli import find_claude
+    from .connect import valid_combo
     from .importplan import commit_import, plan_import
     from .jobs import enqueue
     from .library import CANCELLED, DONE, PAUSED, PILOT_PAGES, PILOT_PENDING, BibleConflict, JobSpec, Library
@@ -153,12 +157,22 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
     previews = Previews(lib)
     TARGETS = ("ko", "en", "ja")  # 번역 언어 (product-decisions "언어")
 
-    def spec_for(preset: str, pilot: bool = True, target: str = "ko") -> JobSpec:
-        if preset not in PRESETS:
-            raise HTTPException(400, f"unknown preset {preset}")
+    def spec_for(preset: str = "", pilot: bool = True, target: str = "ko", models: dict | None = None) -> JobSpec:
+        """preset이 비어 있으면 설정의 기본 프리셋(없으면 요금제 추천). models: 직접 고른 조합."""
         if target not in TARGETS:
             raise HTTPException(400, f"unknown target {target}")
-        analysis, translation = PRESETS[preset]
+        if models:
+            try:
+                c = valid_combo(models)
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
+            analysis, translation = ModelChoice.parse(c["analysis"]), ModelChoice.parse(c["translation"])
+        else:
+            if not preset:
+                preset = st.conn.to_dict()["preset"] if st.conn is not None else "balanced"
+            if preset not in PRESETS:
+                raise HTTPException(400, f"unknown preset {preset}")
+            analysis, translation = PRESETS[preset]
         return JobSpec(target, "ko", analysis, translation, PILOT_PAGES if pilot else 0)  # 화면 언어 고르기는 M8
 
     def jpeg(data: bytes | None) -> Response:
@@ -224,9 +238,15 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
     @app.get("/api/status", dependencies=auth)
     def status() -> dict:
         missing = assets.missing(assets.ALL)
+        conn = st.conn
+        claude = conn.claude() if conn is not None else {}
         return {
             "assets_missing": [a.name for a in missing],
             "claude": find_claude() is not None,
+            "ready": conn.ready() if conn is not None else find_claude() is not None,
+            "connection": conn.settings.connection if conn is not None else "claude_code",
+            "login_expiring": bool(claude.get("expiring")) and conn.settings.connection == "claude_code",
+            "notice_seen": conn.settings.notice_seen if conn is not None else True,
             "runner": getattr(st.runner, "state", "none"),
             "library": str(lib.root),
             "can_pick": st.pick is not None,
@@ -258,18 +278,19 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         return jpeg(previews.cover(Path(source), w))
 
     @app.post("/api/import/commit", dependencies=auth)
-    def import_commit(plan: Annotated[dict, Body()], preset: Annotated[str, Body()] = "balanced",
+    def import_commit(plan: Annotated[dict, Body()], preset: Annotated[str, Body()] = "",
                       pilot: Annotated[bool, Body()] = True,
-                      targets: Annotated[list[str] | None, Body()] = None) -> dict:
+                      targets: Annotated[list[str] | None, Body()] = None,
+                      models: Annotated[dict | None, Body()] = None) -> dict:
         for t in targets or []:
-            spec_for(preset, pilot, t)  # 모르는 언어면 400
-        jobs = commit_import(lib, plan, spec_for(preset, pilot), targets or ["ko"])
+            spec_for(preset, pilot, t, models)  # 모르는 언어면 400
+        jobs = commit_import(lib, plan, spec_for(preset, pilot, "ko", models), targets or ["ko"])
         st.hub.publish("library", {})
         st.poke()
         return {"jobs": [j.id for j in jobs], "works": list(dict.fromkeys(j.work_id for j in jobs))}
 
     @app.post("/api/bundles/{bundle_id}/translate", dependencies=auth)
-    def translate_bundle(bundle_id: int, preset: Annotated[str, Body()] = "balanced",
+    def translate_bundle(bundle_id: int, preset: Annotated[str, Body()] = "",
                          target: Annotated[str, Body()] = "ko") -> dict:
         """서재에 있는 묶음을 (다시) 번역한다. 끝나지 않은 작업이 있으면 그것을 이어서 한다."""
         try:
@@ -280,6 +301,125 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         st.hub.publish("library", {})
         st.poke()
         return job_json(job)
+
+    # ---------- 연결 (M7) ----------
+    def _conn():
+        if st.conn is None:
+            raise HTTPException(501, "no connection manager")
+        return st.conn
+
+    @app.get("/api/connect", dependencies=auth)
+    def connect_state() -> dict:
+        return _conn().to_dict()
+
+    @app.patch("/api/connect", dependencies=auth)
+    def connect_update(body: Annotated[dict, Body()]) -> dict:
+        conn = _conn()
+        try:
+            conn.update(**{k: v for k, v in body.items() if k in ("connection", "preset", "custom", "notice_seen")})
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        st.hub.publish("connect", {"what": "settings"})
+        st.poke()  # 연결이 바뀌면 멈춰 있던 실행기가 다시 해 보게
+        return conn.to_dict()
+
+    @app.post("/api/connect/install", dependencies=auth)
+    def connect_install() -> dict:
+        """사용자가 화면에서 동의하고 누를 때만 부른다 (공식 설치 프로그램)."""
+        _conn().installer.start()
+        return _conn().to_dict()
+
+    @app.post("/api/connect/login", dependencies=auth)
+    def connect_login() -> dict:
+        conn = _conn()
+        conn.login.start(conn.claude(fresh=True).get("path"))
+        return conn.to_dict()
+
+    @app.post("/api/connect/login/code", dependencies=auth)
+    def connect_login_code(code: Annotated[str, Body(embed=True)]) -> dict:
+        if not _conn().login.send(code):
+            raise HTTPException(409, "login is not waiting for a code")
+        return _conn().to_dict()
+
+    @app.delete("/api/connect/login", dependencies=auth)
+    def connect_login_cancel() -> dict:
+        _conn().login.cancel()
+        return _conn().to_dict()
+
+    @app.put("/api/connect/api-key", dependencies=auth)
+    def connect_key(key: Annotated[str, Body(embed=True)]) -> dict:
+        from .ai.provider import AuthRequired, Transient
+
+        conn = _conn()
+        try:
+            conn.save_key(key)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        except AuthRequired as e:
+            raise HTTPException(400, str(e)) from e
+        except Transient as e:
+            raise HTTPException(502, str(e)) from e
+        st.hub.publish("connect", {"what": "api_key"})
+        st.poke()
+        return conn.to_dict()
+
+    @app.delete("/api/connect/api-key", dependencies=auth)
+    def connect_key_delete() -> dict:
+        _conn().delete_key()
+        st.hub.publish("connect", {"what": "api_key"})
+        return _conn().to_dict()
+
+    # ---------- 조합 비교 (M7) ----------
+    def _compare():
+        if st.compare is None:
+            raise HTTPException(501, "no comparison service")
+        return st.compare
+
+    @app.post("/api/compare", dependencies=auth)
+    def compare_start(body: Annotated[dict, Body()]) -> dict:
+        svc = _compare()
+        source = str(body.get("source", ""))
+        known = source in st.planned or lib.find_bundle(Path(source)) is not None
+        if not known:  # 가져오기 미리보기에 나왔거나 서재에 있는 원고만
+            raise HTTPException(403, "not a planned or known bundle")
+        try:
+            combos = [valid_combo(c) for c in body.get("combos") or []]
+            target = body.get("target", "ko")
+            if target not in TARGETS:
+                raise ValueError(f"unknown target {target}")
+            svc.start(Path(source), [(ModelChoice.parse(c["analysis"]), ModelChoice.parse(c["translation"]))
+                                     for c in combos], target, body.get("source_lang", "ja"),
+                      body.get("format", "paged"))
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        except RuntimeError as e:
+            raise HTTPException(409, str(e)) from e
+        return svc.to_dict()
+
+    @app.get("/api/compare", dependencies=auth)
+    def compare_state() -> dict | None:
+        return _compare().to_dict()
+
+    @app.delete("/api/compare", dependencies=auth)
+    def compare_cancel() -> dict | None:
+        _compare().cancel()
+        return _compare().to_dict()
+
+    @app.get("/api/compare/image", dependencies=auth)
+    def compare_image(page: int, k: int = -1, w: int = 800) -> Response:
+        """k: 조합 번호 (-1이면 샘플 원본)."""
+        from .previews import scaled_jpeg
+
+        cmp = _compare().current
+        f = None if cmp is None else (cmp.sample_file(page) if k < 0 else cmp.output_file(k, page))
+        if f is None or not f.exists():
+            raise HTTPException(404, "not rendered")
+        return Response(scaled_jpeg(f.read_bytes(), w), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/assets/fetch", dependencies=auth)
+    def assets_fetch() -> dict:
+        _conn().download.start()
+        return _conn().to_dict()
 
     # ---------- 서재 ----------
     @app.get("/api/works", dependencies=auth)
