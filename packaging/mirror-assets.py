@@ -7,6 +7,7 @@
 - 라이선스: 각 파일의 출처와 라이선스를 적은 README와, 원래 배포처에 있는 라이선스 원문을 함께 올린다
   (Apache-2.0 원문은 이 저장소의 LICENSE, OFL은 각 글꼴의 라이선스 파일).
 - 올린 뒤 src/kotonoha/assets.py 의 MIRRORED를 True로 바꾸고, 빈 데이터 폴더에서 받기를 확인한다.
+- 시험판(prerelease)으로 올린다: 앱의 업데이트 확인(releases/latest)이 이 릴리스를 새 버전으로 보지 않게.
 """
 
 from __future__ import annotations
@@ -98,7 +99,7 @@ def main() -> int:
             return 0
         notes = (Path(d) / "README.md").read_text(encoding="utf-8")
         subprocess.run(["gh", "release", "create", assets.ASSETS_TAG, "--title", f"Model and font mirror ({assets.ASSETS_TAG})",
-                        "--notes", notes, "--latest=false", *map(str, files)], check=True)
+                        "--notes", notes, "--latest=false", "--prerelease", *map(str, files)], check=True)
     print("올렸습니다. assets.py 의 MIRRORED = True 로 바꾸고 빈 데이터 폴더에서 받기를 확인하세요.")
     return 0
 
