@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, imageUrl, jobAction, LANG_LABEL, useBible, useWork, type BundleItem, type Job, type JobActionName, type Lang } from "./api";
 import { Button, Icon, Progress, StatusChip } from "./components";
+import { openExport } from "./ExportSheet";
 import { isActive, jobLine, needsPilotReview, volumeLabel } from "./format";
 
 export function useJobAction() {
@@ -30,6 +31,9 @@ export function JobActions({ job, onView, size = "sm" }: { job: Job; onView?: ()
       )}
       {job.status === "done" && job.output_exists && (
         <Button size={size} icon="reveal" onClick={() => run("reveal")} title="번역본 위치 열기" />
+      )}
+      {job.status !== "cancelled" && (
+        <Button size={size} icon="export" onClick={() => openExport(job.id)} title="내보내기 설정 (형태·포맷·위치)" />
       )}
       {isActive(job.status) && <Button size={size} icon="pause" onClick={() => run("pause")} title="일시정지" />}
       {((job.status === "paused" && !pilot) || job.status === "failed") && (

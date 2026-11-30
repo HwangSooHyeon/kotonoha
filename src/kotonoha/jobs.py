@@ -23,12 +23,12 @@ import threading
 import time
 import traceback
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .ai.provider import AuthRequired, LimitReached, Provider, Transient
 from .cleaning import Inpaint, lazy_lama
-from .export import default_output
+from .export import output_path
 from .library import CANCELLED, DONE, FAILED, PAUSED, RUNNING, WAITING, Job, JobSpec, Library
 from .pipeline import JobPipeline, SourceChanged
 from .power import KeepAwake
@@ -100,6 +100,7 @@ def enqueue(
     반환: (작업, 새로 만들었는가)
     """
     b = lib.add_bundle(source, work_title, volume, source_lang, work_id, format)
+    spec = replace(spec, export=lib.work_export(b.work_id))  # 내보내기 설정은 작품마다 기억한다
     if job := lib.unfinished_job(b.id, spec.target):
         if job.status in (PAUSED, FAILED):
             lib.resume(job.id)
@@ -109,16 +110,18 @@ def enqueue(
         if out.exists() or lib.output_taken(out):
             raise ValueError(f"출력 위치가 이미 있습니다: {out}")
     else:
-        out = _unique(lib, default_output(b, spec.target), is_file=b.kind != "folder")
+        out = unique_output(lib, output_path(b, spec.target, spec.export), spec.export, b.kind)
     return lib.create_job(b.id, spec, out), True
 
 
-def _unique(lib: Library, path: Path, is_file: bool) -> Path:
-    """원본 옆 `<이름> [ko]`가 이미 있으면 `<이름> [ko] (2)` (이전 결과나 사용자 파일을 덮어쓰지 않는다)."""
+def unique_output(lib: Library, path: Path, opts, kind: str, mine: Path | None = None) -> Path:
+    """원본 옆 `<이름> [ko]`가 이미 있으면 `<이름> [ko] (2)` (이전 결과나 사용자 파일을 덮어쓰지 않는다).
+    mine: 그 작업의 지금 출력 (같은 자리에 다시 쓰는 것은 괜찮다)."""
+    is_file = (opts.form != "same" and opts.form != "folder") or (opts.form == "same" and kind != "folder")
     stem, suffix = (path.stem, path.suffix) if is_file else (path.name, "")
     n = 1
     cand = path
-    while cand.exists() or lib.output_taken(cand):
+    while cand != mine and (cand.exists() or lib.output_taken(cand)):
         n += 1
         cand = path.with_name(f"{stem} ({n}){suffix}")
     return cand
@@ -382,7 +385,7 @@ class EditWorker:
                     self._emit(JobEvent(job_id, "progress", j.status, step.stage, step.index, step.total, step.label))
                     step.run()
                     if step.stage == "export" and self.lib.job(job_id).status == DONE:
-                        self.lib.clear_staging(job_id)
+                        self.lib.release_staging(job_id)
                 self._emit(JobEvent(job_id, "edited", self.lib.job(job_id).status, step.stage))  # 화면이 새로 그린다
         except (LimitReached, AuthRequired, Transient) as e:
             if self.lib.reopen(job_id):

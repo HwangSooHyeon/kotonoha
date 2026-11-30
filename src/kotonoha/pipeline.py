@@ -54,7 +54,7 @@ from .ai import (
 from .ai.provider import BadOutput, Provider, Refused
 from .canvas import Canvas
 from .cleaning import Brush, CleanResult, Inpaint, RegionClean, RegionToClean, clean
-from .export import export
+from .export import export, out_name
 from .importing import Bundle, ImportError_, read_bundle
 from .korean import particle_errors, rename
 from .library import (
@@ -728,7 +728,7 @@ class JobPipeline:
         staged = []
         if outcome.cleaned is not None:
             d = self.lib.staging_dir(self.job_id)
-            for o in canvas.write_back(outcome.final):
+            for o in canvas.write_back(outcome.final, job.spec.export):
                 dest = d.joinpath(*o.rel_path.parts)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 tmp = dest.with_name(f".{dest.name}.part")
@@ -793,7 +793,8 @@ class JobPipeline:
         for p in self.lib.job_canvases(self.job_id):
             for rel in map(PurePosixPath, p.staged):
                 path = d.joinpath(*rel.parts)
-                if not path.exists() and not _restore(job.output, rel, path):
+                name = out_name(rel, job.spec.export)
+                if not path.exists() and not any(_restore(o, name, path) for o in (job.output, job.prev_output) if o):
                     lost.append(p)
                     break
                 changed[rel] = path
@@ -802,12 +803,15 @@ class JobPipeline:
                 self.lib.unrender(self.job_id, p.canvas.id)
             self.note(f"다 그려 둔 페이지 {len(lost)}쪽을 찾을 수 없어 다시 그립니다.")
             return
-        export(self.bundle, changed, job.output)
+        export(self.bundle, changed, job.output, job.spec.export, lang=job.spec.target,
+               title=self.lib.work(job.work_id).title)
         self.lib.mark_exported(self.job_id)
 
 
 def _restore(out: Path, rel: PurePosixPath, dest: Path) -> bool:
-    """지난번 출력(폴더나 zip)에서 페이지 하나를 다시 꺼내 둔다."""
+    """지난번 출력(폴더나 zip)에서 페이지 하나를 다시 꺼내 둔다. PDF에서는 꺼내지 않는다."""
+    if out.suffix.lower() == ".pdf":
+        return False
     try:
         if out.is_dir():
             data = out.joinpath(*rel.parts).read_bytes()

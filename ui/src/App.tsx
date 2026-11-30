@@ -5,6 +5,7 @@ import { BibleScreen } from "./Bible";
 import { api, jobAction, useEngineEvents, useHealth, useJobs, useStatus, useWork, type Job, type Lang } from "./api";
 import { Banner, Button, Icon } from "./components";
 import { volumeLabel } from "./format";
+import { ExportHost } from "./ExportSheet";
 import { ImportSheet, PathSheet } from "./ImportSheet";
 import { Library } from "./Library";
 import { Setup } from "./Setup";
@@ -242,6 +243,7 @@ export default function App() {
           }}
         />
       )}
+      <ExportHost />
     </main>
   );
 }

@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { Job, JobStatus, Part } from "./api";
 import { statusLabel } from "./format";
 
@@ -127,6 +128,12 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
     </>
   ),
+  export: (
+    <>
+      <path d="M12 14.5V3.5M8 7.5l4-4 4 4" />
+      <path d="M7.5 10.5H6a1.5 1.5 0 0 0-1.5 1.5v7A1.5 1.5 0 0 0 6 20.5h12a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5h-1.5" />
+    </>
+  ),
   eye: (
     <>
       <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
@@ -250,12 +257,14 @@ export function Sheet({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose, hidden]);
-  return (
+  // body에 띄운다: 유리 패널(backdrop-filter) 안에서 열면 fixed 위치가 그 패널 기준이 되어 버린다
+  return createPortal(
     <div className="scrim" hidden={hidden} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={`glass sheet${wide ? " sheet-wide" : ""}${size ? ` sheet-${size}` : ""}`} role="dialog" aria-modal>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

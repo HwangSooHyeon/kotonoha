@@ -83,6 +83,16 @@ export type Job = {
   held: boolean;
   models: { analysis: string; translation: string };
   usage: { calls: number; wall_s: number; cost_usd_equivalent: number };
+  export: ExportOptions;
+};
+
+/** 내보내기 설정 (작품마다 기억). quality 0: 원본에 맞춤. folder "": 원본 옆 */
+export type ExportOptions = {
+  form: "same" | "folder" | "zip" | "cbz" | "pdf";
+  image: "same" | "png" | "jpeg" | "webp";
+  quality: number;
+  scope: "changed" | "all";
+  folder: string;
 };
 
 export type BundleItem = {

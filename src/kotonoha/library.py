@@ -34,10 +34,11 @@ from PIL import Image
 
 from .ai import MissingRegion, ModelChoice, RegionResult
 from .ai.provider import Completion
+from .export import ExportOptions
 from .importing import read_bundle, strips
 from .vision import Box, DetectedRegion, GlyphMask
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # 번역 작업 상태
 QUEUED = "queued"  # 대기열에서 차례를 기다림
@@ -214,6 +215,10 @@ UPDATE job_canvas SET rendered_v=1 WHERE rendered_at IS NOT NULL;
     3: """
 ALTER TABLE canvas ADD COLUMN parts TEXT;                                -- 웹툰 스트립: [[경로, 폭, 높이], ...] (위에서 아래로)
 """,
+    4: """
+ALTER TABLE work ADD COLUMN export TEXT NOT NULL DEFAULT '{}';           -- 내보내기 설정 (작품마다 기억, export.ExportOptions)
+ALTER TABLE job ADD COLUMN prev_output TEXT;                             -- 설정을 바꾸기 전 출력: 다 그린 페이지를 여기서 다시 꺼낸다
+""",
 }
 
 
@@ -235,20 +240,29 @@ class JobSpec:
     analysis: ModelChoice = field(default_factory=lambda: ModelChoice("opus", "high"))
     translation: ModelChoice = field(default_factory=lambda: ModelChoice("sonnet", "medium"))
     pilot: int = PILOT_PAGES  # 새 이야기의 시험 번역 페이지 수. 0이면 시험 번역 없이 끝까지
+    export: ExportOptions = field(default_factory=ExportOptions)  # 내보내기 설정 (만들 때 작품의 설정을 받는다)
 
     def to_json(self) -> str:
         return json.dumps({
             "target": self.target, "display": self.display,
             "analysis": f"{self.analysis.model}:{self.analysis.effort}",
             "translation": f"{self.translation.model}:{self.translation.effort}",
-            "pilot": self.pilot,
+            "pilot": self.pilot, "export": self.export.to_dict(),
         })
 
     @classmethod
     def from_json(cls, s: str) -> JobSpec:
         d = json.loads(s)
         return cls(d["target"], d["display"], ModelChoice.parse(d["analysis"]), ModelChoice.parse(d["translation"]),
-                   int(d.get("pilot", 0)))  # M3까지 만든 작업에는 시험 번역이 없었다
+                   int(d.get("pilot", 0)),  # M3까지 만든 작업에는 시험 번역이 없었다
+                   _export_options(d.get("export")))
+
+
+def _export_options(d) -> ExportOptions:
+    try:
+        return ExportOptions.parse(d)
+    except ValueError:
+        return ExportOptions()
 
 
 @dataclass(frozen=True)
@@ -346,6 +360,7 @@ class Job:
     exported: bool
     created_at: float
     pilot: str = ""  # '' | pending | approved
+    prev_output: Path | None = None  # 내보내기 설정을 바꾸기 전의 출력 (다 그린 페이지를 다시 꺼낼 곳)
 
 
 @dataclass(frozen=True)
@@ -763,11 +778,16 @@ class Library:
     def finish(self, job_id: int) -> bool:
         ok = self._set(job_id, (RUNNING,), status=DONE)
         if ok:
-            self.clear_staging(job_id)
+            self.release_staging(job_id)
         return ok
 
     def clear_staging(self, job_id: int) -> None:
         shutil.rmtree(self.staging_dir(job_id), ignore_errors=True)
+
+    def release_staging(self, job_id: int) -> None:
+        """내보낸 뒤: 다 그린 페이지는 출력에 있으니 지운다. PDF는 페이지를 다시 꺼낼 수 없어서 남겨 둔다."""
+        if self.job(job_id).spec.export.form != "pdf":
+            self.clear_staging(job_id)
 
     def recover_interrupted(self) -> int:
         """실행기가 죽으면 "실행 중"이 남는다. 실행기 잠금을 잡은 쪽만 부른다."""
@@ -1141,7 +1161,30 @@ class Library:
                  clean_key, job_id, canvas_id))
 
     def mark_exported(self, job_id: int) -> None:
-        self._update("UPDATE job SET exported_at=?, updated_at=? WHERE id=?", (time.time(), time.time(), job_id))
+        self._update("UPDATE job SET exported_at=?, prev_output=NULL, updated_at=? WHERE id=?",
+                     (time.time(), time.time(), job_id))
+
+    # ---------- 내보내기 설정 (작품마다 기억) ----------
+    def work_export(self, work_id: int) -> ExportOptions:
+        r = self._one("SELECT export FROM work WHERE id=?", (work_id,))
+        return _export_options(json.loads(r["export"]) if r else None)
+
+    def set_export(self, job_id: int, opts: ExportOptions, output: Path) -> None:
+        """작업의 내보내기 설정과 출력 위치를 바꾸고 작품의 설정으로도 기억한다. 다시 내보낸다.
+        인코딩(포맷·품질)이 바뀌면 다 그린 페이지를 다시 그린다. 아니면 지난 출력에서 꺼내 쓴다."""
+        job = self.job(job_id)
+        spec = JobSpec(**{**job.spec.__dict__, "export": opts})
+        old = job.spec.export
+        with self._tx() as db:
+            db.execute("UPDATE work SET export=? WHERE id=?", (json.dumps(opts.to_dict()), job.work_id))
+            if old == opts and Path(output) == job.output:
+                return
+            prev = job.prev_output or (job.output if job.output.exists() else None)
+            if old.encoding != opts.encoding or (prev is not None and prev.suffix.lower() == ".pdf"):
+                db.execute("UPDATE job_canvas SET rendered_at=NULL WHERE job_id=?", (job_id,))
+                prev = None
+            db.execute("UPDATE job SET spec=?, output_path=?, prev_output=?, exported_at=NULL, updated_at=? "
+                       "WHERE id=?", (spec.to_json(), str(output), str(prev) if prev else None, time.time(), job_id))
 
     def record_calls(self, job_id: int, stage: str, canvas_id: int | None, calls: list[Completion]) -> None:
         if not calls:
@@ -1262,7 +1305,7 @@ def _canvas(r: sqlite3.Row) -> CanvasRec:
 def _job(r: sqlite3.Row) -> Job:
     return Job(r["id"], r["bundle_id"], r["work_id"], JobSpec.from_json(r["spec"]), r["status"], r["pause_reason"],
                r["resume_at"], r["error"], r["bible_version"], Path(r["output_path"]), r["exported_at"] is not None,
-               r["created_at"], r["pilot"])
+               r["created_at"], r["pilot"], Path(r["prev_output"]) if r["prev_output"] else None)
 
 
 if os.name == "nt":

@@ -2078,3 +2078,34 @@ textarea.field.insp-text {
   border-radius: 6px;
   background: var(--faint);
 }
+
+/* ---------- 내보내기 (M8) ---------- */
+.export-grid {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  gap: 14px 16px;
+  align-items: center;
+}
+.export-label {
+  font-weight: 600;
+  color: var(--muted);
+  font-size: 13px;
+  align-self: start;
+  padding-top: 7px;
+}
+.export-grid .segmented {
+  justify-self: start;
+  align-self: flex-start;
+  flex-wrap: wrap;
+}
+.export-grid select.field {
+  min-width: 128px;
+}
+.export-path {
+  display: block;
+  word-break: break-all;
+  padding: 6px 9px;
+}
+.export-err {
+  grid-column: 1 / -1;
+}

@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated
@@ -112,6 +113,11 @@ class AppState:
         if self.editor is not None:
             self.editor.poke(job_id)
 
+    def job_lock(self, job_id: int):
+        """작업 실행기·편집 일꾼이 그 작업의 단계를 하는 중이면 끝날 때까지 기다리는 잠금."""
+        runner = getattr(self.runner, "runner", None)
+        return runner.locks(job_id) if runner is not None else nullcontext()
+
 
 def create_app(token: str, ui_dir: Path | None = None, state: AppState | None = None) -> FastAPI:
     def require_token(x_kotonoha_token: str = Header(default=""), t: str = Query(default="", alias="token")) -> None:
@@ -147,8 +153,9 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
     from .ai import PRESETS, ModelChoice
     from .ai.claude_cli import find_claude
     from .connect import valid_combo
+    from .export import ExportOptions, output_path
     from .importplan import commit_import, plan_import
-    from .jobs import enqueue
+    from .jobs import enqueue, unique_output
     from .library import CANCELLED, DONE, PAUSED, PILOT_PAGES, PILOT_PENDING, BibleConflict, JobSpec, Library
     from .pipeline import FLAG_OVERFLOW, RegionStyle, ellipse_box, placement, treatment_of
     from .previews import Previews, brush_png
@@ -211,7 +218,7 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             "held": lib.held_for_pilot(j.id),
             "models": {"analysis": f"{j.spec.analysis.model}:{j.spec.analysis.effort}",
                        "translation": f"{j.spec.translation.model}:{j.spec.translation.effort}"},
-            "usage": lib.usage(j.id),
+            "usage": lib.usage(j.id), "export": j.spec.export.to_dict(),
         }
 
     def work_json(w, with_bundles: bool = True) -> dict:
@@ -566,6 +573,29 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             raise HTTPException(409, f"cannot {action} a {j.status} job")
         st.hub.publish("job", {"job_id": job_id, "kind": "status", "status": lib.job(job_id).status})
         st.poke()
+        return job_json(lib.job(job_id))
+
+    @app.put("/api/jobs/{job_id}/export", dependencies=auth)
+    def set_export(job_id: int, options: Annotated[dict, Body(embed=True)]) -> dict:
+        """내보내기 설정을 바꾼다 (작품의 설정으로도 기억). 끝난 작업이면 바로 다시 내보낸다."""
+        j = _job(job_id)
+        if j.status == CANCELLED:
+            raise HTTPException(409, "cancelled job")
+        try:
+            opts = ExportOptions.parse(options)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        if opts.folder and not Path(opts.folder).is_dir():
+            raise HTTPException(400, f"folder not found: {opts.folder}")
+        b = lib.bundle(j.bundle_id)
+        out = unique_output(lib, output_path(b, j.spec.target, opts), opts, b.kind, mine=j.output)
+        with st.job_lock(job_id):
+            lib.set_export(job_id, opts, out)
+        if lib.job(job_id).status == DONE:
+            st.edited(job_id)
+        else:
+            st.poke()
+        st.hub.publish("job", {"job_id": job_id, "kind": "status", "status": lib.job(job_id).status})
         return job_json(lib.job(job_id))
 
     @app.get("/api/jobs/{job_id}/pages", dependencies=auth)
