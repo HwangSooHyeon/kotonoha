@@ -23,12 +23,13 @@ import threading
 import time
 import traceback
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .ai.provider import AuthRequired, LimitReached, Provider, Transient
 from .cleaning import Inpaint, lazy_lama
-from .export import default_output
+from .export import output_path
+from .i18n import tr
 from .library import CANCELLED, DONE, FAILED, PAUSED, RUNNING, WAITING, Job, JobSpec, Library
 from .pipeline import JobPipeline, SourceChanged
 from .power import KeepAwake
@@ -100,6 +101,7 @@ def enqueue(
     반환: (작업, 새로 만들었는가)
     """
     b = lib.add_bundle(source, work_title, volume, source_lang, work_id, format)
+    spec = replace(spec, export=lib.work_export(b.work_id))  # 내보내기 설정은 작품마다 기억한다
     if job := lib.unfinished_job(b.id, spec.target):
         if job.status in (PAUSED, FAILED):
             lib.resume(job.id)
@@ -107,18 +109,20 @@ def enqueue(
     if out is not None:
         out = Path(out).resolve()
         if out.exists() or lib.output_taken(out):
-            raise ValueError(f"출력 위치가 이미 있습니다: {out}")
+            raise ValueError(tr("출력 위치가 이미 있습니다: {p}", "The output already exists: {p}", "出力先がすでにあります: {p}", p=out))
     else:
-        out = _unique(lib, default_output(b, spec.target), is_file=b.kind != "folder")
+        out = unique_output(lib, output_path(b, spec.target, spec.export), spec.export, b.kind)
     return lib.create_job(b.id, spec, out), True
 
 
-def _unique(lib: Library, path: Path, is_file: bool) -> Path:
-    """원본 옆 `<이름> [ko]`가 이미 있으면 `<이름> [ko] (2)` (이전 결과나 사용자 파일을 덮어쓰지 않는다)."""
+def unique_output(lib: Library, path: Path, opts, kind: str, mine: Path | None = None) -> Path:
+    """원본 옆 `<이름> [ko]`가 이미 있으면 `<이름> [ko] (2)` (이전 결과나 사용자 파일을 덮어쓰지 않는다).
+    mine: 그 작업의 지금 출력 (같은 자리에 다시 쓰는 것은 괜찮다)."""
+    is_file = (opts.form != "same" and opts.form != "folder") or (opts.form == "same" and kind != "folder")
     stem, suffix = (path.stem, path.suffix) if is_file else (path.name, "")
     n = 1
     cand = path
-    while cand.exists() or lib.output_taken(cand):
+    while cand != mine and (cand.exists() or lib.output_taken(cand)):
         n += 1
         cand = path.with_name(f"{stem} ({n}){suffix}")
     return cand
@@ -150,8 +154,10 @@ class Runner:
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], None] | None = None,
         locks: JobLocks | None = None,
+        fetch_assets: Callable[[list], None] | None = None,
     ):
         self.lib, self.provider = lib, provider
+        self.fetch_assets = fetch_assets  # 빠진 모델·글꼴을 받는 함수 (앱). 없으면 받지 않는다
         self.locks = locks or JobLocks()
         self.events = events or EventBus()
         self.auto_resume = auto_resume
@@ -241,7 +247,8 @@ class Runner:
             return self._fonts[key]
 
     def pipeline(self, job_id: int, note: Callable[[str], None]) -> JobPipeline:
-        return JobPipeline(self.lib, job_id, self.provider, self._vision, self._fonts_book, self.inpaint, note)
+        return JobPipeline(self.lib, job_id, self.provider, self._vision, self._fonts_book, self.inpaint, note,
+                           self.fetch_assets)
 
     def _run_job(self, job_id: int) -> str | None:
         def note(msg: str) -> None:
@@ -271,11 +278,11 @@ class Runner:
                 self.lib.pause(job_id, "limit")
         except AuthRequired as e:
             self.lib.pause(job_id, "auth")
-            note(f"Claude Code 로그인이 필요합니다: {e}")
+            note(tr("Claude Code 로그인이 필요합니다: {e}", "Sign in to Claude Code: {e}", "Claude Code へのログインが必要です: {e}", e=e))
             result = "auth"
         except Transient as e:
             self.lib.wait(job_id, self.clock() + TRANSIENT_WAIT, "transient")
-            note(f"일시적 오류가 이어집니다: {e}")
+            note(tr("일시적 오류가 이어집니다: {e}", "Temporary errors keep happening: {e}", "一時的なエラーが続いています: {e}", e=e))
         except SourceChanged as e:
             self.lib.fail(job_id, str(e))
         except Exception as e:  # noqa: BLE001 — 버그도 작업 하나만 실패로 두고 실행기는 계속 돈다
@@ -382,18 +389,21 @@ class EditWorker:
                     self._emit(JobEvent(job_id, "progress", j.status, step.stage, step.index, step.total, step.label))
                     step.run()
                     if step.stage == "export" and self.lib.job(job_id).status == DONE:
-                        self.lib.clear_staging(job_id)
+                        self.lib.release_staging(job_id)
                 self._emit(JobEvent(job_id, "edited", self.lib.job(job_id).status, step.stage))  # 화면이 새로 그린다
         except (LimitReached, AuthRequired, Transient) as e:
             if self.lib.reopen(job_id):
                 self.on_requeue()
-            note(f"지금은 고친 것을 마저 하지 못해 대기열에서 이어서 합니다: {type(e).__name__}")
+            note(tr("지금은 고친 것을 마저 하지 못해 대기열에서 이어서 합니다: {e}",
+                    "Can't finish applying the edits now; the queue will continue them: {e}",
+                    "今は編集を反映しきれないため、キューで続けます: {e}", e=type(e).__name__))
         except SourceChanged as e:
             note(str(e))
         except Exception as e:  # 편집 일꾼의 오류로 앱이 멈추지 않게 (고친 것은 저장소에 남는다)
             if strict:
                 raise
-            note(f"고친 것을 반영하다 오류가 났습니다: {type(e).__name__}: {e}")
+            note(tr("고친 것을 반영하다 오류가 났습니다: {e}", "Error while applying the edits: {e}", "編集の反映中にエラーが発生しました: {e}",
+                    e=f"{type(e).__name__}: {e}"))
             traceback.print_exc()
 
 

@@ -1,7 +1,10 @@
 """모델과 글꼴 파일: 검증한 버전을 고정해 두고, 필요할 때 받아서 체크섬을 확인한다.
 
-받은 파일은 앱 데이터 폴더(`data_dir()`) 아래 `assets/<이름>`에 둔다.
-TODO(M8): 받는 곳을 우리 GitHub Releases로 옮긴다 (product-decisions "AI 모델 파일"). 지금은 원래 배포처의 고정 커밋.
+받은 파일은 앱 데이터 폴더(`data_dir()`) 아래 `assets/<이름>`에 둔다. 파일은 묶음(PACKS)으로 받고 지운다:
+공통(감지·글자 분할·지우기), 원문 언어별 인식, 번역 언어별 글꼴. 처음에는 쓸 것만 받고, 다른 언어의 작업을
+시작하면 그때 받는다 (product-decisions "AI 모델 파일은 처음 실행할 때 필요한 것만 받는다").
+받는 곳: 우리 GitHub Releases의 미러(MIRROR, packaging/mirror-assets.py로 올린다)를 먼저 보고, 안 되면 원래
+배포처의 고정 커밋에서 받는다. 어디서 받든 체크섬이 같아야 쓴다 (product-decisions "AI 모델 파일").
 """
 
 from __future__ import annotations
@@ -18,6 +21,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 HF = "https://huggingface.co"
+ASSETS_TAG = "assets-v1"  # 미러 릴리스 태그. 파일을 바꾸면 새 태그로 올린다 (같은 이름에 다른 내용을 두지 않는다)
+MIRROR = f"https://github.com/HwangSooHyeon/kotonoha/releases/download/{ASSETS_TAG}/"
+MIRRORED = False  # 미러를 올리고 내려받기를 확인한 뒤 True. KOTONOHA_ASSETS_MIRROR로 다른 주소를 시험할 수 있다
 
 
 @dataclass(frozen=True)
@@ -125,9 +131,51 @@ TYPESETTING = {"ko": FOR_KO_TYPESETTING, "ja": FOR_JA_TYPESETTING, "en": FOR_EN_
 ALL = list(dict.fromkeys(FOR_JA + FOR_KO + FOR_KO_TYPESETTING + FOR_JA_TYPESETTING + FOR_EN_TYPESETTING))
 
 
+BASE = [DETECTOR, TEXT_MASK, LAMA]  # 원문 언어와 상관없이 쓰는 것
+# 묶음: 받기·지우기 단위. 화면에는 이 순서로 보인다
+PACKS: dict[str, list[Asset]] = {
+    "base": BASE,
+    "src_ja": [a for a in FOR_JA if a not in BASE],
+    "src_ko": [a for a in FOR_KO if a not in BASE],
+    "font_ko": FOR_KO_TYPESETTING,
+    "font_ja": FOR_JA_TYPESETTING,
+    "font_en": FOR_EN_TYPESETTING,
+}
+
+
 def needed(source: str, target: str) -> list[Asset]:
     """그 원문·번역 언어로 번역하는 데 필요한 파일."""
     return list(dict.fromkeys(SOURCE.get(source, []) + TYPESETTING.get(target, [])))
+
+
+def packs_for(source: str, target: str) -> list[str]:
+    return ["base", f"src_{source}", f"font_{target}"]
+
+
+def pack_info(pid: str) -> dict:
+    files = PACKS[pid]
+    miss = missing(files)
+    return {"id": pid, "size": sum(a.size for a in files), "missing_bytes": sum(a.size for a in miss),
+            "ready": not miss, "partial": bool(miss) and len(miss) < len(files),
+            "files": [{"name": a.name, "size": a.size, "license": a.license, "ready": a not in miss,
+                       "source": a.url.split("/")[2]} for a in files]}
+
+
+def remove(pid: str) -> None:
+    """묶음을 지운다 (다시 받을 수 있다)."""
+    for a in PACKS[pid]:
+        path(a).unlink(missing_ok=True)
+
+
+def verify(pid: str) -> list[str]:
+    """받아 둔 파일의 체크섬을 다시 확인한다. 틀린 파일은 지우고(다시 받게) 이름을 돌려준다."""
+    bad = []
+    for a in PACKS[pid]:
+        p = path(a)
+        if p.exists() and _sha256(p) != a.sha256:
+            p.unlink(missing_ok=True)
+            bad.append(a.name)
+    return bad
 
 
 def data_dir() -> Path:
@@ -139,6 +187,17 @@ def data_dir() -> Path:
     if sys.platform == "win32":
         return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "Kotonoha"
     return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "kotonoha"
+
+
+def mirror_name(asset: Asset) -> str:
+    """미러 릴리스의 파일 이름 (릴리스 파일은 폴더가 없다): models/lama/x.onnx → models__lama__x.onnx"""
+    return asset.name.replace("/", "__")
+
+
+def sources(asset: Asset) -> list[tuple[str, str]]:
+    """받을 곳 (주소, zip 안의 파일) 차례: 미러, 그다음 원래 배포처. 미러에는 zip에서 꺼낸 파일이 그대로 있다."""
+    mirror = os.environ.get("KOTONOHA_ASSETS_MIRROR") or (MIRROR if MIRRORED else "")
+    return ([(mirror.rstrip("/") + "/" + mirror_name(asset), "")] if mirror else []) + [(asset.url, asset.member)]
 
 
 def path(asset: Asset) -> Path:
@@ -176,29 +235,43 @@ def fetch(
         dest.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=".part-")
         tmp = Path(tmp_name)
+        os.close(fd)
         try:
-            with os.fdopen(fd, "wb") as out:
-                local = source_dir / a.name if source_dir else None
-                if local and local.exists():
-                    with local.open("rb") as src:
-                        shutil.copyfileobj(src, out)
-                elif a.member:  # zip 안의 파일: zip을 받아 그 파일만 꺼낸다
-                    with tempfile.TemporaryFile() as z:
-                        _download(a, z, progress)
-                        z.seek(0)
-                        with zipfile.ZipFile(z) as zf, zf.open(a.member) as src:
-                            shutil.copyfileobj(src, out)
+            local = source_dir / a.name if source_dir else None
+            if local and local.exists():
+                shutil.copyfile(local, tmp)
+                _check(a, tmp)
+            else:
+                errors: list[Exception] = []
+                for url, member in sources(a):
+                    try:
+                        with tmp.open("wb") as out:
+                            if member:  # zip 안의 파일: zip을 받아 그 파일만 꺼낸다
+                                with tempfile.TemporaryFile() as z:
+                                    _download(a, url, z, progress)
+                                    z.seek(0)
+                                    with zipfile.ZipFile(z) as zf, zf.open(member) as src:
+                                        shutil.copyfileobj(src, out)
+                            else:
+                                _download(a, url, out, progress)
+                        _check(a, tmp)
+                        break
+                    except (OSError, ChecksumMismatch, zipfile.BadZipFile) as e:  # 다음 받을 곳으로
+                        errors.append(e)
                 else:
-                    _download(a, out, progress)
-            if (got := _sha256(tmp)) != a.sha256:
-                raise ChecksumMismatch(f"{a.name}: expected {a.sha256}, got {got}")
+                    raise errors[-1]
             tmp.replace(dest)
         finally:
             tmp.unlink(missing_ok=True)
 
 
-def _download(a: Asset, out, progress: Callable[[Asset, int, int], None] | None) -> None:
-    req = urllib.request.Request(a.url, headers={"User-Agent": "Kotonoha"})
+def _check(a: Asset, file: Path) -> None:
+    if (got := _sha256(file)) != a.sha256:
+        raise ChecksumMismatch(f"{a.name}: expected {a.sha256}, got {got}")
+
+
+def _download(a: Asset, url: str, out, progress: Callable[[Asset, int, int], None] | None) -> None:
+    req = urllib.request.Request(url, headers={"User-Agent": "Kotonoha"})
     with urllib.request.urlopen(req, timeout=60) as r:
         done = 0
         while chunk := r.read(1 << 20):

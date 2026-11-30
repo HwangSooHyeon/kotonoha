@@ -5,27 +5,180 @@ import { type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, use
 import { api, brushUrl, originalUrl, translatedUrl, type Box, type Character, type PageDetail, type PageItem, type Region } from "./api";
 import { Button, Icon, PageImage, Segmented, useFit } from "./components";
 import { FLAG_LABEL, KIND_LABEL, REGION_STATE, TREATMENT_LABEL } from "./format";
+import { msgs, useT } from "./i18n";
 
 export type Tool = "select" | "add" | "brush";
 export type BrushMode = "erase" | "keep" | "clear";
 type Pt = [number, number];
 
-export const TOOLS: { value: Tool; label: string; icon: "cursor" | "bubble" | "brush" }[] = [
-  { value: "select", label: "고르기", icon: "cursor" },
-  { value: "add", label: "말풍선 추가", icon: "bubble" },
-  { value: "brush", label: "마스크 붓", icon: "brush" },
+export const TOOLS: { value: Tool; icon: "cursor" | "bubble" | "brush" }[] = [
+  { value: "select", icon: "cursor" },
+  { value: "add", icon: "bubble" },
+  { value: "brush", icon: "brush" },
 ];
-const BRUSH_MODES: { value: BrushMode; label: string }[] = [
-  { value: "erase", label: "지울 곳" },
-  { value: "keep", label: "남길 곳" },
-  { value: "clear", label: "붓 지우개" },
-];
+const BRUSH_MODES: BrushMode[] = ["erase", "keep", "clear"];
 const BRUSH_COLOR: Record<BrushMode, string> = {
   erase: "rgba(255, 69, 58, 0.45)",
   keep: "rgba(48, 209, 88, 0.45)",
   clear: "rgba(255, 255, 255, 0.55)",
 };
 export const ZOOMS = [1, 1.5, 2, 3, 4];
+
+const M = msgs({
+  ko: {
+    tools: { select: "고르기", add: "말풍선 추가", brush: "마스크 붓" },
+    brushModes: { erase: "지울 곳", keep: "남길 곳", clear: "붓 지우개" },
+    saving: "저장하는 중",
+    redrawing: "다시 그리는 중",
+    brushSize: "붓 크기 (화면 픽셀)",
+    clearBrushHint: "이 페이지의 붓 자국을 모두 지워요",
+    clearBrush: "붓 자국 모두 지우기",
+    addHint: "놓친 말풍선을 둘러 그리세요. 그 말풍선만 읽고 번역해요.",
+    selectHint: "영역을 누르면 고칠 수 있어요. ⇧를 누른 채 여러 개 골라 합쳐요.",
+    showOriginal: "원문 보기",
+    zoomOut: "축소",
+    fit: "화면에 맞추기",
+    zoomIn: "확대",
+    regions: (n: number) => `영역 ${n}개`,
+    deselect: "고르기 해제",
+    deselectEsc: "고르기 해제 (Esc)",
+    mergeHint: "한 말풍선이 여러 영역으로 나뉘었으면 하나로 합치세요. 원문을 이어 붙이고 합친 영역만 다시 번역해요.",
+    merge: "하나로 합치기",
+    noTranslation: "(번역 없음)",
+    drawnRegion: "그려 넣은 영역",
+    region: "영역",
+    reviewedHint: "검토 필요 표시를 꺼요",
+    reviewed: "확인함",
+    translation: "번역문",
+    lineBreakHint: "· 줄을 바꾸면 그대로 나눠 써요",
+    translationPlaceholder: "번역문을 직접 써 넣을 수 있어요",
+    apply: "적용",
+    revert: "되돌리기",
+    retranslateHint: "이 영역만 이미지와 함께 다시 번역해요",
+    retranslate: "다시 번역",
+    source: "원문",
+    unread: "(읽지 못함)",
+    treatment: "처리 방식",
+    autoTreatment: "자동으로 되돌리기",
+    speaker: "화자",
+    speakerHint: "· 바꾸면 이 대사를 다시 번역해요",
+    unknown: "모름",
+    text: "글자",
+    textHint: "· 상자는 그림에서 끌어 옮기고 모서리로 크기를 바꿔요",
+    size: "크기",
+    font: "글꼴",
+    fontRegular: "보통",
+    fontBold: "굵게",
+    overflow: "말풍선에 다 들어가지 않아요. 글자를 줄이거나 상자를 넓혀 보세요.",
+    resetLayout: "배치 원래대로",
+    deleteNote: "영역을 지우면 그 자리는 원본대로 돌아가요.",
+    delete: "지우기",
+    cancel: "취소",
+    deleteRegion: "영역 지우기",
+  },
+  en: {
+    tools: { select: "Select", add: "Add bubble", brush: "Mask brush" },
+    brushModes: { erase: "Clean", keep: "Keep", clear: "Eraser" },
+    saving: "Saving",
+    redrawing: "Redrawing",
+    brushSize: "Brush size (screen pixels)",
+    clearBrushHint: "Remove all brush marks on this page",
+    clearBrush: "Clear all brush marks",
+    addHint: "Draw around a missed bubble. Only that bubble is read and translated.",
+    selectHint: "Click a region to edit it. Hold ⇧ to select several and merge them.",
+    showOriginal: "Show original",
+    zoomOut: "Zoom out",
+    fit: "Fit to screen",
+    zoomIn: "Zoom in",
+    regions: (n: number) => (n === 1 ? "1 region" : `${n} regions`),
+    deselect: "Deselect",
+    deselectEsc: "Deselect (Esc)",
+    mergeHint: "If one bubble was split into several regions, merge them. The source text is joined and only the merged region is retranslated.",
+    merge: "Merge into one",
+    noTranslation: "(no translation)",
+    drawnRegion: "Drawn region",
+    region: "Region",
+    reviewedHint: "Clear the review flag",
+    reviewed: "Mark reviewed",
+    translation: "Translation",
+    lineBreakHint: "· Line breaks are kept as typed",
+    translationPlaceholder: "You can type the translation yourself",
+    apply: "Apply",
+    revert: "Revert",
+    retranslateHint: "Retranslate just this region, with the image",
+    retranslate: "Retranslate",
+    source: "Source",
+    unread: "(couldn't read)",
+    treatment: "Treatment",
+    autoTreatment: "Back to automatic",
+    speaker: "Speaker",
+    speakerHint: "· Changing it retranslates this line",
+    unknown: "Unknown",
+    text: "Text",
+    textHint: "· Drag the box on the image to move it, and its corners to resize",
+    size: "Size",
+    font: "Font",
+    fontRegular: "Regular",
+    fontBold: "Bold",
+    overflow: "It doesn't fit the bubble. Try smaller text or a wider box.",
+    resetLayout: "Reset layout",
+    deleteNote: "Deleting the region restores the original image there.",
+    delete: "Delete",
+    cancel: "Cancel",
+    deleteRegion: "Delete region",
+  },
+  ja: {
+    tools: { select: "選択", add: "吹き出しを追加", brush: "マスクブラシ" },
+    brushModes: { erase: "消す範囲", keep: "残す範囲", clear: "消しゴム" },
+    saving: "保存中",
+    redrawing: "再描画中",
+    brushSize: "ブラシサイズ (画面ピクセル)",
+    clearBrushHint: "このページのブラシ跡をすべて消します",
+    clearBrush: "ブラシ跡をすべて消去",
+    addHint: "見落とされた吹き出しを囲んでください。その吹き出しだけを読み取って翻訳します。",
+    selectHint: "領域をクリックすると編集できます。⇧を押しながら複数選ぶと結合できます。",
+    showOriginal: "原文を表示",
+    zoomOut: "縮小",
+    fit: "画面に合わせる",
+    zoomIn: "拡大",
+    regions: (n: number) => `領域 ${n}個`,
+    deselect: "選択を解除",
+    deselectEsc: "選択を解除 (Esc)",
+    mergeHint: "1つの吹き出しが複数の領域に分かれている場合は、1つに結合してください。原文をつなげて、結合した領域だけを再翻訳します。",
+    merge: "1つに結合",
+    noTranslation: "(訳文なし)",
+    drawnRegion: "描き加えた領域",
+    region: "領域",
+    reviewedHint: "要確認の表示を外します",
+    reviewed: "確認済み",
+    translation: "訳文",
+    lineBreakHint: "· 改行はそのまま反映されます",
+    translationPlaceholder: "訳文を直接入力できます",
+    apply: "適用",
+    revert: "元に戻す",
+    retranslateHint: "この領域だけを画像と一緒に再翻訳します",
+    retranslate: "再翻訳",
+    source: "原文",
+    unread: "(読み取れず)",
+    treatment: "処理方法",
+    autoTreatment: "自動に戻す",
+    speaker: "話者",
+    speakerHint: "· 変えるとこのセリフを再翻訳します",
+    unknown: "不明",
+    text: "文字",
+    textHint: "· ボックスは画像上でドラッグして移動し、角をドラッグしてサイズを変えます",
+    size: "サイズ",
+    font: "フォント",
+    fontRegular: "標準",
+    fontBold: "太字",
+    overflow: "吹き出しに収まりません。文字を小さくするか、ボックスを広げてみてください。",
+    resetLayout: "配置を元に戻す",
+    deleteNote: "領域を削除すると、その部分は元画像に戻ります。",
+    delete: "削除",
+    cancel: "キャンセル",
+    deleteRegion: "領域を削除",
+  },
+});
 
 /** 고치기 요청: 응답(고친 뒤의 페이지)으로 바로 화면을 바꾸고, 다시 그린 이미지는 알림 뒤에 받는다 */
 export function useEdit(jobId: number, canvasId: number) {
@@ -101,6 +254,7 @@ export function EditStage({
   showOriginal: boolean;
   edit: Edit;
 }) {
+  const m = useT(M);
   const [W, H] = detail.size ?? page.size ?? [1000, 1414];
   const parts = detail.parts ?? page.parts;
   const { ref: stage, fit } = useFit(W / H, 1, 0, !!parts, 760); // 웹툰은 폭에 맞추고 세로로 스크롤
@@ -288,7 +442,7 @@ export function EditStage({
       {(redrawing || edit.isPending) && (
         <div className="edit-status glass">
           <span className="spinner" />
-          {edit.isPending ? "저장하는 중" : "다시 그리는 중"}
+          {edit.isPending ? m.saving : m.redrawing}
         </div>
       )}
     </div>
@@ -349,36 +503,39 @@ export function EditTools({
   hasBrush: boolean;
   onClearBrush: () => void;
 }) {
+  const m = useT(M);
   const zi = ZOOMS.indexOf(zoom);
+  const tools = TOOLS.map((t) => ({ ...t, label: m.tools[t.value] }));
+  const brushModes = BRUSH_MODES.map((v) => ({ value: v, label: m.brushModes[v] }));
   return (
     <div className="glass edit-tools">
-      <Segmented value={tool} options={TOOLS} onChange={setTool} />
+      <Segmented value={tool} options={tools} onChange={setTool} />
       {tool === "brush" && (
         <div className="row gap-sm">
-          <Segmented value={brushMode} options={BRUSH_MODES} onChange={setBrushMode} />
-          <label className="brush-size" title="붓 크기 (화면 픽셀)">
+          <Segmented value={brushMode} options={brushModes} onChange={setBrushMode} />
+          <label className="brush-size" title={m.brushSize}>
             <input type="range" min={6} max={80} value={brushSize} onChange={(e) => setBrushSize(Number(e.target.value))} />
             <span>{brushSize}</span>
           </label>
           {hasBrush && (
-            <Button size="sm" kind="plain" onClick={onClearBrush} title="이 페이지의 붓 자국을 모두 지워요">
-              붓 자국 모두 지우기
+            <Button size="sm" kind="plain" onClick={onClearBrush} title={m.clearBrushHint}>
+              {m.clearBrush}
             </Button>
           )}
         </div>
       )}
-      {tool === "add" && <span className="muted small">놓친 말풍선을 둘러 그리세요. 그 말풍선만 읽고 번역해요.</span>}
-      {tool === "select" && <span className="muted small">영역을 누르면 고칠 수 있어요. ⇧를 누른 채 여러 개 골라 합쳐요.</span>}
+      {tool === "add" && <span className="muted small">{m.addHint}</span>}
+      {tool === "select" && <span className="muted small">{m.selectHint}</span>}
       <div className="row gap-sm edit-tools-end">
         <Button
           size="sm"
           icon="eye"
           kind={showOriginal ? "primary" : "glass"}
           onClick={() => setShowOriginal(!showOriginal)}
-          title="원문 보기"
+          title={m.showOriginal}
         />
-        <Button size="sm" icon="zoomOut" onClick={() => setZoom(ZOOMS[Math.max(0, zi - 1)])} disabled={zi <= 0} title="축소" />
-        <button type="button" className="zoom-label" onClick={() => setZoom(1)} title="화면에 맞추기">
+        <Button size="sm" icon="zoomOut" onClick={() => setZoom(ZOOMS[Math.max(0, zi - 1)])} disabled={zi <= 0} title={m.zoomOut} />
+        <button type="button" className="zoom-label" onClick={() => setZoom(1)} title={m.fit}>
           {Math.round(zoom * 100)}%
         </button>
         <Button
@@ -386,7 +543,7 @@ export function EditTools({
           icon="zoomIn"
           onClick={() => setZoom(ZOOMS[Math.min(ZOOMS.length - 1, zi + 1)])}
           disabled={zi >= ZOOMS.length - 1}
-          title="확대"
+          title={m.zoomIn}
         />
       </div>
     </div>
@@ -407,17 +564,16 @@ export function Inspector({
   characters: Character[];
   edit: Edit;
 }) {
+  const m = useT(M);
   const regions = detail.regions.filter((r) => selected.includes(r.id));
   if (regions.length > 1) {
     return (
       <aside className="glass review inspector">
         <div className="insp-head">
-          <span className="insp-title">영역 {regions.length}개</span>
-          <Button size="sm" kind="plain" icon="close" onClick={() => setSelected([])} title="고르기 해제" />
+          <span className="insp-title">{m.regions(regions.length)}</span>
+          <Button size="sm" kind="plain" icon="close" onClick={() => setSelected([])} title={m.deselect} />
         </div>
-        <p className="muted small pad">
-          한 말풍선이 여러 영역으로 나뉘었으면 하나로 합치세요. 원문을 이어 붙이고 합친 영역만 다시 번역해요.
-        </p>
+        <p className="muted small pad">{m.mergeHint}</p>
         <div className="pad">
           <Button
             kind="primary"
@@ -430,14 +586,14 @@ export function Inspector({
               )
             }
           >
-            하나로 합치기
+            {m.merge}
           </Button>
         </div>
         {regions.map((r) => (
           <div key={r.id} className="review-item">
             <div className="row gap-sm baseline">
               <span className="tagnum">{r.id}</span>
-              <span className="review-tr">{r.translation || <span className="muted">(번역 없음)</span>}</span>
+              <span className="review-tr">{r.translation || <span className="muted">{m.noTranslation}</span>}</span>
             </div>
             <div className="review-src">{r.source_text || r.ocr_text}</div>
           </div>
@@ -472,6 +628,7 @@ function RegionForm({
   edit: Edit;
   onClose: () => void;
 }) {
+  const m = useT(M);
   const [text, setText] = useState(r.translation);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [size, setSize] = useState<number>(r.edit.size ?? r.font_size);
@@ -512,10 +669,10 @@ function RegionForm({
       <div className="insp-head">
         <span className="tagnum">{r.id}</span>
         <span className="insp-title">
-          {r.origin === "user" ? "그려 넣은 영역" : KIND_LABEL[r.kind] || "영역"}
-          {r.treatment === "keep" && <span className="muted"> · 원문 유지</span>}
+          {r.origin === "user" ? m.drawnRegion : KIND_LABEL[r.kind] || m.region}
+          {r.treatment === "keep" && <span className="muted"> · {TREATMENT_LABEL.keep}</span>}
         </span>
-        <Button size="sm" kind="plain" icon="close" onClick={onClose} title="고르기 해제 (Esc)" />
+        <Button size="sm" kind="plain" icon="close" onClick={onClose} title={m.deselectEsc} />
       </div>
 
       {busy && (
@@ -533,15 +690,15 @@ function RegionForm({
               </span>
             ))}
           </div>
-          <Button size="sm" icon="check" onClick={() => patch({ reviewed: true })} disabled={edit.isPending} title="검토 필요 표시를 꺼요">
-            확인함
+          <Button size="sm" icon="check" onClick={() => patch({ reviewed: true })} disabled={edit.isPending} title={m.reviewedHint}>
+            {m.reviewed}
           </Button>
         </div>
       )}
 
       <section className="insp-sec">
         <label className="insp-label" htmlFor="tr">
-          번역문 <span className="muted">· 줄을 바꾸면 그대로 나눠 써요</span>
+          {m.translation} <span className="muted">{m.lineBreakHint}</span>
         </label>
         <textarea
           id="tr"
@@ -554,15 +711,15 @@ function RegionForm({
             e.stopPropagation();
           }}
           disabled={busy}
-          placeholder={busy ? "" : "번역문을 직접 써 넣을 수 있어요"}
+          placeholder={busy ? "" : m.translationPlaceholder}
         />
         <div className="row gap-sm">
           <Button size="sm" kind="primary" onClick={() => patch({ translation: text })} disabled={!textChanged || edit.isPending}>
-            적용
+            {m.apply}
           </Button>
           {textChanged && (
             <Button size="sm" kind="plain" onClick={() => setText(r.translation)}>
-              되돌리기
+              {m.revert}
             </Button>
           )}
           <span className="grow" />
@@ -571,34 +728,34 @@ function RegionForm({
             icon="retry"
             onClick={() => patch({ retranslate: true })}
             disabled={busy || edit.isPending}
-            title="이 영역만 이미지와 함께 다시 번역해요"
+            title={m.retranslateHint}
           >
-            다시 번역
+            {m.retranslate}
           </Button>
         </div>
         <div className="insp-src">
-          <span className="muted small">원문</span> {r.source_text || r.ocr_text || <span className="muted">(읽지 못함)</span>}
+          <span className="muted small">{m.source}</span> {r.source_text || r.ocr_text || <span className="muted">{m.unread}</span>}
         </div>
         {r.memo && <div className="review-memo">{r.memo}</div>}
       </section>
 
       <section className="insp-sec">
-        <div className="insp-label">처리 방식</div>
+        <div className="insp-label">{m.treatment}</div>
         <Segmented value={shownTreatment as string} options={treatments} onChange={(v) => patch({ treatment: v })} />
         {r.edit.treatment && (
           <button type="button" className="link small" onClick={() => patch({ treatment: "" })}>
-            자동으로 되돌리기
+            {m.autoTreatment}
           </button>
         )}
       </section>
 
       <section className="insp-sec">
         <div className="insp-label">
-          화자 <span className="muted">· 바꾸면 이 대사를 다시 번역해요</span>
+          {m.speaker} <span className="muted">{m.speakerHint}</span>
         </div>
         <div className="row gap-sm">
           <select className="field" value={r.speaker} onChange={(e) => patch({ speaker: e.target.value })} disabled={busy}>
-            <option value="">모름</option>
+            <option value="">{m.unknown}</option>
             {people.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -607,7 +764,7 @@ function RegionForm({
           </select>
           <span className="muted">→</span>
           <select className="field" value={r.addressee} onChange={(e) => patch({ addressee: e.target.value })} disabled={busy}>
-            <option value="">모름</option>
+            <option value="">{m.unknown}</option>
             {people.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -620,10 +777,10 @@ function RegionForm({
       {draws && (
         <section className="insp-sec">
           <div className="insp-label">
-            글자 <span className="muted">· 상자는 그림에서 끌어 옮기고 모서리로 크기를 바꿔요</span>
+            {m.text} <span className="muted">{m.textHint}</span>
           </div>
           <div className="row gap-sm">
-            <span className="insp-key">크기</span>
+            <span className="insp-key">{m.size}</span>
             <input
               type="range"
               className="grow"
@@ -635,20 +792,20 @@ function RegionForm({
             <span className="insp-num">{size || "—"}</span>
           </div>
           <div className="row gap-sm">
-            <span className="insp-key">글꼴</span>
+            <span className="insp-key">{m.font}</span>
             <Segmented
               value={r.edit.role ?? (r.tone === "shout" ? "shout" : "dialogue")}
               options={[
-                { value: "dialogue", label: "보통" },
-                { value: "shout", label: "굵게" },
+                { value: "dialogue", label: m.fontRegular },
+                { value: "shout", label: m.fontBold },
               ]}
               onChange={(v) => patch({ role: v })}
             />
           </div>
-          {r.overflow && <div className="small warn-text">말풍선에 다 들어가지 않아요. 글자를 줄이거나 상자를 넓혀 보세요.</div>}
+          {r.overflow && <div className="small warn-text">{m.overflow}</div>}
           {custom && (
             <Button size="sm" kind="plain" icon="undo" onClick={() => patch({ reset_layout: true })}>
-              배치 원래대로
+              {m.resetLayout}
             </Button>
           )}
         </section>
@@ -657,7 +814,7 @@ function RegionForm({
       <section className="insp-sec">
         {confirmDelete ? (
           <div className="row gap-sm">
-            <span className="small">영역을 지우면 그 자리는 원본대로 돌아가요.</span>
+            <span className="small">{m.deleteNote}</span>
             <Button
               size="sm"
               kind="danger"
@@ -666,15 +823,15 @@ function RegionForm({
                 onClose();
               }}
             >
-              지우기
+              {m.delete}
             </Button>
             <Button size="sm" kind="plain" onClick={() => setConfirmDelete(false)}>
-              취소
+              {m.cancel}
             </Button>
           </div>
         ) : (
           <Button size="sm" kind="plain" icon="trash" onClick={() => setConfirmDelete(true)}>
-            영역 지우기
+            {m.deleteRegion}
           </Button>
         )}
       </section>

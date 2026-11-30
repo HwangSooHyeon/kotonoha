@@ -1,7 +1,87 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, imageUrl, jobAction, LANG_LABEL, useBible, useWork, type BundleItem, type Job, type JobActionName, type Lang } from "./api";
 import { Button, Icon, Progress, StatusChip } from "./components";
+import { openExport } from "./ExportSheet";
 import { isActive, jobLine, needsPilotReview, volumeLabel } from "./format";
+import { msgs, useT } from "./i18n";
+
+const M = msgs({
+  ko: {
+    viewResults: "결과 보기",
+    approveTitle: "시험 번역을 승인하고 나머지를 번역해요",
+    continue: "계속 번역",
+    reveal: "번역본 위치 열기",
+    exportTitle: "내보내기 설정 (형태·포맷·위치)",
+    pause: "일시정지",
+    resume: "이어서 하기",
+    retryNow: "지금 다시 해 보기",
+    cancel: "취소",
+    slices: (n: number) => `웹툰 조각 ${n}개`,
+    pages: (n: number) => `${n}쪽`,
+    source: (lang: string) => `${lang} 원문`,
+    missing: (path: string) => `원본을 찾을 수 없어요: ${path}`,
+    targetLang: "번역 언어",
+    notYet: "아직 번역하지 않았어요",
+    translateInto: (lang: string) => `${lang}로 번역`,
+    pilotDone: (n: number) => `시험 번역 ${n}쪽이 끝났어요`,
+    pilotBody:
+      "이야기마다 앞부분만 먼저 번역했어요. 이름 표기와 말투가 마음에 드는지 결과를 보고, 고칠 것이 있으면 설정집에서 고치세요. 고친 항목이 들어간 대사만 다시 번역해요. 괜찮으면 계속 번역을 누르세요.",
+    bible: "설정집",
+    volumes: (n: number) => `${n}권`,
+    bibleLater: "작품 분석이 끝나면 설정집이 생겨요",
+    characters: (n: number) => `인물 ${n}`,
+  },
+  en: {
+    viewResults: "View results",
+    approveTitle: "Approve the pilot and translate the rest",
+    continue: "Continue translating",
+    reveal: "Show translation in folder",
+    exportTitle: "Export settings (form, format, folder)",
+    pause: "Pause",
+    resume: "Resume",
+    retryNow: "Try again now",
+    cancel: "Cancel",
+    slices: (n: number) => (n === 1 ? "1 webtoon slice" : `${n} webtoon slices`),
+    pages: (n: number) => (n === 1 ? "1 page" : `${n} pages`),
+    source: (lang: string) => `${lang} source`,
+    missing: (path: string) => `Can't find the original: ${path}`,
+    targetLang: "Target language",
+    notYet: "Not translated yet",
+    translateInto: (lang: string) => `Translate into ${lang}`,
+    pilotDone: (n: number) => `The ${n}-page pilot translation is done`,
+    pilotBody:
+      "The opening of each story was translated first. Check the results to see if you like the name spellings and speech styles, and fix anything in the series bible. Only lines that use the fixed entries are retranslated. If it looks good, click Continue translating.",
+    bible: "Series bible",
+    volumes: (n: number) => (n === 1 ? "1 volume" : `${n} volumes`),
+    bibleLater: "The series bible appears once the work analysis is done",
+    characters: (n: number) => (n === 1 ? "1 character" : `${n} characters`),
+  },
+  ja: {
+    viewResults: "結果を見る",
+    approveTitle: "試し翻訳を承認して残りを翻訳します",
+    continue: "翻訳を続ける",
+    reveal: "翻訳版の場所を開く",
+    exportTitle: "書き出し設定(形態・フォーマット・場所)",
+    pause: "一時停止",
+    resume: "再開",
+    retryNow: "今すぐ再試行",
+    cancel: "キャンセル",
+    slices: (n: number) => `ウェブトゥーンの分割画像 ${n}枚`,
+    pages: (n: number) => `${n}ページ`,
+    source: (lang: string) => `${lang}原文`,
+    missing: (path: string) => `元のファイルが見つかりません: ${path}`,
+    targetLang: "翻訳先の言語",
+    notYet: "まだ翻訳していません",
+    translateInto: (lang: string) => `${lang}に翻訳`,
+    pilotDone: (n: number) => `試し翻訳 ${n}ページが終わりました`,
+    pilotBody:
+      "ストーリーごとに冒頭だけを先に翻訳しました。名前の表記や口調が気に入るか結果を見て、直したいところがあれば設定集で直してください。直した項目を含むセリフだけを再翻訳します。問題なければ「翻訳を続ける」を押してください。",
+    bible: "設定集",
+    volumes: (n: number) => `${n}巻`,
+    bibleLater: "作品分析が終わると設定集ができます",
+    characters: (n: number) => `登場人物 ${n}人`,
+  },
+});
 
 export function useJobAction() {
   const qc = useQueryClient();
@@ -12,6 +92,7 @@ export function useJobAction() {
 }
 
 export function JobActions({ job, onView, size = "sm" }: { job: Job; onView?: () => void; size?: "sm" | "md" }) {
+  const m = useT(M);
   const act = useJobAction();
   const run = (action: JobActionName) => act.mutate({ id: job.id, action });
   const canView = job.status === "done" || job.progress.rendered > 0;
@@ -20,30 +101,34 @@ export function JobActions({ job, onView, size = "sm" }: { job: Job; onView?: ()
     <div className="row gap-sm">
       {canView && onView && (
         <Button size={size} kind={job.status === "done" ? "primary" : "glass"} icon="split" onClick={onView}>
-          결과 보기
+          {m.viewResults}
         </Button>
       )}
       {pilot && (
-        <Button size={size} kind="primary" icon="play" onClick={() => run("approve")} title="시험 번역을 승인하고 나머지를 번역해요">
-          계속 번역
+        <Button size={size} kind="primary" icon="play" onClick={() => run("approve")} title={m.approveTitle}>
+          {m.continue}
         </Button>
       )}
       {job.status === "done" && job.output_exists && (
-        <Button size={size} icon="reveal" onClick={() => run("reveal")} title="번역본 위치 열기" />
+        <Button size={size} icon="reveal" onClick={() => run("reveal")} title={m.reveal} />
       )}
-      {isActive(job.status) && <Button size={size} icon="pause" onClick={() => run("pause")} title="일시정지" />}
+      {job.status !== "cancelled" && (
+        <Button size={size} icon="export" onClick={() => openExport(job.id)} title={m.exportTitle} />
+      )}
+      {isActive(job.status) && <Button size={size} icon="pause" onClick={() => run("pause")} title={m.pause} />}
       {((job.status === "paused" && !pilot) || job.status === "failed") && (
-        <Button size={size} icon="play" onClick={() => run("resume")} title="이어서 하기" />
+        <Button size={size} icon="play" onClick={() => run("resume")} title={m.resume} />
       )}
-      {job.status === "waiting" && <Button size={size} icon="retry" onClick={() => run("resume")} title="지금 다시 해 보기" />}
+      {job.status === "waiting" && <Button size={size} icon="retry" onClick={() => run("resume")} title={m.retryNow} />}
       {job.status !== "done" && job.status !== "cancelled" && (
-        <Button size={size} kind="plain" icon="close" onClick={() => run("cancel")} title="취소" />
+        <Button size={size} kind="plain" icon="close" onClick={() => run("cancel")} title={m.cancel} />
       )}
     </div>
   );
 }
 
 function BundleRow({ b, onView }: { b: BundleItem; onView: (job: Job) => void }) {
+  const m = useT(M);
   const qc = useQueryClient();
   const target: Lang = b.source_lang === "ko" ? "ja" : "ko"; // 처음 번역할 때 기본 번역 언어
   const translate = useMutation({
@@ -59,17 +144,17 @@ function BundleRow({ b, onView }: { b: BundleItem; onView: (job: Job) => void })
           <span className="bundle-title">{volumeLabel(b.volume, b.name)}</span>
           <span className="muted small ellipsis" title={b.source}>
             {b.volume !== null && `${b.name} · `}
-            {b.format === "webtoon" ? `웹툰 조각 ${b.pages}개` : `${b.pages}쪽`} · {LANG_LABEL[b.source_lang] ?? b.source_lang} 원문
+            {b.format === "webtoon" ? m.slices(b.pages) : m.pages(b.pages)} · {m.source(LANG_LABEL[b.source_lang] ?? b.source_lang)}
           </span>
         </div>
-        {!b.source_exists && <div className="err small">원본을 찾을 수 없어요: {b.source}</div>}
+        {!b.source_exists && <div className="err small">{m.missing(b.source)}</div>}
         {jobs.length ? (
           <div className="bundle-jobs">
             {jobs.map((job) => (
               <div key={job.id} className="bundle-job">
                 <div className="bundle-progress">
                   <div className="row gap-sm">
-                    <span className="lang-tag" title="번역 언어">
+                    <span className="lang-tag" title={m.targetLang}>
                       → {LANG_LABEL[job.target as Lang] ?? job.target}
                     </span>
                     <StatusChip job={job} />
@@ -84,13 +169,13 @@ function BundleRow({ b, onView }: { b: BundleItem; onView: (job: Job) => void })
             ))}
           </div>
         ) : (
-          <div className="muted small">아직 번역하지 않았어요</div>
+          <div className="muted small">{m.notYet}</div>
         )}
       </div>
       {!jobs.length && (
         <div className="bundle-actions">
           <Button size="sm" kind="primary" onClick={() => translate.mutate()} disabled={translate.isPending || !b.source_exists}>
-            {LANG_LABEL[target]}로 번역
+            {m.translateInto(LANG_LABEL[target])}
           </Button>
         </div>
       )}
@@ -100,6 +185,7 @@ function BundleRow({ b, onView }: { b: BundleItem; onView: (job: Job) => void })
 
 /** 시험 번역이 끝나 확인을 기다릴 때: 무엇을 보면 되는지와 다음 행동 */
 function PilotReview({ jobs, onView, onBible }: { jobs: Job[]; onView: (job: Job) => void; onBible: () => void }) {
+  const m = useT(M);
   const act = useJobAction();
   const pages = jobs.reduce((n, j) => n + j.progress.pilot, 0);
   return (
@@ -108,18 +194,15 @@ function PilotReview({ jobs, onView, onBible }: { jobs: Job[]; onView: (job: Job
         <Icon name="check" size={22} />
       </div>
       <div className="pilot-text">
-        <div className="pilot-title">시험 번역 {pages}쪽이 끝났어요</div>
-        <div className="muted">
-          이야기마다 앞부분만 먼저 번역했어요. 이름 표기와 말투가 마음에 드는지 결과를 보고, 고칠 것이 있으면 설정집에서 고치세요.
-          고친 항목이 들어간 대사만 다시 번역해요. 괜찮으면 계속 번역을 누르세요.
-        </div>
+        <div className="pilot-title">{m.pilotDone(pages)}</div>
+        <div className="muted">{m.pilotBody}</div>
       </div>
       <div className="pilot-actions">
         <Button icon="split" onClick={() => onView(jobs[0])}>
-          결과 보기
+          {m.viewResults}
         </Button>
         <Button icon="book" onClick={onBible}>
-          설정집
+          {m.bible}
         </Button>
         <Button
           kind="primary"
@@ -127,7 +210,7 @@ function PilotReview({ jobs, onView, onBible }: { jobs: Job[]; onView: (job: Job
           onClick={() => jobs.forEach((j) => act.mutate({ id: j.id, action: "approve" }))}
           disabled={act.isPending}
         >
-          계속 번역
+          {m.continue}
         </Button>
       </div>
     </div>
@@ -135,6 +218,7 @@ function PilotReview({ jobs, onView, onBible }: { jobs: Job[]; onView: (job: Job
 }
 
 export function WorkView({ workId, onView, onBible }: { workId: number; onView: (job: Job) => void; onBible: () => void }) {
+  const m = useT(M);
   const { data: w } = useWork(workId);
   const { data: bible } = useBible(workId, w?.targets?.[0] ?? "ko");
   if (!w) return <div className="loading" />;
@@ -148,11 +232,12 @@ export function WorkView({ workId, onView, onBible }: { workId: number; onView: 
           <h1>{w.title}</h1>
           <div className="muted">
             {w.author && <span>{w.author} · </span>}
-            {w.bundle_count}권
+            {m.volumes(w.bundle_count)}
           </div>
         </div>
-        <Button icon="book" onClick={onBible} disabled={!bible?.data} title={bible?.data ? undefined : "작품 분석이 끝나면 설정집이 생겨요"}>
-          설정집{people > 0 && <span className="muted"> · 인물 {people}</span>}
+        <Button icon="book" onClick={onBible} disabled={!bible?.data} title={bible?.data ? undefined : m.bibleLater}>
+          {m.bible}
+          {people > 0 && <span className="muted"> · {m.characters(people)}</span>}
         </Button>
       </header>
       {pilots.length > 0 && <PilotReview jobs={pilots} onView={onView} onBible={onBible} />}

@@ -30,6 +30,7 @@ from pathlib import Path
 from .ai import PRESETS
 from .ai.claude_cli import ClaudeCodeCLI, find_claude
 from .ai.provider import Block, Completion
+from .i18n import tr
 
 EXPIRY_WARN_DAYS = 7  # 0단계 검증 1: 로그인은 약 4주 뒤 만료된다. 이만큼 남으면 다시 로그인하라고 알린다
 KEYRING_SERVICE = "Kotonoha"
@@ -43,20 +44,40 @@ INSTALL_COMMAND = (
 )
 
 # 프리셋 (product-decisions "모델 조합"): 이름, 설명. 모델은 ai.PRESETS
-PRESET_INFO = {
-    "quality": ("품질 우선", "작품 분석과 번역 모두 Opus. 사용량이 가장 많아요."),
-    "balanced": ("균형", "작품 분석은 Opus, 번역은 Sonnet. 화자 판단이 정확하고 사용량이 적당해요."),
-    "economy": ("절약", "작품 분석은 Sonnet, 번역은 Haiku. 사용량이 가장 적어요. 먼저 조합 비교로 품질을 확인하세요."),
-}
+def preset_info(pid: str) -> tuple[str, str]:
+    """(이름, 설명): 화면 언어로"""
+    return {
+        "quality": (tr("품질 우선", "Quality", "品質優先"),
+                    tr("작품 분석과 번역 모두 Opus. 사용량이 가장 많아요.",
+                       "Opus for both analysis and translation. Uses the most.",
+                       "作品分析も翻訳もOpus。使用量がいちばん多くなります。")),
+        "balanced": (tr("균형", "Balanced", "バランス"),
+                     tr("작품 분석은 Opus, 번역은 Sonnet. 화자 판단이 정확하고 사용량이 적당해요.",
+                        "Opus analyzes, Sonnet translates. Accurate speakers at moderate usage.",
+                        "作品分析はOpus、翻訳はSonnet。話者の判断が正確で、使用量はほどほどです。")),
+        "economy": (tr("절약", "Economy", "節約"),
+                    tr("작품 분석은 Sonnet, 번역은 Haiku. 사용량이 가장 적어요. 먼저 조합 비교로 품질을 확인하세요.",
+                       "Sonnet analyzes, Haiku translates. Uses the least. Compare profiles first to check quality.",
+                       "作品分析はSonnet、翻訳はHaiku。使用量がいちばん少なくなります。先に組み合わせ比較で品質を確認してください。")),
+    }[pid]
+
+
+PRESET_IDS = ("quality", "balanced", "economy")
 
 
 # ---------- 설정 ----------
+PREFS = ("connection", "preset", "custom", "notice_seen", "ui_lang", "reduce_transparency", "check_updates")
+
+
 @dataclass
 class Settings:
     connection: str = "claude_code"  # claude_code (구독 로그인) | api_key
     preset: str = ""  # 기본 프리셋. 비어 있으면 추천을 쓴다
     custom: dict | None = None  # {"analysis": "opus:high", "translation": "sonnet:medium"} (직접 고른 조합)
-    notice_seen: bool = False  # "이미지와 글자가 AI 제공자로 전송된다" 안내를 확인함
+    notice_seen: bool = False  # "이미지와 글자가 AI 제공자로 전송된다" 안내와 저작권 안내를 확인함
+    ui_lang: str = ""  # 화면 언어 ko | en | ja. 비어 있으면 운영체제 언어
+    reduce_transparency: bool = False  # 투명도 줄이기 (유리 효과 대신 불투명한 바탕)
+    check_updates: bool = True  # 켤 때 새 버전 확인 (GitHub Releases)
     extra: dict = field(default_factory=dict)
 
     @staticmethod
@@ -71,7 +92,7 @@ class Settings:
             d = json.loads(cls.path().read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return cls()
-        known = {k: d[k] for k in ("connection", "preset", "custom", "notice_seen") if k in d}
+        known = {k: d[k] for k in PREFS if k in d}
         s = cls(**known, extra={k: v for k, v in d.items() if k not in known})
         if s.connection not in CONNECTIONS:
             s.connection = "claude_code"
@@ -232,7 +253,9 @@ class Installer(Task):
     def _finished(self, code: int) -> None:
         super()._finished(code)
         if code == 0 and not find_claude():
-            self.state, self.error = "failed", "설치는 끝났지만 claude를 찾을 수 없습니다"
+            self.state, self.error = "failed", tr("설치는 끝났지만 claude를 찾을 수 없습니다",
+                                                 "Installed, but claude was not found",
+                                                 "インストールは完了しましたが、claude が見つかりません")
 
 
 class Login(Task):
@@ -246,7 +269,8 @@ class Login(Task):
     def start(self, exe: str | None = None) -> None:
         exe = exe or find_claude()
         if not exe:
-            self.state, self.error = "failed", "Claude Code를 찾을 수 없습니다"
+            self.state, self.error = "failed", tr("Claude Code를 찾을 수 없습니다", "Claude Code was not found",
+                                                 "Claude Code が見つかりません")
             self.on_change()
             return
         self.url = ""
@@ -314,29 +338,43 @@ class ProviderSwitch:
         return self.current().complete(system, content, schema, model, effort)
 
 
+class NoKey:
+    """API 키 연결을 골랐는데 키가 없다: 부르면 로그인 필요 오류 (작업은 멈추고 화면이 키를 넣으라고 알린다).
+    Claude Code로 대신 부르지 않는다: 사용자가 고르지 않은 계정의 사용량을 쓰게 되므로."""
+
+    def complete(self, *a, **kw) -> Completion:
+        from .ai.provider import AuthRequired
+
+        raise AuthRequired(tr("API 키가 없습니다. 설정에서 키를 넣으세요.", "No API key. Add one in Settings.",
+                              "APIキーがありません。設定でキーを入力してください。"))
+
+
 def make_provider(settings: Callable[[], Settings], keys: KeyStore):
-    """설정대로 제공자를 만든다. API 키가 없으면 Claude Code로 (호출할 때 로그인 필요 오류가 난다)."""
+    """설정대로 제공자를 만든다: 구독 연결이면 Claude Code, API 키 연결이면 그 키 (없으면 NoKey)."""
 
     def make():
         s = settings()
-        if s.connection == "api_key" and (key := keys.get()):
-            from .ai.claude_api import ClaudeAPI
+        if s.connection == "api_key":
+            if key := keys.get():
+                from .ai.claude_api import ClaudeAPI
 
-            return ClaudeAPI(key)
+                return ClaudeAPI(key)
+            return NoKey()
         return ClaudeCodeCLI()
 
     return make
 
 
 def presets() -> list[dict]:
-    return [{"id": k, "label": PRESET_INFO[k][0], "help": PRESET_INFO[k][1],
+    return [{"id": k, "label": preset_info(k)[0], "help": preset_info(k)[1],
              "analysis": f"{a.model}:{a.effort}", "translation": f"{t.model}:{t.effort}"}
-            for k, (a, t) in PRESETS.items() if k in PRESET_INFO]
+            for k, (a, t) in PRESETS.items() if k in PRESET_IDS]
 
 
 # ---------- 앱이 쥐는 연결 상태 ----------
 class AssetDownload:
-    """모델·글꼴 받기 (첫 실행). 진행 상황을 알린다. source_dir: 같은 구조로 받아 둔 폴더(개발용)."""
+    """모델·글꼴 받기 (첫 실행, 모델 관리 화면, 처음 쓰는 언어의 작업). 진행 상황을 알린다.
+    source_dir: 같은 구조로 받아 둔 폴더(개발용)."""
 
     def __init__(self, on_change: Callable[[], None] = lambda: None, source_dir: Path | None = None):
         self.on_change = on_change
@@ -347,40 +385,55 @@ class AssetDownload:
         self.total_bytes = 0
         self.current = ""
         self._last = 0.0
+        self._file = threading.Lock()  # 같은 파일을 두 곳(화면, 작업)에서 동시에 받지 않게
 
     def to_dict(self) -> dict:
         from . import assets
 
-        miss = assets.missing(assets.ALL)
+        miss = assets.missing(assets.BASE)
         return {"state": self.state, "error": self.error, "missing": [a.name for a in miss],
                 "missing_bytes": sum(a.size for a in miss), "done_bytes": self.done_bytes,
-                "total_bytes": self.total_bytes, "current": self.current}
+                "total_bytes": self.total_bytes, "current": self.current,
+                "packs": [assets.pack_info(p) for p in assets.PACKS]}
 
-    def start(self) -> None:
+    def _fetch(self, files: list) -> None:
+        """files를 차례로 받는다 (부른 스레드에서). 진행 상황은 이 객체에 모인다."""
+        from . import assets
+
+        finished = self.done_bytes
+
+        def progress(a, done: int, total: int) -> None:
+            self.current = a.name
+            self.done_bytes = finished + done
+            if time.monotonic() - self._last > 0.5:
+                self._last = time.monotonic()
+                self.on_change()
+
+        for a in files:
+            with self._file:
+                if assets.missing([a]):
+                    assets.fetch([a], progress=progress, source_dir=self.source_dir)
+            finished += a.size
+            self.done_bytes = finished
+
+    def start(self, packs: list[str] | None = None) -> None:
+        """packs(기본: 공통)의 빠진 파일을 뒤에서 받는다."""
         if self.state == "running":
             return
         from . import assets
 
-        miss = assets.missing(assets.ALL)
+        unknown = [p for p in packs or [] if p not in assets.PACKS]
+        if unknown:
+            raise ValueError(f"unknown packs: {unknown}")
+        files = list(dict.fromkeys(a for p in packs or ["base"] for a in assets.PACKS[p]))
+        miss = assets.missing(files)
         self.state, self.error = "running", ""
         self.total_bytes, self.done_bytes = sum(a.size for a in miss), 0
         self.on_change()
 
         def run() -> None:
-            finished = 0
-
-            def progress(a, done: int, total: int) -> None:
-                self.current = a.name
-                self.done_bytes = finished + done
-                if time.monotonic() - self._last > 0.5:
-                    self._last = time.monotonic()
-                    self.on_change()
-
             try:
-                for a in miss:
-                    assets.fetch([a], progress=progress, source_dir=self.source_dir)
-                    finished += a.size
-                    self.done_bytes = finished
+                self._fetch(miss)
                 self.state = "done"
             except Exception as e:  # noqa: BLE001 — 네트워크, 체크섬 등: 화면에 보이고 다시 시도하게
                 self.state, self.error = "failed", f"{type(e).__name__}: {e}"
@@ -388,6 +441,30 @@ class AssetDownload:
             self.on_change()
 
         threading.Thread(target=run, name="kotonoha-assets", daemon=True).start()
+
+    def fetch_for_job(self, files: list) -> None:
+        """작업 실행기가 부른다 (처음 쓰는 언어): 이 스레드에서 받고, 화면에도 진행 상황을 보인다."""
+        from . import assets
+
+        miss = assets.missing(files)
+        if not miss:
+            return
+        busy = self.state == "running"
+        if not busy:
+            self.state, self.error = "running", ""
+            self.total_bytes, self.done_bytes = sum(a.size for a in miss), 0
+            self.on_change()
+        try:
+            self._fetch(miss)
+        except Exception as e:
+            if not busy:
+                self.state, self.error = "failed", f"{type(e).__name__}: {e}"
+            raise
+        finally:
+            if not busy:
+                self.state = "done" if self.state == "running" else self.state
+                self.current = ""
+                self.on_change()
 
 
 class Connection:
@@ -439,6 +516,7 @@ class Connection:
         return {
             "connection": s.connection, "preset": s.preset or rec, "recommended": rec, "custom": s.custom,
             "notice_seen": s.notice_seen, "ready": self.ready(), "claude": claude,
+            "ui_lang": s.ui_lang, "reduce_transparency": s.reduce_transparency, "check_updates": s.check_updates,
             "api_key": {"saved": bool(key), "hint": key_hint(key)}, "presets": presets(),
             "install": self.installer.to_dict(), "login": self.login.to_dict(), "assets": self.download.to_dict(),
         }
@@ -458,13 +536,21 @@ class Connection:
             s.custom = valid_combo(changes["custom"]) if changes["custom"] else None
         if "notice_seen" in changes:
             s.notice_seen = bool(changes["notice_seen"])
+        if "ui_lang" in changes:
+            if changes["ui_lang"] not in ("", "ko", "en", "ja"):
+                raise ValueError(f"bad ui_lang {changes['ui_lang']}")
+            s.ui_lang = changes["ui_lang"]
+        for k in ("reduce_transparency", "check_updates"):
+            if k in changes:
+                setattr(s, k, bool(changes[k]))
         s.save()
 
     def save_key(self, key: str, check: Callable[[str], None] | None = None) -> None:
         """키가 쓸 수 있는지 먼저 확인하고(요금이 들지 않는 조회) 키체인에 넣는다."""
         key = key.strip()
         if not key.startswith("sk-"):
-            raise ValueError("Anthropic API 키는 sk-로 시작합니다")
+            raise ValueError(tr("Anthropic API 키는 sk-로 시작합니다", "Anthropic API keys start with sk-",
+                                 "Anthropic の APIキーは sk- で始まります"))
         if check is None:
             from .ai.claude_api import ClaudeAPI
 

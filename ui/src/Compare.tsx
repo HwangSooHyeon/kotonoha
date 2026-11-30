@@ -15,11 +15,115 @@ import {
   type PresetInfo,
 } from "./api";
 import { Button, Sheet } from "./components";
+import { live, msgs, tr, useT } from "./i18n";
+
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
+
+const M = msgs({
+  ko: {
+    effort: (l: string) => `노력치 ${l}`,
+    analysis: "작품 분석",
+    translation: "번역",
+    seconds: (n: number) => `${n}초`,
+    minutes: (n: number) => `${n}분`,
+    source: "원문",
+    sampleLine: (sample: number, total: number) => `샘플 ${sample}쪽 · 묶음 전체 ${total}쪽`,
+    customCombo: "직접 고른 조합",
+    comboLine: (analysis: string, translation: string) => `분석 ${analysis} · 번역 ${translation}`,
+    stats: (time: string, calls: number, usage: string) => `${time} · 호출 ${calls}회 · 사용량 ${usage}`,
+    estimate: (calls: number, time: string, usd: number) => `전체 예상: 호출 약 ${calls}회 · 약 ${time} · API 환산 약 $${usd}`,
+    useThis: "이 조합으로",
+    failed: (e: string) => `실패: ${e}`,
+    running: "진행 중",
+    queued: "차례를 기다리는 중",
+    translating: "번역 중",
+    title: "모델 조합 비교",
+    intro: (name: string) => `${name}에서 글자가 많은 샘플 몇 쪽을 골라 조합마다 번역해요. 결과와 사용량을 보고 고르세요.`,
+    close: "닫기",
+    custom: "직접 고르기",
+    dup: "직접 고른 조합이 위의 프리셋과 같아서 한 번만 돌려요.",
+    callsNote: (n: number, calls: number) =>
+      `조합마다 작품 분석 1회와 샘플 쪽마다 번역 1회를 해요 (조합 ${n}개 · 호출 약 ${calls}회). 구독이면 사용 한도에서, API 키면 키에서 차감돼요.`,
+    picking: "샘플 쪽을 고르는 중…",
+    compareFailed: "비교하지 못했어요",
+    stop: "비교 멈추기",
+    again: "다른 조합으로 다시",
+    tooMany: (max: number) => `조합은 ${max}개까지`,
+    start: (n: number) => `조합 ${n}개 비교 시작`,
+  },
+  en: {
+    effort: (l: string) => `${l} effort`,
+    analysis: "Work analysis",
+    translation: "Translation",
+    seconds: (n: number) => `${n}s`,
+    minutes: (n: number) => `${n} min`,
+    source: "Source",
+    sampleLine: (sample: number, total: number) =>
+      `${sample}-page sample · ${total} ${plural(total, "page", "pages")} in the whole file`,
+    customCombo: "Custom profile",
+    comboLine: (analysis: string, translation: string) => `Analysis ${analysis} · Translation ${translation}`,
+    stats: (time: string, calls: number, usage: string) => `${time} · ${calls} ${plural(calls, "call", "calls")} · usage ${usage}`,
+    estimate: (calls: number, time: string, usd: number) =>
+      `Estimate for the whole file: about ${calls} calls · about ${time} · API-equivalent about $${usd}`,
+    useThis: "Use this profile",
+    failed: (e: string) => `Failed: ${e}`,
+    running: "In progress",
+    queued: "Waiting for its turn",
+    translating: "Translating",
+    title: "Compare model profiles",
+    intro: (name: string) =>
+      `Picks a few text-heavy sample pages from ${name} and translates them with each profile. Compare the results and usage, then choose.`,
+    close: "Close",
+    custom: "Custom",
+    dup: "Your custom profile is the same as a preset above, so it runs only once.",
+    callsNote: (n: number, calls: number) =>
+      `Each profile runs one work analysis plus one translation per sample page (${n} ${plural(n, "profile", "profiles")} · about ${calls} calls). This comes out of your subscription's usage limit, or is billed to your API key.`,
+    picking: "Choosing sample pages…",
+    compareFailed: "Couldn't run the comparison",
+    stop: "Stop comparing",
+    again: "Try other profiles",
+    tooMany: (max: number) => `Up to ${max} profiles`,
+    start: (n: number) => `Compare ${n} ${plural(n, "profile", "profiles")}`,
+  },
+  ja: {
+    effort: (l: string) => `エフォート ${l}`,
+    analysis: "作品分析",
+    translation: "翻訳",
+    seconds: (n: number) => `${n}秒`,
+    minutes: (n: number) => `${n}分`,
+    source: "原文",
+    sampleLine: (sample: number, total: number) => `サンプル ${sample}ページ · ファイル全体 ${total}ページ`,
+    customCombo: "カスタムの組み合わせ",
+    comboLine: (analysis: string, translation: string) => `分析 ${analysis} · 翻訳 ${translation}`,
+    stats: (time: string, calls: number, usage: string) => `${time} · 呼び出し ${calls}回 · 使用量 ${usage}`,
+    estimate: (calls: number, time: string, usd: number) => `全体の見込み: 呼び出し 約${calls}回 · 約${time} · API換算 約$${usd}`,
+    useThis: "この組み合わせにする",
+    failed: (e: string) => `失敗: ${e}`,
+    running: "処理中",
+    queued: "順番待ち",
+    translating: "翻訳中",
+    title: "モデルの組み合わせ比較",
+    intro: (name: string) =>
+      `${name}から文字の多いサンプルページをいくつか選び、組み合わせごとに翻訳します。結果と使用量を見て選んでください。`,
+    close: "閉じる",
+    custom: "カスタム",
+    dup: "カスタムの組み合わせが上のプリセットと同じなので、1回だけ実行します。",
+    callsNote: (n: number, calls: number) =>
+      `組み合わせごとに作品分析を1回、サンプルページごとに翻訳を1回行います(組み合わせ ${n}個 · 呼び出し 約${calls}回)。サブスクリプションなら使用上限から、APIキーならキーから差し引かれます。`,
+    picking: "サンプルページを選んでいます…",
+    compareFailed: "比較できませんでした",
+    stop: "比較を停止",
+    again: "別の組み合わせで再比較",
+    tooMany: (max: number) => `組み合わせは${max}個まで`,
+    start: (n: number) => `${n}個の組み合わせを比較`,
+  },
+});
 
 export type Choice = { preset: string; custom: Combo | null };
 const MAX = 4;
 
 export function ComboPicker({ value, onChange }: { value: Combo; onChange: (c: Combo) => void }) {
+  const t = useT(M);
   const field = (k: keyof Combo, label: string) => {
     const [m, e] = value[k].split(":");
     return (
@@ -35,7 +139,7 @@ export function ComboPicker({ value, onChange }: { value: Combo; onChange: (c: C
         <select className="field" value={e} onChange={(ev) => onChange({ ...value, [k]: `${m}:${ev.target.value}` })}>
           {Object.entries(EFFORT_LABEL).map(([id, l]) => (
             <option key={id} value={id}>
-              노력치 {l}
+              {t.effort(l)}
             </option>
           ))}
         </select>
@@ -44,47 +148,56 @@ export function ComboPicker({ value, onChange }: { value: Combo; onChange: (c: C
   };
   return (
     <div className="combo-picker">
-      {field("analysis", "작품 분석")}
-      {field("translation", "번역")}
+      {field("analysis", t.analysis)}
+      {field("translation", t.translation)}
     </div>
   );
 }
 
-const minutes = (s: number) => (s < 90 ? `${Math.round(s)}초` : `${Math.round(s / 60)}분`);
-const STAGE: Record<string, string> = {
-  detect: "글자 찾기",
-  analyze: "작품 분석",
-  translate: "번역",
-  render: "지우기·식자",
-  export: "내보내기",
-};
+const minutes = (s: number) => (s < 90 ? tr(M).seconds(Math.round(s)) : tr(M).minutes(Math.round(s / 60)));
+const STAGE = live<Record<string, string>>({
+  ko: {
+    detect: "글자 찾기",
+    analyze: "작품 분석",
+    translate: "번역",
+    render: "지우기·식자",
+    export: "내보내기",
+  },
+  en: {
+    detect: "Finding text",
+    analyze: "Analyzing the work",
+    translate: "Translating",
+    render: "Erasing and typesetting",
+    export: "Exporting",
+  },
+  ja: {
+    detect: "文字の検出",
+    analyze: "作品分析",
+    translate: "翻訳",
+    render: "消去・写植",
+    export: "書き出し",
+  },
+});
 
 function Results({ cmp, presets, onPick }: { cmp: CompareState; presets: PresetInfo[]; onPick: (c: Choice) => void }) {
+  const m = useT(M);
   const nameOf = (c: Combo) => presets.find((p) => p.analysis === c.analysis && p.translation === c.translation)?.label;
   const stamp = `${cmp.source}:${cmp.combos.map((c) => c.state).join(",")}`;
   return (
     <div className="compare-grid" style={{ gridTemplateColumns: `repeat(${cmp.combos.length + 1}, minmax(180px, 1fr))` }}>
       <div className="compare-head">
-        <b>원문</b>
-        <div className="small muted">
-          샘플 {cmp.sample.length}쪽 · 묶음 전체 {cmp.total_pages}쪽
-        </div>
+        <b>{m.source}</b>
+        <div className="small muted">{m.sampleLine(cmp.sample.length, cmp.total_pages)}</div>
       </div>
       {cmp.combos.map((c, k) => (
         <div key={k} className="compare-head">
-          <b>{nameOf(c) ?? "직접 고른 조합"}</b>
-          <div className="small muted">
-            분석 {comboLabel(c.analysis)} · 번역 {comboLabel(c.translation)}
-          </div>
+          <b>{nameOf(c) ?? m.customCombo}</b>
+          <div className="small muted">{m.comboLine(comboLabel(c.analysis), comboLabel(c.translation))}</div>
           {c.state === "done" ? (
             <div className="compare-stats small">
-              <span>
-                {minutes(c.wall_s)} · 호출 {c.calls}회 · 사용량 {c.relative ? `${c.relative}×` : "—"}
-              </span>
+              <span>{m.stats(minutes(c.wall_s), c.calls, c.relative ? `${c.relative}×` : "—")}</span>
               {c.estimate && (
-                <span className="muted">
-                  전체 예상: 호출 약 {c.estimate.calls}회 · 약 {minutes(c.estimate.wall_s)} · API 환산 약 ${c.estimate.cost_usd}
-                </span>
+                <span className="muted">{m.estimate(c.estimate.calls, minutes(c.estimate.wall_s), c.estimate.cost_usd)}</span>
               )}
               <Button
                 size="sm"
@@ -94,15 +207,15 @@ function Results({ cmp, presets, onPick }: { cmp: CompareState; presets: PresetI
                   onPick(p ? { preset: p.id, custom: null } : { preset: "", custom: { analysis: c.analysis, translation: c.translation } });
                 }}
               >
-                이 조합으로
+                {m.useThis}
               </Button>
             </div>
           ) : c.state === "failed" ? (
-            <div className="err small">실패: {c.error}</div>
+            <div className="err small">{m.failed(c.error)}</div>
           ) : (
             <div className="row gap-sm small muted">
               {c.state === "running" && <span className="spinner" />}
-              {c.state === "running" ? (STAGE[cmp.progress.stage ?? ""] ?? "진행 중") : "차례를 기다리는 중"}
+              {c.state === "running" ? (STAGE[cmp.progress.stage ?? ""] ?? m.running) : m.queued}
             </div>
           )}
         </div>
@@ -117,7 +230,7 @@ function Results({ cmp, presets, onPick }: { cmp: CompareState; presets: PresetI
               {c.state === "done" ? (
                 <img src={compareImageUrl(k, page, 700, stamp)} alt="" loading="lazy" />
               ) : (
-                <div className="compare-empty muted small">{c.state === "failed" ? "—" : "번역 중"}</div>
+                <div className="compare-empty muted small">{c.state === "failed" ? "—" : m.translating}</div>
               )}
             </div>
           ))}
@@ -142,6 +255,7 @@ export function CompareSheet({
   onPick: (c: Choice) => void;
   onClose: () => void;
 }) {
+  const m = useT(M);
   const qc = useQueryClient();
   const { data: cmp } = useCompare();
   const [picked, setPicked] = useState<string[]>(presets.map((p) => p.id));
@@ -176,12 +290,10 @@ export function CompareSheet({
     <Sheet onClose={onClose} size="xl">
       <header className="sheet-head">
         <div>
-          <h2>모델 조합 비교</h2>
-          <div className="muted small">
-            {bundle.name}에서 글자가 많은 샘플 몇 쪽을 골라 조합마다 번역해요. 결과와 사용량을 보고 고르세요.
-          </div>
+          <h2>{m.title}</h2>
+          <div className="muted small">{m.intro(bundle.name)}</div>
         </div>
-        <Button kind="plain" icon="close" onClick={onClose} title="닫기" />
+        <Button kind="plain" icon="close" onClick={onClose} title={m.close} />
       </header>
       <div className="sheet-body">
         {!mine ? (
@@ -195,45 +307,40 @@ export function CompareSheet({
                 />
                 <span>
                   <b>{p.label}</b>{" "}
-                  <span className="muted small">
-                    분석 {comboLabel(p.analysis)} · 번역 {comboLabel(p.translation)}
-                  </span>
+                  <span className="muted small">{m.comboLine(comboLabel(p.analysis), comboLabel(p.translation))}</span>
                 </span>
               </label>
             ))}
             <label className="check-line">
               <input type="checkbox" checked={useCustom} onChange={(e) => setUseCustom(e.target.checked)} />
               <span>
-                <b>직접 고르기</b>
+                <b>{m.custom}</b>
               </span>
             </label>
             {useCustom && <ComboPicker value={custom} onChange={setCustom} />}
-            {dup && <div className="small warn-text">직접 고른 조합이 위의 프리셋과 같아서 한 번만 돌려요.</div>}
-            <div className="small muted">
-              조합마다 작품 분석 1회와 샘플 쪽마다 번역 1회를 해요 (조합 {combos.length}개 · 호출 약 {combos.length * 4}회). 구독이면 사용
-              한도에서, API 키면 키에서 차감돼요.
-            </div>
+            {dup && <div className="small warn-text">{m.dup}</div>}
+            <div className="small muted">{m.callsNote(combos.length, combos.length * 4)}</div>
             {start.error && <div className="err small">{String((start.error as Error).message).replace(/^\d+ /, "")}</div>}
           </div>
         ) : mine.state === "preparing" ? (
           <div className="setup-wait">
-            <span className="spinner" /> 샘플 쪽을 고르는 중…
+            <span className="spinner" /> {m.picking}
           </div>
         ) : (
           <>
-            {mine.state === "failed" && <div className="err small">{mine.error || "비교하지 못했어요"}</div>}
+            {mine.state === "failed" && <div className="err small">{mine.error || m.compareFailed}</div>}
             <Results cmp={mine} presets={presets} onPick={onPick} />
           </>
         )}
       </div>
       <footer className="sheet-foot end">
         {running ? (
-          <Button onClick={() => cancel.mutate()}>비교 멈추기</Button>
+          <Button onClick={() => cancel.mutate()}>{m.stop}</Button>
         ) : mine ? (
-          <Button onClick={() => setFresh(true)}>다른 조합으로 다시</Button>
+          <Button onClick={() => setFresh(true)}>{m.again}</Button>
         ) : (
           <Button kind="primary" onClick={() => start.mutate()} disabled={!combos.length || combos.length > MAX || start.isPending}>
-            {combos.length > MAX ? `조합은 ${MAX}개까지` : `조합 ${combos.length}개 비교 시작`}
+            {combos.length > MAX ? m.tooMany(MAX) : m.start(combos.length)}
           </Button>
         )}
       </footer>

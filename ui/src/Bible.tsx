@@ -15,6 +15,134 @@ import {
 } from "./api";
 import { Button, Icon, Segmented } from "./components";
 import { changeSummary, volumeLabel } from "./format";
+import { msgs, tr, useT } from "./i18n";
+
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
+
+const M = msgs({
+  ko: {
+    title: "설정집",
+    bibleFor: (lang: string) => `${lang} 설정집`,
+    empty: "작품 분석이 끝나면 등장인물, 호칭, 용어가 여기에 모여요.",
+    meta: (lang: string, edited: boolean, v: number | null) => `${lang} 번역 방침 · ${edited ? "직접 고친" : "작품 분석"} ${v ?? ""}판`,
+    lede: "원문을 몰라도 판단할 수 있게 인물 얼굴과 대사가 나온 장면을 함께 보여 줘요. 고치고 적용하면, 고친 항목이 들어간 대사만 다시 번역해요.",
+    summary: "줄거리",
+    characters: "등장인물",
+    charactersHint: "이름 표기를 바꾸면 그 이름이 나온 대사만 다시 번역해요. 조사도 받침에 맞게 바뀌어요.",
+    noCharacters: "찾은 등장인물이 없어요.",
+    namePlaceholder: "이름 표기",
+    nameAria: (who: string) => `${who}의 이름 표기`,
+    none: "(없음)",
+    openScene: "이 장면의 페이지 열기",
+    relations: "호칭과 말투",
+    relationsHint: "누가 누구를 어떻게 부르고 어떤 말투로 말하는지예요. 바꾸면 그 두 사람 사이의 대사만 다시 번역해요.",
+    relationPlaceholder: "어떻게 부르고 어떤 말투로 말하는지",
+    source: (s: string) => `원문: ${s}`,
+    story: (id: string) => `이야기 ${id}`,
+    terms: "용어",
+    termsHint: "바꾸면 그 용어가 나온 대사만 다시 번역해요.",
+    style: "번역 방침 메모",
+    styleHint: "사투리, 말버릇, 전체 말투처럼 작품 전체에 적용할 방침이에요. 바꾸면 이미 번역한 대사를 모두 다시 번역해요.",
+    stylePlaceholder: "예: 마유의 간사이 사투리는 경상도 말투로 옮긴다",
+    stories: "이야기",
+    storiesHint: "등장인물과 호칭을 함께 쓰는 화의 모음이에요. 새 이야기는 앞부분을 먼저 시험 번역해요.",
+    noVolumes: "아직 번역한 묶음이 없어요",
+    pages: (first: number, last: number) => (first === last ? `${first}쪽` : `${first}–${last}쪽`),
+    pilot: (n: number) => ` · 시험 번역 ${n}쪽`,
+    conflict: "그사이 설정집이 바뀌었어요(다른 권의 작품 분석 등). 다시 불러와서 고쳐 주세요.",
+    reload: "다시 불러오기",
+    applied: (lines: number, pages: number) =>
+      `적용했어요. 대사 ${lines}개를 다시 번역하고 있어요 (${pages}쪽). 결과 보기에서 바뀐 대사를 확인하세요.`,
+    appliedNone: "적용했어요. 앞으로 번역할 페이지에 쓰여요.",
+    counting: "다시 번역할 대사를 세는 중…",
+    willRedo: (lines: number, pages: number) => `다시 번역할 대사 ${lines}개 · ${pages}쪽 (이미지 없이 대사만 보내요)`,
+    noEffect: "이미 번역한 대사에는 영향이 없어요. 앞으로 번역할 페이지에 쓰여요.",
+    revert: "되돌리기",
+    apply: "적용",
+  },
+  en: {
+    title: "Series bible",
+    bibleFor: (lang: string) => `${lang} series bible`,
+    empty: "Characters, forms of address and terms will appear here once the work analysis is done.",
+    meta: (lang: string, edited: boolean, v: number | null) =>
+      `${lang} localization · version ${v ?? ""} (${edited ? "edited by you" : "from work analysis"})`,
+    lede: "Faces and the scenes where each line appears are shown so you can decide without reading the source. When you edit and apply, only the lines that use what you changed are retranslated.",
+    summary: "Summary",
+    characters: "Characters",
+    charactersHint: "Changing a name retranslates only the lines where it appears. Korean particles are adjusted to match.",
+    noCharacters: "No characters found.",
+    namePlaceholder: "Name",
+    nameAria: (who: string) => `Name for ${who}`,
+    none: "(none)",
+    openScene: "Open the page with this scene",
+    relations: "Forms of address and speech style",
+    relationsHint: "Who calls whom what, and in what speech style. Changing one retranslates only the lines between those two.",
+    relationPlaceholder: "What they call them and how they speak",
+    source: (s: string) => `Source: ${s}`,
+    story: (id: string) => `Story ${id}`,
+    terms: "Terms",
+    termsHint: "Changing a term retranslates only the lines where it appears.",
+    style: "Localization notes",
+    styleHint: "Guidelines for the whole work, such as dialects, verbal tics and overall tone. Changing them retranslates every line already translated.",
+    stylePlaceholder: "e.g. Render Mayu's Kansai dialect as a Southern accent",
+    stories: "Stories",
+    storiesHint: "Groups of chapters that share characters and forms of address. A new story starts with a pilot translation of its opening pages.",
+    noVolumes: "No volumes translated yet",
+    pages: (first: number, last: number) => (first === last ? `p. ${first}` : `pp. ${first}–${last}`),
+    pilot: (n: number) => ` · ${n}-page pilot`,
+    conflict: "The series bible changed in the meantime (for example, from another volume's work analysis). Reload it and make your edits again.",
+    reload: "Reload",
+    applied: (lines: number, pages: number) =>
+      `Applied. Retranslating ${lines} ${plural(lines, "line", "lines")} (${pages} ${plural(pages, "page", "pages")}). Check the changed lines in View results.`,
+    appliedNone: "Applied. It will be used for pages translated from now on.",
+    counting: "Counting lines to retranslate…",
+    willRedo: (lines: number, pages: number) =>
+      `${lines} ${plural(lines, "line", "lines")} to retranslate · ${pages} ${plural(pages, "page", "pages")} (sends the text only, no images)`,
+    noEffect: "Lines already translated aren't affected. It will be used for pages translated from now on.",
+    revert: "Revert",
+    apply: "Apply",
+  },
+  ja: {
+    title: "設定集",
+    bibleFor: (lang: string) => `${lang}の設定集`,
+    empty: "作品分析が終わると、登場人物・呼び方・用語がここにまとまります。",
+    meta: (lang: string, edited: boolean, v: number | null) => `${lang}の翻訳方針 · ${edited ? "手動で修正" : "作品分析"} 第${v ?? ""}版`,
+    lede: "原文が読めなくても判断できるよう、登場人物の顔とセリフが出てくる場面をあわせて表示します。修正して適用すると、修正した項目を含むセリフだけを再翻訳します。",
+    summary: "あらすじ",
+    characters: "登場人物",
+    charactersHint: "名前の表記を変えると、その名前が出てくるセリフだけを再翻訳します。韓国語の助詞もパッチムに合わせて変わります。",
+    noCharacters: "登場人物が見つかりませんでした。",
+    namePlaceholder: "名前の表記",
+    nameAria: (who: string) => `${who}の名前の表記`,
+    none: "(なし)",
+    openScene: "この場面のページを開く",
+    relations: "呼び方と口調",
+    relationsHint: "誰が誰をどう呼び、どんな口調で話すかです。変えると、その二人の間のセリフだけを再翻訳します。",
+    relationPlaceholder: "どう呼び、どんな口調で話すか",
+    source: (s: string) => `原文: ${s}`,
+    story: (id: string) => `ストーリー ${id}`,
+    terms: "用語",
+    termsHint: "変えると、その用語が出てくるセリフだけを再翻訳します。",
+    style: "翻訳方針メモ",
+    styleHint: "方言や口癖、全体の口調など、作品全体に適用する方針です。変えると、翻訳済みのセリフをすべて再翻訳します。",
+    stylePlaceholder: "例: マユの関西弁は慶尚道の方言で訳す",
+    stories: "ストーリー",
+    storiesHint: "登場人物と呼び方を共有する話のまとまりです。新しいストーリーは冒頭を先に試し翻訳します。",
+    noVolumes: "まだ翻訳したファイルがありません",
+    pages: (first: number, last: number) => (first === last ? `${first}ページ` : `${first}–${last}ページ`),
+    pilot: (n: number) => ` · 試し翻訳 ${n}ページ`,
+    conflict: "その間に設定集が変わりました(別の巻の作品分析など)。再読み込みしてから修正してください。",
+    reload: "再読み込み",
+    applied: (lines: number, pages: number) =>
+      `適用しました。セリフ${lines}個を再翻訳しています(${pages}ページ)。「結果を見る」で変わったセリフを確認してください。`,
+    appliedNone: "適用しました。これから翻訳するページに使われます。",
+    counting: "再翻訳するセリフを数えています…",
+    willRedo: (lines: number, pages: number) => `再翻訳するセリフ ${lines}個 · ${pages}ページ(画像なしでセリフだけを送ります)`,
+    noEffect: "翻訳済みのセリフには影響しません。これから翻訳するページに使われます。",
+    revert: "元に戻す",
+    apply: "適用",
+  },
+});
 
 type OpenScene = (jobId: number, canvasId: number) => void;
 
@@ -44,6 +172,7 @@ function PersonCard({
   onChange: (c: Character) => void;
   onOpen?: (s: Scene) => void;
 }) {
+  const m = useT(M);
   const lines = scenes.filter((s) => s.kind === "line");
   const renamed = was && was.name_target !== c.name_target;
   return (
@@ -54,9 +183,9 @@ function PersonCard({
           <input
             className="name-field"
             value={c.name_target}
-            placeholder="이름 표기"
+            placeholder={m.namePlaceholder}
             onChange={(e) => onChange({ ...c, name_target: e.target.value })}
-            aria-label={`${c.name_source || c.id}의 이름 표기`}
+            aria-label={m.nameAria(c.name_source || c.id)}
           />
           <div className="muted small ellipsis" title={[c.name_source, ...c.aliases].join(", ")}>
             {c.name_source}
@@ -64,7 +193,7 @@ function PersonCard({
           </div>
           {renamed && (
             <div className="edit-note small">
-              {was.name_target || "(없음)"} → {c.name_target || "(없음)"}
+              {was.name_target || m.none} → {c.name_target || m.none}
             </div>
           )}
         </div>
@@ -73,7 +202,7 @@ function PersonCard({
       {lines.length > 0 && (
         <div className="person-scenes">
           {lines.map((s, i) => (
-            <button key={i} type="button" className="scene" onClick={() => onOpen?.(s)} title="이 장면의 페이지 열기" disabled={!onOpen}>
+            <button key={i} type="button" className="scene" onClick={() => onOpen?.(s)} title={m.openScene} disabled={!onOpen}>
               <img src={cropUrl(s, 360)} alt="" loading="lazy" />
             </button>
           ))}
@@ -84,12 +213,13 @@ function PersonCard({
 }
 
 function spanLabel(s: StorySpan): string {
-  const pages = s.first === s.last ? `${s.first}쪽` : `${s.first}–${s.last}쪽`;
-  return `${volumeLabel(s.volume, s.bundle)} ${pages}${s.pilot ? ` · 시험 번역 ${s.pilot}쪽` : ""}`;
+  const m = tr(M);
+  return `${volumeLabel(s.volume, s.bundle)} ${m.pages(s.first, s.last)}${s.pilot ? m.pilot(s.pilot) : ""}`;
 }
 
 /** 설정집은 (작품, 번역 언어)마다 하나: 번역 언어가 여럿이면 고른다 */
 export function BibleScreen({ workId, target, onOpenPage }: { workId: number; target?: Lang; onOpenPage: OpenScene }) {
+  const m = useT(M);
   const { data: work } = useWork(workId);
   const targets = work?.targets?.length ? work.targets : (["ko"] as Lang[]);
   const [cur, setCur] = useState<Lang>(target && targets.includes(target) ? target : targets[0]);
@@ -100,7 +230,7 @@ export function BibleScreen({ workId, target, onOpenPage }: { workId: number; ta
     <>
       {targets.length > 1 && (
         <div className="bible-targets">
-          <Segmented value={cur} options={targets.map((t) => ({ value: t, label: `${LANG_LABEL[t]} 설정집` }))} onChange={setCur} />
+          <Segmented value={cur} options={targets.map((t) => ({ value: t, label: m.bibleFor(LANG_LABEL[t]) }))} onChange={setCur} />
         </div>
       )}
       <BibleView key={cur} workId={workId} target={cur} onOpenPage={onOpenPage} />
@@ -109,6 +239,7 @@ export function BibleScreen({ workId, target, onOpenPage }: { workId: number; ta
 }
 
 export function BibleView({ workId, target, onOpenPage }: { workId: number; target: Lang; onOpenPage: OpenScene }) {
+  const m = useT(M);
   const qc = useQueryClient();
   const { data: work } = useWork(workId);
   const { data: bible, refetch } = useBible(workId, target);
@@ -182,9 +313,9 @@ export function BibleView({ workId, target, onOpenPage }: { workId: number; targ
     return (
       <section className="page">
         <header className="section-head">
-          <h1>설정집</h1>
+          <h1>{m.title}</h1>
         </header>
-        <div className="glass panel pad muted">작품 분석이 끝나면 등장인물, 호칭, 용어가 여기에 모여요.</div>
+        <div className="glass panel pad muted">{m.empty}</div>
       </section>
     );
   }
@@ -204,21 +335,18 @@ export function BibleView({ workId, target, onOpenPage }: { workId: number; targ
     <section className="page bible">
       <header className="bible-head">
         <div>
-          <h1>설정집</h1>
+          <h1>{m.title}</h1>
           <div className="muted">
-            {work?.title} · 한국어 번역 방침 · {bible.origin === "edit" ? "직접 고친" : "작품 분석"} {bible.version}판
+            {work?.title} · {m.meta(LANG_LABEL[target], bible.origin === "edit", bible.version)}
           </div>
         </div>
-        <p className="bible-lede muted">
-          원문을 몰라도 판단할 수 있게 인물 얼굴과 대사가 나온 장면을 함께 보여 줘요. 고치고 적용하면, 고친 항목이 들어간 대사만 다시
-          번역해요.
-        </p>
+        <p className="bible-lede muted">{m.lede}</p>
       </header>
 
       {draft.summary && (
         <div className="glass panel bible-section">
           <div className="bible-section-head">
-            <h2>줄거리</h2>
+            <h2>{m.summary}</h2>
           </div>
           <p className="prose">{draft.summary}</p>
         </div>
@@ -226,8 +354,8 @@ export function BibleView({ workId, target, onOpenPage }: { workId: number; targ
 
       <div className="glass panel bible-section">
         <div className="bible-section-head">
-          <h2>등장인물</h2>
-          <span className="muted small">이름 표기를 바꾸면 그 이름이 나온 대사만 다시 번역해요. 조사도 받침에 맞게 바뀌어요.</span>
+          <h2>{m.characters}</h2>
+          <span className="muted small">{m.charactersHint}</span>
         </div>
         <div className="people">
           {draft.characters.map((c, i) => (
@@ -240,22 +368,22 @@ export function BibleView({ workId, target, onOpenPage }: { workId: number; targ
               onOpen={openScene}
             />
           ))}
-          {draft.characters.length === 0 && <div className="muted small pad">찾은 등장인물이 없어요.</div>}
+          {draft.characters.length === 0 && <div className="muted small pad">{m.noCharacters}</div>}
         </div>
       </div>
 
       {draft.address_relations.length > 0 && (
         <div className="glass panel bible-section">
           <div className="bible-section-head">
-            <h2>호칭과 말투</h2>
-            <span className="muted small">누가 누구를 어떻게 부르고 어떤 말투로 말하는지예요. 바꾸면 그 두 사람 사이의 대사만 다시 번역해요.</span>
+            <h2>{m.relations}</h2>
+            <span className="muted small">{m.relationsHint}</span>
           </div>
           {stories.map((st) => {
             const rows = relsOf(st.id);
             if (!rows.length) return null;
             return (
               <div key={st.id} className="rel-group">
-                {multi && <div className="rel-story">{st.title || `이야기 ${st.id}`}</div>}
+                {multi && <div className="rel-story">{st.title || m.story(st.id)}</div>}
                 {rows.map(({ r, i }) => {
                   const was = server?.address_relations[i];
                   const edited = was && was.target_rendering !== r.target_rendering;
@@ -272,7 +400,7 @@ export function BibleView({ workId, target, onOpenPage }: { workId: number; targ
                         <input
                           className="field"
                           value={r.target_rendering}
-                          placeholder="어떻게 부르고 어떤 말투로 말하는지"
+                          placeholder={m.relationPlaceholder}
                           onChange={(e) =>
                             set({
                               address_relations: draft.address_relations.map((x, j) =>
@@ -282,7 +410,7 @@ export function BibleView({ workId, target, onOpenPage }: { workId: number; targ
                           }
                         />
                         <div className="muted small ellipsis" title={`${r.form_of_address} · ${r.speech_level}`}>
-                          원문: {r.form_of_address || "–"}
+                          {m.source(r.form_of_address || "–")}
                           {r.speech_level && ` · ${r.speech_level}`}
                         </div>
                       </div>
@@ -298,8 +426,8 @@ export function BibleView({ workId, target, onOpenPage }: { workId: number; targ
       {draft.terms.length > 0 && (
         <div className="glass panel bible-section">
           <div className="bible-section-head">
-            <h2>용어</h2>
-            <span className="muted small">바꾸면 그 용어가 나온 대사만 다시 번역해요.</span>
+            <h2>{m.terms}</h2>
+            <span className="muted small">{m.termsHint}</span>
           </div>
           {draft.terms.map((t, i) => {
             const edited = server?.terms[i] && server.terms[i].target !== t.target;
@@ -321,14 +449,14 @@ export function BibleView({ workId, target, onOpenPage }: { workId: number; targ
 
       <div className="glass panel bible-section">
         <div className="bible-section-head">
-          <h2>번역 방침 메모</h2>
-          <span className="muted small">사투리, 말버릇, 전체 말투처럼 작품 전체에 적용할 방침이에요. 바꾸면 이미 번역한 대사를 모두 다시 번역해요.</span>
+          <h2>{m.style}</h2>
+          <span className="muted small">{m.styleHint}</span>
         </div>
         <textarea
           className="field prose-field"
           rows={3}
           value={draft.style_notes}
-          placeholder="예: 마유의 간사이 사투리는 경상도 말투로 옮긴다"
+          placeholder={m.stylePlaceholder}
           onChange={(e) => set({ style_notes: e.target.value })}
         />
       </div>
@@ -336,13 +464,13 @@ export function BibleView({ workId, target, onOpenPage }: { workId: number; targ
       {draft.stories.length > 0 && (
         <div className="glass panel bible-section">
           <div className="bible-section-head">
-            <h2>이야기</h2>
-            <span className="muted small">등장인물과 호칭을 함께 쓰는 화의 모음이에요. 새 이야기는 앞부분을 먼저 시험 번역해요.</span>
+            <h2>{m.stories}</h2>
+            <span className="muted small">{m.storiesHint}</span>
           </div>
           {draft.stories.map((st) => (
             <div key={st.id} className="story-row">
-              <div className="story-title">{st.title || `이야기 ${st.id}`}</div>
-              <div className="muted small">{(bible.story_pages[st.id] ?? []).map(spanLabel).join(" · ") || "아직 번역한 묶음이 없어요"}</div>
+              <div className="story-title">{st.title || m.story(st.id)}</div>
+              <div className="muted small">{(bible.story_pages[st.id] ?? []).map(spanLabel).join(" · ") || m.noVolumes}</div>
               {st.summary && <p className="prose small">{st.summary}</p>}
             </div>
           ))}
@@ -354,9 +482,9 @@ export function BibleView({ workId, target, onOpenPage }: { workId: number; targ
           {conflict ? (
             <>
               <Icon name="alert" size={18} />
-              <span className="grow">그사이 설정집이 바뀌었어요(다른 권의 작품 분석 등). 다시 불러와서 고쳐 주세요.</span>
+              <span className="grow">{m.conflict}</span>
               <Button size="sm" kind="primary" onClick={reload}>
-                다시 불러오기
+                {m.reload}
               </Button>
             </>
           ) : applied && same(draft, applied.data) ? (
@@ -364,8 +492,8 @@ export function BibleView({ workId, target, onOpenPage }: { workId: number; targ
               <Icon name="check" size={18} />
               <span className="grow">
                 {applied.summary.lines > 0
-                  ? `적용했어요. 대사 ${applied.summary.lines}개를 다시 번역하고 있어요 (${applied.summary.pages}쪽). 결과 보기에서 바뀐 대사를 확인하세요.`
-                  : "적용했어요. 앞으로 번역할 페이지에 쓰여요."}
+                  ? m.applied(applied.summary.lines, applied.summary.pages)
+                  : m.appliedNone}
               </span>
             </>
           ) : (
@@ -374,18 +502,18 @@ export function BibleView({ workId, target, onOpenPage }: { workId: number; targ
                 <div className="edit-bar-title">{changeSummary(preview?.changes ?? [])}</div>
                 <div className="muted small">
                   {!preview
-                    ? "다시 번역할 대사를 세는 중…"
+                    ? m.counting
                     : preview.lines > 0
-                      ? `다시 번역할 대사 ${preview.lines}개 · ${preview.pages}쪽 (이미지 없이 대사만 보내요)`
-                      : "이미 번역한 대사에는 영향이 없어요. 앞으로 번역할 페이지에 쓰여요."}
+                      ? m.willRedo(preview.lines, preview.pages)
+                      : m.noEffect}
                 </div>
               </div>
               {apply.error && !conflict && <span className="err small">{(apply.error as Error).message}</span>}
               <Button size="sm" icon="undo" onClick={() => setDraft(structuredClone(server))}>
-                되돌리기
+                {m.revert}
               </Button>
               <Button size="sm" kind="primary" onClick={() => apply.mutate()} disabled={apply.isPending || !preview}>
-                적용
+                {m.apply}
               </Button>
             </>
           )}

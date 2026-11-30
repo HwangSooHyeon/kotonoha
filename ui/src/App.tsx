@@ -5,11 +5,109 @@ import { BibleScreen } from "./Bible";
 import { api, jobAction, useEngineEvents, useHealth, useJobs, useStatus, useWork, type Job, type Lang } from "./api";
 import { Banner, Button, Icon } from "./components";
 import { volumeLabel } from "./format";
+import { ExportHost } from "./ExportSheet";
+import { msgs, setUiLang, useT, useUiLang } from "./i18n";
 import { ImportSheet, PathSheet } from "./ImportSheet";
 import { Library } from "./Library";
 import { Setup } from "./Setup";
 import { Viewer } from "./Viewer";
 import { WorkView } from "./WorkView";
+
+const M = msgs({
+  ko: {
+    start: "시작하기",
+    settings: "설정",
+    results: "결과",
+    bible: "설정집",
+    assetsMissing: "번역에 필요한 모델 파일이 아직 없어요.",
+    get: "받기",
+    noKey: "API 키를 아직 넣지 않았어요.",
+    noClaude: "Claude Code에 연결되지 않았어요.",
+    connectToTranslate: "번역하려면 Claude를 연결하세요.",
+    connect: "연결",
+    expiring: "Claude Code 로그인이 곧 만료돼요. 번역이 멈추지 않게 미리 다시 로그인하세요.",
+    relogin: "다시 로그인",
+    keyBroken: "API 키를 쓸 수 없어요. 키를 확인하세요.",
+    loginNeeded: "Claude Code 로그인이 필요해요.",
+    resumeAfter: "로그인하면 멈춘 작업을 이어서 해요.",
+    login: "로그인",
+    retry: "다시 시도",
+    busy: "다른 곳(터미널)에서 작업 실행기가 돌고 있어요. 대기열은 그쪽에서 이어서 처리돼요.",
+    update: (v: string) => `새 버전 ${v}이 나왔어요.`,
+    updateReady: "업데이트를 받아 두었어요.",
+    see: "보기",
+    back: "뒤로",
+    noEngine: "● 엔진에 연결할 수 없어요",
+    import: "가져오기",
+    dropHere: "놓으면 가져오기 미리보기를 열어요",
+    dropKinds: "zip · CBZ · 이미지 폴더",
+    pickFiles: "파일 고르기 (zip, CBZ)",
+    pickFolder: "폴더 고르기",
+    dragHint: "창에 바로 끌어다 놓아도 돼요",
+  },
+  en: {
+    start: "Get started",
+    settings: "Settings",
+    results: "results",
+    bible: "Series bible",
+    assetsMissing: "The models needed for translating aren't downloaded yet.",
+    get: "Download",
+    noKey: "No API key yet.",
+    noClaude: "Claude Code isn't connected.",
+    connectToTranslate: "Connect Claude to translate.",
+    connect: "Connect",
+    expiring: "Your Claude Code sign-in expires soon. Sign in again so translations don't stop.",
+    relogin: "Sign in again",
+    keyBroken: "The API key can't be used. Check the key.",
+    loginNeeded: "Claude Code needs you to sign in.",
+    resumeAfter: "Paused jobs continue once you sign in.",
+    login: "Sign in",
+    retry: "Try again",
+    busy: "A job runner is running elsewhere (in a terminal). The queue continues there.",
+    update: (v: string) => `Version ${v} is available.`,
+    updateReady: "The update is downloaded.",
+    see: "View",
+    back: "Back",
+    noEngine: "● Can't reach the engine",
+    import: "Import",
+    dropHere: "Drop to open the import preview",
+    dropKinds: "zip · CBZ · image folders",
+    pickFiles: "Choose files (zip, CBZ)",
+    pickFolder: "Choose a folder",
+    dragHint: "You can also drag them onto the window",
+  },
+  ja: {
+    start: "はじめに",
+    settings: "設定",
+    results: "結果",
+    bible: "設定集",
+    assetsMissing: "翻訳に必要なモデルファイルがまだありません。",
+    get: "ダウンロード",
+    noKey: "APIキーがまだ入力されていません。",
+    noClaude: "Claude Code に接続されていません。",
+    connectToTranslate: "翻訳するには Claude を接続してください。",
+    connect: "接続",
+    expiring: "Claude Code のログインの期限が近づいています。翻訳が止まらないよう、早めにログインし直してください。",
+    relogin: "ログインし直す",
+    keyBroken: "APIキーを使えません。キーを確認してください。",
+    loginNeeded: "Claude Code へのログインが必要です。",
+    resumeAfter: "ログインすると、止まったジョブを再開します。",
+    login: "ログイン",
+    retry: "再試行",
+    busy: "別の場所 (ターミナル) でジョブの実行が動いています。キューはそちらで処理されます。",
+    update: (v: string) => `新しいバージョン ${v} があります。`,
+    updateReady: "アップデートをダウンロードしました。",
+    see: "見る",
+    back: "戻る",
+    noEngine: "● エンジンに接続できません",
+    import: "取り込み",
+    dropHere: "ドロップすると取り込みプレビューを開きます",
+    dropKinds: "zip · CBZ · 画像フォルダー",
+    pickFiles: "ファイルを選ぶ (zip、CBZ)",
+    pickFolder: "フォルダーを選ぶ",
+    dragHint: "ウィンドウに直接ドラッグしても大丈夫です",
+  },
+});
 
 type View =
   | { kind: "library" }
@@ -67,14 +165,15 @@ function Title({ view }: { view: View }) {
   const workId = view.kind === "work" ? view.id : view.kind === "library" || view.kind === "setup" ? -1 : view.workId;
   const { data: work } = useWork(workId);
   const { data: jobs } = useJobs();
-  if (view.kind === "setup") return <span className="crumb">{view.first ? "시작하기" : "연결과 모델"}</span>;
+  const m = useT(M);
+  if (view.kind === "setup") return <span className="crumb">{view.first ? m.start : m.settings}</span>;
   if (view.kind === "library" || !work) return <span className="wordmark">言の葉 Kotonoha</span>;
   const job = view.kind === "viewer" ? jobs?.find((j) => j.id === view.jobId) : undefined;
   return (
     <span className="crumb ellipsis">
       {work.title}
-      {job && <span className="muted"> · {volumeLabel(job.volume, job.bundle_name)} 결과</span>}
-      {view.kind === "bible" && <span className="muted"> · 설정집</span>}
+      {job && <span className="muted"> · {volumeLabel(job.volume, job.bundle_name)} {m.results}</span>}
+      {view.kind === "bible" && <span className="muted"> · {m.bible}</span>}
     </span>
   );
 }
@@ -83,6 +182,7 @@ function StatusBanners({ onSetup }: { onSetup: () => void }) {
   const { data: s } = useStatus();
   const { data: jobs } = useJobs();
   const qc = useQueryClient();
+  const m = useT(M);
   if (!s) return null;
   const authJob = jobs?.find((j) => j.status === "paused" && j.pause_reason === "auth");
   const setup = (label: string) => (
@@ -93,18 +193,18 @@ function StatusBanners({ onSetup }: { onSetup: () => void }) {
   return (
     <>
       {s.assets_missing.length > 0 && (
-        <Banner tone="warn" action={setup("받기")}>
-          번역에 필요한 모델·글꼴 파일이 아직 없어요 ({s.assets_missing.length}개).
+        <Banner tone="warn" action={setup(m.get)}>
+          {m.assetsMissing}
         </Banner>
       )}
       {!s.ready && !authJob && (
-        <Banner tone="warn" action={setup("연결")}>
-          {s.connection === "api_key" ? "API 키를 아직 넣지 않았어요." : "Claude Code에 연결되지 않았어요."} 번역하려면 Claude를 연결하세요.
+        <Banner tone="warn" action={setup(m.connect)}>
+          {s.connection === "api_key" ? m.noKey : m.noClaude} {m.connectToTranslate}
         </Banner>
       )}
       {s.ready && s.login_expiring && (
-        <Banner tone="info" action={setup("다시 로그인")}>
-          Claude Code 로그인이 곧 만료돼요. 번역이 멈추지 않게 미리 다시 로그인하세요.
+        <Banner tone="info" action={setup(m.relogin)}>
+          {m.expiring}
         </Banner>
       )}
       {(s.runner === "auth" || authJob) && (
@@ -112,21 +212,23 @@ function StatusBanners({ onSetup }: { onSetup: () => void }) {
           tone="err"
           action={
             <div className="row gap-sm">
-              {setup("로그인")}
+              {setup(m.login)}
               {authJob && (
                 <Button size="sm" icon="retry" onClick={() => jobAction(authJob.id, "resume").then(() => qc.invalidateQueries())}>
-                  다시 시도
+                  {m.retry}
                 </Button>
               )}
             </div>
           }
         >
-          {s.connection === "api_key" ? "API 키를 쓸 수 없어요. 키를 확인하세요." : "Claude Code 로그인이 필요해요."} 로그인하면 멈춘 작업을
-          이어서 해요.
+          {s.connection === "api_key" ? m.keyBroken : m.loginNeeded} {m.resumeAfter}
         </Banner>
       )}
-      {s.runner === "busy" && (
-        <Banner tone="info">다른 곳(터미널)에서 작업 실행기가 돌고 있어요. 대기열은 그쪽에서 이어서 처리돼요.</Banner>
+      {s.runner === "busy" && <Banner tone="info">{m.busy}</Banner>}
+      {s.update && (s.update.state === "available" || s.update.state === "ready") && s.update.version && (
+        <Banner tone="info" action={setup(m.see)}>
+          {s.update.state === "ready" ? m.updateReady : m.update(s.update.version)}
+        </Banner>
       )}
     </>
   );
@@ -135,6 +237,15 @@ function StatusBanners({ onSetup }: { onSetup: () => void }) {
 export default function App() {
   const health = useHealth();
   const { data: status } = useStatus();
+  const m = useT(M);
+  useUiLang(); // 화면 언어가 바뀌면 앱 전체를 다시 그린다 (모듈 수준 문구표 포함)
+  // 엔진 설정의 화면 언어와 투명도 줄이기를 적용한다
+  useEffect(() => {
+    if (status) setUiLang(status.ui_lang);
+  }, [status?.ui_lang]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    document.documentElement.toggleAttribute("data-reduce-transparency", !!status?.reduce_transparency);
+  }, [status?.reduce_transparency]);
   const [view, setView] = useState<View>({ kind: "library" });
   const [importPaths, setImportPaths] = useState<string[] | null>(null);
   const [pasting, setPasting] = useState(false);
@@ -165,18 +276,18 @@ export default function App() {
     <main className="app" data-engine={health.data ? "ok" : health.error ? "error" : "pending"}>
       <header className="glass toolbar">
         <div className="row gap-sm grow min0">
-          {view.kind !== "library" && <Button size="sm" icon="back" onClick={() => setView(back())} title="뒤로" />}
+          {view.kind !== "library" && <Button size="sm" icon="back" onClick={() => setView(back())} title={m.back} />}
           <Title view={view} />
         </div>
         <div className="row gap-sm">
-          {health.error && <span className="err small">● 엔진에 연결할 수 없어요</span>}
-          <Button size="sm" icon="link" kind={view.kind === "setup" ? "primary" : "glass"} onClick={openSetup} title="연결과 모델" />
+          {health.error && <span className="err small">{m.noEngine}</span>}
+          <Button size="sm" icon="gear" kind={view.kind === "setup" ? "primary" : "glass"} onClick={openSetup} title={m.settings} />
           <ActivityButton onView={viewJob} onOpenWork={(id) => setView({ kind: "work", id })} />
           {canPick ? (
             <ImportMenu onPick={pick} />
           ) : (
             <Button kind="primary" icon="plus" onClick={() => setPasting(true)}>
-              가져오기
+              {m.import}
             </Button>
           )}
         </div>
@@ -218,8 +329,8 @@ export default function App() {
         <div className="drop-overlay">
           <div className="drop-target">
             <Icon name="plus" size={36} />
-            <div>놓으면 가져오기 미리보기를 열어요</div>
-            <div className="small muted">zip · CBZ · 이미지 폴더</div>
+            <div>{m.dropHere}</div>
+            <div className="small muted">{m.dropKinds}</div>
           </div>
         </div>
       )}
@@ -242,12 +353,14 @@ export default function App() {
           }}
         />
       )}
+      <ExportHost />
     </main>
   );
 }
 
 function ImportMenu({ onPick }: { onPick: (k: "files" | "folder") => void }) {
   const [open, setOpen] = useState(false);
+  const m = useT(M);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -258,17 +371,17 @@ function ImportMenu({ onPick }: { onPick: (k: "files" | "folder") => void }) {
   return (
     <div className="menu-wrap" ref={ref}>
       <Button kind="primary" icon="plus" onClick={() => setOpen(!open)}>
-        가져오기
+        {m.import}
       </Button>
       {open && (
         <div className="glass menu">
           <button type="button" onClick={() => (setOpen(false), onPick("files"))}>
-            <Icon name="file" size={16} /> 파일 고르기 (zip, CBZ)
+            <Icon name="file" size={16} /> {m.pickFiles}
           </button>
           <button type="button" onClick={() => (setOpen(false), onPick("folder"))}>
-            <Icon name="folder" size={16} /> 폴더 고르기
+            <Icon name="folder" size={16} /> {m.pickFolder}
           </button>
-          <div className="menu-note small muted">창에 바로 끌어다 놓아도 돼요</div>
+          <div className="menu-note small muted">{m.dragHint}</div>
         </div>
       )}
     </div>

@@ -2,10 +2,36 @@ import { useEffect, useRef, useState } from "react";
 import { useJobs, type Job } from "./api";
 import { Icon, Progress, StatusChip } from "./components";
 import { isActive, jobLine, volumeLabel } from "./format";
+import { msgs, useT } from "./i18n";
 import { JobActions } from "./WorkView";
+
+const M = msgs({
+  ko: {
+    jobs: "작업",
+    jobsCount: (n: number) => `작업 ${n}`,
+    attention: "확인이 필요한 작업이 있어요",
+    order: "한 번에 하나씩, 같은 작품은 권수 순서로 처리해요",
+    none: "아직 작업이 없어요.",
+  },
+  en: {
+    jobs: "Jobs",
+    jobsCount: (n: number) => `Jobs ${n}`,
+    attention: "Some jobs need your attention",
+    order: "One at a time; volumes of the same work run in order",
+    none: "No jobs yet.",
+  },
+  ja: {
+    jobs: "ジョブ",
+    jobsCount: (n: number) => `ジョブ ${n}`,
+    attention: "確認が必要なジョブがあります",
+    order: "1件ずつ、同じ作品は巻数順に処理します",
+    none: "まだジョブはありません。",
+  },
+});
 
 /** 툴바의 작업 단추: 진행 중인 작업이 있으면 고리로 진행률을 보이고, 누르면 작업 목록이 열린다. */
 export function ActivityButton({ onView, onOpenWork }: { onView: (job: Job) => void; onOpenWork: (id: number) => void }) {
+  const m = useT(M);
   const { data: jobs = [] } = useJobs();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -30,16 +56,16 @@ export function ActivityButton({ onView, onOpenWork }: { onView: (job: Job) => v
     <div className="activity" ref={ref}>
       <button type="button" className={`btn btn-glass btn-md activity-btn${open ? " on" : ""}`} onClick={() => setOpen(!open)}>
         <Ring value={running?.fraction ?? 0} spinning={!!running} />
-        <span>{active.length ? `작업 ${active.length}` : "작업"}</span>
-        {attention.length > 0 && <span className="dot-err" title="확인이 필요한 작업이 있어요" />}
+        <span>{active.length ? m.jobsCount(active.length) : m.jobs}</span>
+        {attention.length > 0 && <span className="dot-err" title={m.attention} />}
       </button>
       {open && (
         <div className="glass popover">
           <div className="popover-head">
-            <span>작업</span>
-            <span className="muted small">한 번에 하나씩, 같은 작품은 권수 순서로 처리해요</span>
+            <span>{m.jobs}</span>
+            <span className="muted small">{m.order}</span>
           </div>
-          {shown.length === 0 && <div className="muted small pad">아직 작업이 없어요.</div>}
+          {shown.length === 0 && <div className="muted small pad">{m.none}</div>}
           {shown.map((j) => (
             <div key={j.id} className="activity-row">
               <button type="button" className="link ellipsis" onClick={() => (setOpen(false), onOpenWork(j.work_id))}>

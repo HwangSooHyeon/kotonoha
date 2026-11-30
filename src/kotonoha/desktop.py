@@ -26,6 +26,7 @@ from pathlib import Path
 import uvicorn
 
 from . import APP_NAME, __version__
+from .i18n import tr
 from .server import AppState, Hub, create_app
 
 DEV_PORT = 8765
@@ -118,7 +119,7 @@ def make_state(self_test: bool, library: Path | None = None) -> AppState:
     src = os.environ.get("KOTONOHA_ASSETS_FROM")  # 개발용: 같은 구조로 받아 둔 폴더에서 복사
     conn = Connection(changed, assets_from=Path(src) if src else None)
     holder["conn"] = conn
-    runner = Runner(lib, conn.switch)
+    runner = Runner(lib, conn.switch, fetch_assets=conn.download.fetch_for_job)  # 처음 쓰는 언어면 그때 받는다
     runner.events.subscribe(lambda ev: hub.publish("job", asdict(ev)))
     bg = BackgroundRunner(runner, on_state=lambda s: hub.publish("runner", {"state": s}))
     holder["bg"] = bg
@@ -128,7 +129,10 @@ def make_state(self_test: bool, library: Path | None = None) -> AppState:
     from .compare import CompareService
 
     compare = CompareService(data_dir() / "compare", runner, on_change=lambda d: hub.publish("compare", d))
-    return AppState(lib, hub, bg, editor=editor, conn=conn, compare=compare)
+    from .updates import Updater
+
+    updater = Updater(__version__, data_dir() / "updates", on_change=lambda: hub.publish("update", {}))
+    return AppState(lib, hub, bg, editor=editor, conn=conn, compare=compare, updater=updater)
 
 
 def attach_window(state: AppState, window) -> threading.Event:
@@ -141,7 +145,8 @@ def attach_window(state: AppState, window) -> threading.Event:
             r = window.create_file_dialog(webview.FileDialog.FOLDER, allow_multiple=True)
         else:
             r = window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True,
-                                          file_types=("만화 (*.zip;*.cbz)", "모든 파일 (*.*)"))
+                                          file_types=(tr("만화 (*.zip;*.cbz)", "Comics (*.zip;*.cbz)", "漫画 (*.zip;*.cbz)"),
+                                                      tr("모든 파일 (*.*)", "All files (*.*)", "すべてのファイル (*.*)")))
         return list(r or [])
 
     def on_drop(e: dict) -> None:
@@ -322,7 +327,10 @@ def main(argv: list[str] | None = None) -> int:
         try:
             info = health(port, token)
             ui_ok = (ui_dir / "index.html").exists()
-            report({"health": info, "ui_bundled": ui_ok, "connect": connection_deps()}, a.self_test_out)
+            from .updates import installed
+
+            report({"health": info, "ui_bundled": ui_ok, "connect": connection_deps(), "installed": installed()},
+                   a.self_test_out)
             return 0 if ui_ok or a.dev else 1
         finally:
             engine.stop()
@@ -340,6 +348,9 @@ def main(argv: list[str] | None = None) -> int:
         state.editor.start()
     if a.paths and not self_test:
         open_paths_when_ready(state, [p.resolve() for p in a.paths])
+    state.quit = window.destroy  # 업데이트 설치 파일을 연 뒤 앱을 닫는다
+    if state.updater is not None and not self_test and state.conn is not None and state.conn.settings.check_updates:
+        threading.Thread(target=state.updater.check, name="kotonoha-update-check", daemon=True).start()
     outcome: dict = {}
 
     def run_ui_probe() -> None:

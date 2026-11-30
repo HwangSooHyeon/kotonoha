@@ -1,6 +1,7 @@
 // 엔진과의 통신. 토큰은 앱 창을 열 때 URL(?token=)로 받는다. 개발 중 브라우저에서 바로 열면 'dev'.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
+import { live, uiLang } from "./i18n";
 
 const params = new URLSearchParams(window.location.search);
 export const token = params.get("token") ?? "dev";
@@ -14,6 +15,7 @@ export async function api<T>(path: string, init?: RequestInit & { json?: unknown
     headers: {
       ...(rest.headers ?? {}),
       "X-Kotonoha-Token": token,
+      "X-Kotonoha-Lang": uiLang(), // 엔진이 보내는 문구(오류, 알림)와 AI 설명을 화면 언어로
       ...(json !== undefined ? { "Content-Type": "application/json" } : {}),
     },
   });
@@ -49,13 +51,44 @@ export type Status = {
   library: string;
   can_pick: boolean;
   presets: string[];
+  /** 화면 언어 (""은 운영체제 언어) */
+  ui_lang: "" | "ko" | "en" | "ja";
+  reduce_transparency: boolean;
+  update: { state: Update["state"]; version: string | null } | null;
+};
+
+/** 새 버전 확인과 업데이트 (M8) */
+export type Update = {
+  state: "idle" | "checking" | "none" | "available" | "downloading" | "ready" | "waiting" | "installing" | "failed";
+  error: string;
+  current: string;
+  checked_at: number | null;
+  latest: { version: string; url: string; notes: string; published_at: string | null } | null;
+  done_bytes: number;
+  total_bytes: number;
+  /** 설치 파일로 바꿀 수 있다 (아니면 릴리스 페이지를 연다) */
+  can_install: boolean;
+};
+
+/** 모델·글꼴 묶음 (M8 모델 관리) */
+export type AssetPack = {
+  id: "base" | "src_ja" | "src_ko" | "font_ko" | "font_ja" | "font_en";
+  size: number;
+  missing_bytes: number;
+  ready: boolean;
+  partial: boolean;
+  files: { name: string; size: number; license: string; ready: boolean; source: string }[];
 };
 
 export type Lang = "ko" | "en" | "ja";
-export const LANG_LABEL: Record<Lang, string> = { ko: "한국어", en: "영어", ja: "일본어" };
+export const LANG_LABEL = live<Record<Lang, string>>({
+  ko: { ko: "한국어", en: "영어", ja: "일본어" },
+  en: { ko: "Korean", en: "English", ja: "Japanese" },
+  ja: { ko: "韓国語", en: "英語", ja: "日本語" },
+});
 
 export type JobStatus = "queued" | "running" | "waiting" | "paused" | "done" | "failed" | "cancelled";
-export type Stage = "detect" | "analyze" | "translate" | "revise" | "pilot" | "export" | "done";
+export type Stage = "assets" | "detect" | "analyze" | "translate" | "revise" | "pilot" | "export" | "done";
 
 export type Job = {
   id: number;
@@ -83,6 +116,16 @@ export type Job = {
   held: boolean;
   models: { analysis: string; translation: string };
   usage: { calls: number; wall_s: number; cost_usd_equivalent: number };
+  export: ExportOptions;
+};
+
+/** 내보내기 설정 (작품마다 기억). quality 0: 원본에 맞춤. folder "": 원본 옆 */
+export type ExportOptions = {
+  form: "same" | "folder" | "zip" | "cbz" | "pdf";
+  image: "same" | "png" | "jpeg" | "webp";
+  quality: number;
+  scope: "changed" | "all";
+  folder: string;
 };
 
 export type BundleItem = {
@@ -285,6 +328,9 @@ export type Connect = {
   custom: Combo | null;
   notice_seen: boolean;
   ready: boolean;
+  ui_lang: "" | "ko" | "en" | "ja";
+  reduce_transparency: boolean;
+  check_updates: boolean;
   claude: {
     installed: boolean;
     version?: string;
@@ -306,6 +352,7 @@ export type Connect = {
     done_bytes: number;
     total_bytes: number;
     current: string;
+    packs: AssetPack[];
   };
 };
 
@@ -332,7 +379,11 @@ export const compareImageUrl = (k: number, page: number, w: number, stamp: strin
   imageUrl("/compare/image", w) + `&k=${k}&page=${page}&s=${encodeURIComponent(stamp)}`;
 
 export const MODEL_LABEL: Record<string, string> = { opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" };
-export const EFFORT_LABEL: Record<string, string> = { low: "낮음", medium: "보통", high: "높음" };
+export const EFFORT_LABEL = live<Record<string, string>>({
+  ko: { low: "낮음", medium: "보통", high: "높음" },
+  en: { low: "Low", medium: "Medium", high: "High" },
+  ja: { low: "低", medium: "中", high: "高" },
+});
 export const comboLabel = (spec: string) => {
   const [m, e] = spec.split(":");
   return `${MODEL_LABEL[m] ?? m} · ${EFFORT_LABEL[e] ?? e}`;
@@ -344,6 +395,7 @@ export const useStatus = () => useQuery({ queryKey: ["status"], queryFn: () => a
 export const useWorks = () => useQuery({ queryKey: ["works"], queryFn: () => api<Work[]>("/works") });
 export const useWork = (id: number) => useQuery({ queryKey: ["work", id], queryFn: () => api<Work>(`/works/${id}`), enabled: id > 0 });
 export const useConnect = () => useQuery({ queryKey: ["connect"], queryFn: () => api<Connect>("/connect"), retry: false });
+export const useUpdate = () => useQuery({ queryKey: ["update"], queryFn: () => api<Update>("/update"), retry: false });
 export const useCompare = () => useQuery({ queryKey: ["compare"], queryFn: () => api<CompareState | null>("/compare") });
 export const useJobs = () => useQuery({ queryKey: ["jobs"], queryFn: () => api<Job[]>("/jobs") });
 export const useBible = (workId: number, target: string = "ko") =>
@@ -438,6 +490,7 @@ export function useEngineEvents({ onDrop }: Handlers) {
       on("bible", ({ work_id }: { work_id: number }) => touch(["bible", work_id], ["page"]));
       on("runner", () => touch(["status"]));
       on("connect", () => touch(["connect"], ["status"]));
+      on("update", () => touch(["update"], ["status"]));
       on("compare", () => touch(["compare"]));
       on("drop", ({ paths }: { paths: string[] }) => dropRef.current(paths));
     };

@@ -588,7 +588,7 @@ wheels = [
 
 [[package]]
 name = "kotonoha"
-version = "0.0.1"
+version = "1.0.0rc1"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic" },

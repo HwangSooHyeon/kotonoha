@@ -4,11 +4,148 @@ import { api, imageUrl, LANG_LABEL, useConnect, type ImportPlan, type Lang, type
 import { CompareSheet, ComboPicker, type Choice } from "./Compare";
 import { Button, Icon, Segmented, Sheet } from "./components";
 import { STATUS_LABEL } from "./format";
+import { msgs, useT } from "./i18n";
 
 const SOURCES: Lang[] = ["ja", "ko"];
 const TARGETS: Lang[] = ["ko", "en", "ja"];
 
+const M = msgs({
+  ko: {
+    pages: (n: number) => `${n}쪽`,
+    chapters: (n: number) => `화 ${n}개`,
+    inLibrary: "이미 서재에",
+    formatTitle: "형식 (웹툰은 화마다 조각을 이어 붙여 처리하고, 원래 조각으로 내보내요)",
+    paged: "페이지 만화",
+    webtoon: "웹툰",
+    sourceLang: "원문 언어",
+    source: (lang: string) => `${lang} 원문`,
+    volumeTitle: "권수 (같은 작품은 이 순서로 번역해요)",
+    volumeBefore: "",
+    volumeAfter: "권",
+    targetWork: "넣을 작품",
+    newWork: "새 작품",
+    existingWork: (title: string) => `기존 작품: ${title}`,
+    addsToExisting: "서재에 있는 작품에 이어서 넣어요.",
+    titlePlaceholder: "작품 제목",
+    authorPlaceholder: "작가",
+    heading: "가져오기",
+    summary: (works: number, bundles: number) =>
+      `작품 ${works}개 · 묶음 ${bundles}개 — 작품별로 묶고 권수 순서로 정리했어요. 틀린 것만 고치세요.`,
+    close: "닫기",
+    cantImport: (msg: string) => `가져올 수 없어요: ${msg}`,
+    skipped: (n: number) => `건너뛴 항목 ${n}개`,
+    nothing: "가져올 만화가 없어요.",
+    recommended: (label: string) => `${label} (추천)`,
+    custom: "직접",
+    compareTitle: "샘플 몇 쪽을 여러 조합으로 번역해 비교해요",
+    compare: "조합 비교",
+    compareHint: "처음 번역하는 작품이면 조합 비교로 품질과 사용량을 먼저 확인해 보세요.",
+    targetLang: "번역 언어",
+    sameLang: (langs: string[]) => `${langs.join(", ")} 원문은 같은 언어로 번역하지 않아요`,
+    analyzeOnce: "작품 분석은 한 번만 해요",
+    pilot: "새 이야기는 앞부분만 먼저 번역하고 확인받기 (페이지 만화 10쪽, 웹툰 첫 화)",
+    cancel: "취소",
+    noBundles: "번역할 묶음이 없어요",
+    pickTarget: "번역 언어를 고르세요",
+    start: (count: number) => `${count}권 번역 시작`,
+    startMany: (count: number, jobs: number) => `${count}권 · ${jobs}개 번역 시작`,
+    pathTitle: "경로 입력",
+    pathHint: "브라우저에서는 끌어다 놓은 파일의 경로를 알 수 없어요. 한 줄에 하나씩 붙여 넣으세요.",
+    pathPlaceholder: "/Users/me/Downloads/작품 1권.zip",
+    preview: "미리보기",
+  },
+  en: {
+    pages: (n: number) => (n === 1 ? "1 page" : `${n} pages`),
+    chapters: (n: number) => (n === 1 ? "1 chapter" : `${n} chapters`),
+    inLibrary: "Already in library",
+    formatTitle: "Format (webtoons are stitched together per chapter for processing, then exported as the original slices)",
+    paged: "Paged comic",
+    webtoon: "Webtoon",
+    sourceLang: "Source language",
+    source: (lang: string) => `${lang} source`,
+    volumeTitle: "Volume number (volumes of the same work are translated in this order)",
+    volumeBefore: "Vol.",
+    volumeAfter: "",
+    targetWork: "Add to work",
+    newWork: "New work",
+    existingWork: (title: string) => `Existing work: ${title}`,
+    addsToExisting: "Adds to the work already in your library.",
+    titlePlaceholder: "Title",
+    authorPlaceholder: "Author",
+    heading: "Import",
+    summary: (works: number, bundles: number) =>
+      `${works === 1 ? "1 work" : `${works} works`} · ${bundles === 1 ? "1 file" : `${bundles} files`} — grouped by work and sorted by volume. Fix only what's wrong.`,
+    close: "Close",
+    cantImport: (msg: string) => `Couldn't import: ${msg}`,
+    skipped: (n: number) => `${n} skipped`,
+    nothing: "No comics to import.",
+    recommended: (label: string) => `${label} (recommended)`,
+    custom: "Custom",
+    compareTitle: "Translate a few sample pages with several profiles and compare them",
+    compare: "Compare profiles",
+    compareHint: "If this is a new work, compare profiles first to check quality and usage.",
+    targetLang: "Target language",
+    sameLang: (langs: string[]) => `${langs.join(", ")} sources aren't translated into the same language`,
+    analyzeOnce: "The work is analyzed only once",
+    pilot: "Translate just the opening of a new story first and wait for review (10 pages of a paged comic, first chapter of a webtoon)",
+    cancel: "Cancel",
+    noBundles: "Nothing selected to translate",
+    pickTarget: "Choose a target language",
+    start: (count: number) => `Translate ${count === 1 ? "1 volume" : `${count} volumes`}`,
+    startMany: (count: number, jobs: number) => `Translate ${count === 1 ? "1 volume" : `${count} volumes`} · ${jobs} jobs`,
+    pathTitle: "Enter paths",
+    pathHint: "In a browser, the paths of dropped files aren't available. Paste one path per line.",
+    pathPlaceholder: "/Users/me/Downloads/My Comic Vol 1.zip",
+    preview: "Preview",
+  },
+  ja: {
+    pages: (n: number) => `${n}ページ`,
+    chapters: (n: number) => `${n}話`,
+    inLibrary: "ライブラリにあり",
+    formatTitle: "形式(ウェブトゥーンは話ごとに分割画像をつなげて処理し、元の分割画像で書き出します)",
+    paged: "ページ漫画",
+    webtoon: "ウェブトゥーン",
+    sourceLang: "原文の言語",
+    source: (lang: string) => `${lang}原文`,
+    volumeTitle: "巻数(同じ作品はこの順番で翻訳します)",
+    volumeBefore: "",
+    volumeAfter: "巻",
+    targetWork: "追加先の作品",
+    newWork: "新しい作品",
+    existingWork: (title: string) => `既存の作品：${title}`,
+    addsToExisting: "ライブラリにある作品に追加します。",
+    titlePlaceholder: "作品タイトル",
+    authorPlaceholder: "作者",
+    heading: "取り込み",
+    summary: (works: number, bundles: number) =>
+      `作品 ${works}件 · ファイル ${bundles}件 — 作品ごとにまとめ、巻数順に並べました。違うところだけ直してください。`,
+    close: "閉じる",
+    cantImport: (msg: string) => `取り込めません: ${msg}`,
+    skipped: (n: number) => `スキップした項目 ${n}件`,
+    nothing: "取り込める漫画がありません。",
+    recommended: (label: string) => `${label}(おすすめ)`,
+    custom: "カスタム",
+    compareTitle: "サンプル数ページを複数の組み合わせで翻訳して比較します",
+    compare: "組み合わせ比較",
+    compareHint: "初めて翻訳する作品なら、組み合わせ比較で品質と使用量を先に確認してみてください。",
+    targetLang: "翻訳先の言語",
+    sameLang: (langs: string[]) => `${langs.join("・")}原文は同じ言語には翻訳しません`,
+    analyzeOnce: "作品分析は1回だけ行います",
+    pilot: "新しいストーリーは冒頭だけ先に翻訳して確認する(ページ漫画は10ページ、ウェブトゥーンは第1話)",
+    cancel: "キャンセル",
+    noBundles: "翻訳するファイルがありません",
+    pickTarget: "翻訳先の言語を選んでください",
+    start: (count: number) => `${count}巻の翻訳を開始`,
+    startMany: (count: number, jobs: number) => `${count}巻 · ${jobs}件の翻訳を開始`,
+    pathTitle: "パスを入力",
+    pathHint: "ブラウザではドロップしたファイルのパスを取得できません。1行に1つずつ貼り付けてください。",
+    pathPlaceholder: "/Users/me/Downloads/作品 1巻.zip",
+    preview: "プレビュー",
+  },
+});
+
 function BundleLine({ b, onChange }: { b: PlannedBundle; onChange: (b: PlannedBundle) => void }) {
+  const m = useT(M);
   return (
     <div className={`plan-bundle${b.include ? "" : " off"}`}>
       <label className="check">
@@ -22,9 +159,13 @@ function BundleLine({ b, onChange }: { b: PlannedBundle; onChange: (b: PlannedBu
           {b.name}
         </div>
         <div className="row gap-sm small muted wrap">
-          <span>{b.pages}쪽</span>
-          {b.chapters > 0 && <span>· 화 {b.chapters}개</span>}
-          {b.existing_status && <span className="tag">이미 서재에 · {STATUS_LABEL[b.existing_status]}</span>}
+          <span>{m.pages(b.pages)}</span>
+          {b.chapters > 0 && <span>· {m.chapters(b.chapters)}</span>}
+          {b.existing_status && (
+            <span className="tag">
+              {m.inLibrary} · {STATUS_LABEL[b.existing_status]}
+            </span>
+          )}
           {b.origin === "comicinfo" && <span className="tag">ComicInfo</span>}
         </div>
       </div>
@@ -33,25 +174,26 @@ function BundleLine({ b, onChange }: { b: PlannedBundle; onChange: (b: PlannedBu
           className="field"
           value={b.format}
           onChange={(e) => onChange({ ...b, format: e.target.value as PlannedBundle["format"] })}
-          title="형식 (웹툰은 화마다 조각을 이어 붙여 처리하고, 원래 조각으로 내보내요)"
+          title={m.formatTitle}
         >
-          <option value="paged">페이지 만화</option>
-          <option value="webtoon">웹툰</option>
+          <option value="paged">{m.paged}</option>
+          <option value="webtoon">{m.webtoon}</option>
         </select>
         <select
           className="field"
           value={b.source_lang}
           onChange={(e) => onChange({ ...b, source_lang: e.target.value as Lang })}
-          title="원문 언어"
+          title={m.sourceLang}
         >
           {SOURCES.map((l) => (
             <option key={l} value={l}>
-              {LANG_LABEL[l]} 원문
+              {m.source(LANG_LABEL[l])}
             </option>
           ))}
         </select>
       </div>
-      <label className="volume-field" title="권수 (같은 작품은 이 순서로 번역해요)">
+      <label className="volume-field" title={m.volumeTitle}>
+        {m.volumeBefore && <span>{m.volumeBefore}</span>}
         <input
           type="number"
           min={0}
@@ -60,13 +202,14 @@ function BundleLine({ b, onChange }: { b: PlannedBundle; onChange: (b: PlannedBu
           placeholder="–"
           onChange={(e) => onChange({ ...b, volume: e.target.value === "" ? null : Number(e.target.value) })}
         />
-        <span>권</span>
+        {m.volumeAfter && <span>{m.volumeAfter}</span>}
       </label>
     </div>
   );
 }
 
 function WorkBlock({ w, onChange }: { w: PlannedWork; onChange: (w: PlannedWork) => void }) {
+  const m = useT(M);
   const existing = w.work_id !== null;
   return (
     <div className="plan-work">
@@ -75,19 +218,19 @@ function WorkBlock({ w, onChange }: { w: PlannedWork; onChange: (w: PlannedWork)
           className="field"
           value={w.work_id ?? "new"}
           onChange={(e) => onChange({ ...w, work_id: e.target.value === "new" ? null : Number(e.target.value) })}
-          title="넣을 작품"
+          title={m.targetWork}
         >
-          <option value="new">새 작품</option>
+          <option value="new">{m.newWork}</option>
           {w.candidates.map((c) => (
             <option key={c.id} value={c.id}>
-              기존 작품: {c.title}
+              {m.existingWork(c.title)}
               {c.author ? ` (${c.author})` : ""}
             </option>
           ))}
         </select>
         {existing ? (
           <div className="plan-existing">
-            <Icon name="check" size={16} /> 서재에 있는 작품에 이어서 넣어요.
+            <Icon name="check" size={16} /> {m.addsToExisting}
           </div>
         ) : (
           <div className="row gap-sm grow">
@@ -95,13 +238,13 @@ function WorkBlock({ w, onChange }: { w: PlannedWork; onChange: (w: PlannedWork)
               className="field grow"
               value={w.title}
               onChange={(e) => onChange({ ...w, title: e.target.value })}
-              placeholder="작품 제목"
+              placeholder={m.titlePlaceholder}
             />
             <input
               className="field author"
               value={w.author}
               onChange={(e) => onChange({ ...w, author: e.target.value })}
-              placeholder="작가"
+              placeholder={m.authorPlaceholder}
             />
           </div>
         )}
@@ -114,6 +257,7 @@ function WorkBlock({ w, onChange }: { w: PlannedWork; onChange: (w: PlannedWork)
 }
 
 export function ImportSheet({ paths, onClose, onDone }: { paths: string[]; onClose: () => void; onDone: (workIds: number[]) => void }) {
+  const m = useT(M);
   const qc = useQueryClient();
   const planQ = useQuery({
     queryKey: ["plan", paths],
@@ -157,25 +301,21 @@ export function ImportSheet({ paths, onClose, onDone }: { paths: string[]; onClo
       <Sheet onClose={onClose} wide hidden={comparing}>
         <header className="sheet-head">
           <div>
-            <h2>가져오기</h2>
-            {plan && (
-              <div className="muted small">
-                작품 {plan.works.length}개 · 묶음 {bundles}개 — 작품별로 묶고 권수 순서로 정리했어요. 틀린 것만 고치세요.
-              </div>
-            )}
+            <h2>{m.heading}</h2>
+            {plan && <div className="muted small">{m.summary(plan.works.length, bundles)}</div>}
           </div>
-          <Button kind="plain" icon="close" onClick={onClose} title="닫기" />
+          <Button kind="plain" icon="close" onClick={onClose} title={m.close} />
         </header>
 
         <div className="sheet-body">
           {planQ.isLoading && <div className="loading" />}
-          {planQ.error && <div className="err">가져올 수 없어요: {(planQ.error as Error).message}</div>}
+          {planQ.error && <div className="err">{m.cantImport((planQ.error as Error).message)}</div>}
           {plan?.works.map((w, i) => (
             <WorkBlock key={i} w={w} onChange={(nw) => setPlan({ ...plan, works: plan.works.map((x, j) => (j === i ? nw : x)) })} />
           ))}
           {plan && plan.skipped.length > 0 && (
             <details className="skipped">
-              <summary className="muted small">건너뛴 항목 {plan.skipped.length}개</summary>
+              <summary className="muted small">{m.skipped(plan.skipped.length)}</summary>
               {plan.skipped.map((s) => (
                 <div key={s.path} className="small">
                   <span className="ellipsis">{s.path}</span> — <span className="muted">{s.reason}</span>
@@ -183,7 +323,7 @@ export function ImportSheet({ paths, onClose, onDone }: { paths: string[]; onClo
               ))}
             </details>
           )}
-          {plan && plan.works.length === 0 && <div className="muted">가져올 만화가 없어요.</div>}
+          {plan && plan.works.length === 0 && <div className="muted">{m.nothing}</div>}
         </div>
 
         <footer className="sheet-foot">
@@ -192,8 +332,8 @@ export function ImportSheet({ paths, onClose, onDone }: { paths: string[]; onClo
               <Segmented
                 value={current.custom ? "custom" : current.preset}
                 options={[
-                  ...presets.map((p) => ({ value: p.id, label: p.id === conn?.recommended ? `${p.label} (추천)` : p.label })),
-                  { value: "custom", label: "직접" },
+                  ...presets.map((p) => ({ value: p.id, label: p.id === conn?.recommended ? m.recommended(p.label) : p.label })),
+                  { value: "custom", label: m.custom },
                 ]}
                 onChange={(v) =>
                   setChoice(
@@ -208,9 +348,9 @@ export function ImportSheet({ paths, onClose, onDone }: { paths: string[]; onClo
                 icon="split"
                 onClick={() => setComparing(true)}
                 disabled={!included.length}
-                title="샘플 몇 쪽을 여러 조합으로 번역해 비교해요"
+                title={m.compareTitle}
               >
-                조합 비교
+                {m.compare}
               </Button>
             </div>
             {current.custom ? (
@@ -219,36 +359,30 @@ export function ImportSheet({ paths, onClose, onDone }: { paths: string[]; onClo
               <div className="muted small">{presets.find((p) => p.id === current.preset)?.help}</div>
             )}
             {included.some((b) => b.existing_bundle_id === null) && plan?.works.some((w) => w.work_id === null) && (
-              <div className="small muted">처음 번역하는 작품이면 조합 비교로 품질과 사용량을 먼저 확인해 보세요.</div>
+              <div className="small muted">{m.compareHint}</div>
             )}
             <div className="targets">
-              <span className="small muted">번역 언어</span>
+              <span className="small muted">{m.targetLang}</span>
               {TARGETS.map((l) => (
                 <button key={l} type="button" className={`target-chip${targets.includes(l) ? " on" : ""}`} onClick={() => toggle(l)}>
                   {LANG_LABEL[l]}
                 </button>
               ))}
               {skipped.length > 0 && (
-                <span className="small warn-text">{skipped.map((t) => LANG_LABEL[t]).join(", ")} 원문은 같은 언어로 번역하지 않아요</span>
+                <span className="small warn-text">{m.sameLang(skipped.map((t) => LANG_LABEL[t]))}</span>
               )}
-              {many && <span className="small muted">작품 분석은 한 번만 해요</span>}
+              {many && <span className="small muted">{m.analyzeOnce}</span>}
             </div>
             <label className="check-line small">
               <input type="checkbox" checked={pilot} onChange={(e) => setPilot(e.target.checked)} />
-              <span>새 이야기는 앞부분만 먼저 번역하고 확인받기 (페이지 만화 10쪽, 웹툰 첫 화)</span>
+              <span>{m.pilot}</span>
             </label>
           </div>
           <div className="row gap-sm">
             {commit.error && <span className="err small">{(commit.error as Error).message}</span>}
-            <Button onClick={onClose}>취소</Button>
+            <Button onClick={onClose}>{m.cancel}</Button>
             <Button kind="primary" onClick={() => commit.mutate()} disabled={!jobs || commit.isPending}>
-              {!count
-                ? "번역할 묶음이 없어요"
-                : !jobs
-                  ? "번역 언어를 고르세요"
-                  : jobs > count
-                    ? `${count}권 · ${jobs}개 번역 시작`
-                    : `${count}권 번역 시작`}
+              {!count ? m.noBundles : !jobs ? m.pickTarget : jobs > count ? m.startMany(count, jobs) : m.start(count)}
             </Button>
           </div>
         </footer>
@@ -271,13 +405,14 @@ export function ImportSheet({ paths, onClose, onDone }: { paths: string[]; onClo
 }
 
 export function PathSheet({ onClose, onSubmit }: { onClose: () => void; onSubmit: (paths: string[]) => void }) {
+  const m = useT(M);
   const [text, setText] = useState("");
   return (
     <Sheet onClose={onClose}>
       <header className="sheet-head">
         <div>
-          <h2>경로 입력</h2>
-          <div className="muted small">브라우저에서는 끌어다 놓은 파일의 경로를 알 수 없어요. 한 줄에 하나씩 붙여 넣으세요.</div>
+          <h2>{m.pathTitle}</h2>
+          <div className="muted small">{m.pathHint}</div>
         </div>
       </header>
       <div className="sheet-body">
@@ -286,12 +421,12 @@ export function PathSheet({ onClose, onSubmit }: { onClose: () => void; onSubmit
           rows={5}
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="/Users/me/Downloads/작품 1권.zip"
+          placeholder={m.pathPlaceholder}
           autoFocus
         />
       </div>
       <footer className="sheet-foot end">
-        <Button onClick={onClose}>취소</Button>
+        <Button onClick={onClose}>{m.cancel}</Button>
         <Button
           kind="primary"
           onClick={() =>
@@ -304,7 +439,7 @@ export function PathSheet({ onClose, onSubmit }: { onClose: () => void; onSubmit
           }
           disabled={!text.trim()}
         >
-          미리보기
+          {m.preview}
         </Button>
       </footer>
     </Sheet>

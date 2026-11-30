@@ -159,6 +159,9 @@ export(bundle_id, target_lang, options) -> list[Path]
 - 형태: 입력과 같게, 폴더, zip, CBZ, PDF
 - 이미지: 바뀌지 않은 원본 이미지는 바이트 그대로 복사한다
 - CBZ: ComicInfo.xml의 언어 항목을 바꾼다
+- M8에서 만든 모양: `ExportOptions`(형태, 이미지 포맷, 품질, 처리 범위, 위치)를 작품(`work.export`)과 작업(`JobSpec.export`)에 둔다.
+  바뀐 페이지는 그릴 때 고른 포맷으로 인코딩하고(`Canvas.write_back(edited, opts)`), 내보내기는 나머지를 원본에서 복사하거나
+  다시 저장한다. 형태만 바꾸면 지난 출력(`job.prev_output`)에서 다 그린 페이지를 꺼내 쓴다(스키마 5).
 
 ## 3. 데이터 모델 (요약)
 
@@ -215,7 +218,8 @@ M2에서 실제로 만든 스키마는 [`src/kotonoha/library.py`](../src/kotono
 
 - M1: 흰 말풍선 바탕 판정, 짧은 어절 외톨이 줄, 겹치는 창에서 같은 영역을 한 번만 보내기
 - M6: 한국어 효과음 위치(Claude가 찾은 것 + 사용자 확인)
-- M8: 글꼴 굵기, 원문 글자 크기 추정, LaMa GPU 가속
+- M8: 글꼴 굵기, 원문 글자 크기 추정, LaMa GPU 가속 → 측정만 하고 v1.x로 ([M8 결과](./research/2026-12-01-m8-results.md)).
+  CoreML은 LaMa에서 CPU보다 느렸고, 글자 크기는 최대 크기가 아니라 페이지 단위 크기 규칙이 정하고 있었다.
 
 ## 5. 테스트 방침
 

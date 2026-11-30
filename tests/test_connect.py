@@ -133,6 +133,10 @@ def test_settings_api_key_and_provider_switch(data_dir):
         conn.save_key("not-a-key", check=lambda k: None)
 
     assert not conn.ready()  # API 키 연결인데 키가 없다
+    from kotonoha.ai.provider import AuthRequired
+
+    with pytest.raises(AuthRequired):  # 로그인된 Claude Code가 있어도 대신 부르지 않는다
+        conn.switch.complete("s", [], {}, "opus", "high")
     checked = []
     conn.save_key("  sk-ant-api03-abcdefghijklmnop  ", check=checked.append)
     assert checked == ["sk-ant-api03-abcdefghijklmnop"] and conn.ready()

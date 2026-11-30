@@ -1,5 +1,6 @@
 # PyInstaller spec — Kotonoha
 # 사용(저장소 루트): npm --prefix ui run build && uv run pyinstaller packaging/kotonoha.spec --noconfirm
+import re
 import sys
 from pathlib import Path
 
@@ -7,10 +8,18 @@ root = Path(SPECPATH).parent
 sys.path.insert(0, str(root / "src"))
 from kotonoha import __version__  # noqa: E402
 
+# 제3자 고지: 묶는 패키지의 라이선스 원문과 받는 모델·글꼴의 출처 (packaging/notices.py)
+sys.path.insert(0, str(root / "packaging"))
+import notices  # noqa: E402
+
+notice_file = root / "build" / "THIRD_PARTY_NOTICES.txt"
+notice_file.parent.mkdir(exist_ok=True)
+notice_file.write_text(notices.notices(), encoding="utf-8")
+
 a = Analysis(
     [str(root / "packaging" / "entry.py")],
     pathex=[str(root / "src")],
-    datas=[(str(root / "ui" / "dist"), "ui/dist")],
+    datas=[(str(root / "ui" / "dist"), "ui/dist"), (str(notice_file), "."), (str(root / "LICENSE"), ".")],
     hiddenimports=["uvicorn.logging", "uvicorn.loops.auto", "uvicorn.protocols.http.auto", "uvicorn.lifespan.on"],
     excludes=["tkinter"],
 )
@@ -32,7 +41,9 @@ if sys.platform == "darwin":
         version=__version__,
         info_plist={
             "CFBundleDisplayName": "Kotonoha",
-            "CFBundleShortVersionString": __version__,
+            # 짧은 버전은 숫자 셋만 (1.0.0rc1 → 1.0.0). 전체 버전(파일 이름, 업데이트 비교)은 CFBundleVersion
+            "CFBundleShortVersionString": re.match(r"\d+(\.\d+)*", __version__).group(0),
+            "CFBundleVersion": __version__,
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "12.0",
         },

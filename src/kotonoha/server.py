@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated
@@ -28,7 +29,7 @@ from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Reques
 from fastapi.responses import Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import APP_NAME, __version__
+from . import APP_NAME, __version__, i18n
 
 HEARTBEAT = 15.0
 
@@ -102,6 +103,8 @@ class AppState:
     editor: object | None = None  # EditWorker: 결과를 고치면 그 작업의 남은 일을 바로
     conn: object | None = None  # connect.Connection: 연결 방식, 설치·로그인, 모델 받기
     compare: object | None = None  # compare.CompareService: 모델 조합 비교
+    updater: object | None = None  # updates.Updater: 새 버전 확인과 업데이트
+    quit: Callable[[], None] | None = None  # 앱 창을 닫는다 (업데이트 설치 파일을 연 뒤)
 
     def poke(self) -> None:
         if self.runner is not None:
@@ -112,6 +115,11 @@ class AppState:
         if self.editor is not None:
             self.editor.poke(job_id)
 
+    def job_lock(self, job_id: int):
+        """작업 실행기·편집 일꾼이 그 작업의 단계를 하는 중이면 끝날 때까지 기다리는 잠금."""
+        runner = getattr(self.runner, "runner", None)
+        return runner.locks(job_id) if runner is not None else nullcontext()
+
 
 def create_app(token: str, ui_dir: Path | None = None, state: AppState | None = None) -> FastAPI:
     def require_token(x_kotonoha_token: str = Header(default=""), t: str = Query(default="", alias="token")) -> None:
@@ -120,6 +128,12 @@ def create_app(token: str, ui_dir: Path | None = None, state: AppState | None = 
 
     app = FastAPI(title=APP_NAME, version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
     auth = [Depends(require_token)]
+
+    @app.middleware("http")
+    async def ui_language(request: Request, call_next):
+        """화면 언어: 이 요청의 문구와 AI 설명, 그리고 뒤쪽 스레드의 알림을 그 언어로 (i18n)."""
+        i18n.set_lang(request.headers.get("x-kotonoha-lang"))
+        return await call_next(request)
 
     @app.get("/api/health", dependencies=auth)
     def health() -> dict:
@@ -146,10 +160,11 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
     from . import editing as E
     from .ai import PRESETS, ModelChoice
     from .ai.claude_cli import find_claude
-    from .connect import valid_combo
+    from .connect import PREFS, valid_combo
+    from .export import ExportOptions, output_path
     from .importplan import commit_import, plan_import
-    from .jobs import enqueue
-    from .library import CANCELLED, DONE, PAUSED, PILOT_PAGES, PILOT_PENDING, BibleConflict, JobSpec, Library
+    from .jobs import enqueue, unique_output
+    from .library import CANCELLED, DONE, PAUSED, PILOT_PAGES, PILOT_PENDING, RUNNING, BibleConflict, JobSpec, Library
     from .pipeline import FLAG_OVERFLOW, RegionStyle, ellipse_box, placement, treatment_of
     from .previews import Previews, brush_png
 
@@ -173,7 +188,8 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             if preset not in PRESETS:
                 raise HTTPException(400, f"unknown preset {preset}")
             analysis, translation = PRESETS[preset]
-        return JobSpec(target, "ko", analysis, translation, PILOT_PAGES if pilot else 0)  # 화면 언어 고르기는 M8
+        # 작품 분석 설명·번역 메모는 지금 화면 언어로 (i18n: 화면이 요청마다 알려 준다)
+        return JobSpec(target, i18n.lang(), analysis, translation, PILOT_PAGES if pilot else 0)
 
     def jpeg(data: bytes | None) -> Response:
         if data is None:
@@ -211,7 +227,7 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             "held": lib.held_for_pilot(j.id),
             "models": {"analysis": f"{j.spec.analysis.model}:{j.spec.analysis.effort}",
                        "translation": f"{j.spec.translation.model}:{j.spec.translation.effort}"},
-            "usage": lib.usage(j.id),
+            "usage": lib.usage(j.id), "export": j.spec.export.to_dict(),
         }
 
     def work_json(w, with_bundles: bool = True) -> dict:
@@ -237,7 +253,7 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
     # ---------- 상태 ----------
     @app.get("/api/status", dependencies=auth)
     def status() -> dict:
-        missing = assets.missing(assets.ALL)
+        missing = assets.missing(assets.BASE)  # 언어별 묶음은 그 언어의 작업이 받는다
         conn = st.conn
         claude = conn.claude() if conn is not None else {}
         return {
@@ -247,6 +263,10 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             "connection": conn.settings.connection if conn is not None else "claude_code",
             "login_expiring": bool(claude.get("expiring")) and conn.settings.connection == "claude_code",
             "notice_seen": conn.settings.notice_seen if conn is not None else True,
+            "ui_lang": conn.settings.ui_lang if conn is not None else "",
+            "reduce_transparency": conn.settings.reduce_transparency if conn is not None else False,
+            "update": ({"state": st.updater.state, "version": (st.updater.latest or {}).get("version")}
+                       if st.updater is not None else None),
             "runner": getattr(st.runner, "state", "none"),
             "library": str(lib.root),
             "can_pick": st.pick is not None,
@@ -316,7 +336,7 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
     def connect_update(body: Annotated[dict, Body()]) -> dict:
         conn = _conn()
         try:
-            conn.update(**{k: v for k, v in body.items() if k in ("connection", "preset", "custom", "notice_seen")})
+            conn.update(**{k: v for k, v in body.items() if k in PREFS})
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         st.hub.publish("connect", {"what": "settings"})
@@ -417,9 +437,77 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         return Response(scaled_jpeg(f.read_bytes(), w), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     @app.post("/api/assets/fetch", dependencies=auth)
-    def assets_fetch() -> dict:
-        _conn().download.start()
+    def assets_fetch(packs: Annotated[list[str] | None, Body(embed=True)] = None) -> dict:
+        """packs(기본: 공통)의 빠진 파일을 뒤에서 받는다."""
+        try:
+            _conn().download.start(packs)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
         return _conn().to_dict()
+
+    @app.get("/api/notices", dependencies=auth)
+    def notices() -> Response:
+        """제3자 고지 (정보 화면). 배포본은 빌드할 때 만든 파일, 개발 중에는 그때 만든다."""
+        frozen = Path(getattr(sys, "_MEIPASS", "")) / "THIRD_PARTY_NOTICES.txt"
+        if frozen.is_file():
+            text = frozen.read_text(encoding="utf-8")
+        else:
+            import importlib.util
+
+            spec = importlib.util.spec_from_file_location(
+                "notices", Path(__file__).resolve().parents[2] / "packaging" / "notices.py")
+            if spec is None or spec.loader is None:
+                raise HTTPException(404, "notices")
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            text = mod.notices()
+        return Response(text, media_type="text/plain; charset=utf-8")
+
+    # ---------- 업데이트 (M8) ----------
+    def _updater():
+        if st.updater is None:
+            raise HTTPException(501, "no updater")
+        return st.updater
+
+    @app.get("/api/update", dependencies=auth)
+    def update_state() -> dict:
+        return _updater().to_dict()
+
+    @app.post("/api/update/{action}", dependencies=auth)
+    def update_action(action: str) -> dict:
+        u = _updater()
+        if action == "check":
+            return u.check()
+        if action == "download":
+            u.download()
+        elif action == "install":  # 번역 작업이 돌고 있으면 끝날 때까지 미룬다
+            u.install(lambda: any(j.status == RUNNING for j in lib.jobs()), st.quit)
+        elif action == "cancel":
+            u.cancel_wait()
+        else:
+            raise HTTPException(404, action)
+        return u.to_dict()
+
+    @app.delete("/api/assets/{pack}", dependencies=auth)
+    def assets_remove(pack: str) -> dict:
+        """모델 관리: 묶음을 지운다 (그 언어의 작업을 시작하면 다시 받는다)."""
+        if pack not in assets.PACKS:
+            raise HTTPException(404, pack)
+        if _conn().download.state == "running":
+            raise HTTPException(409, "downloading")
+        assets.remove(pack)
+        st.hub.publish("connect", {"what": "assets"})
+        return _conn().to_dict()
+
+    @app.post("/api/assets/{pack}/verify", dependencies=auth)
+    def assets_verify(pack: str) -> dict:
+        """받아 둔 파일의 체크섬을 다시 확인한다. 틀린 파일은 지운다(다시 받게)."""
+        if pack not in assets.PACKS:
+            raise HTTPException(404, pack)
+        bad = assets.verify(pack)
+        if bad:
+            st.hub.publish("connect", {"what": "assets"})
+        return {"bad": bad, **_conn().to_dict()}
 
     # ---------- 서재 ----------
     @app.get("/api/works", dependencies=auth)
@@ -566,6 +654,29 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             raise HTTPException(409, f"cannot {action} a {j.status} job")
         st.hub.publish("job", {"job_id": job_id, "kind": "status", "status": lib.job(job_id).status})
         st.poke()
+        return job_json(lib.job(job_id))
+
+    @app.put("/api/jobs/{job_id}/export", dependencies=auth)
+    def set_export(job_id: int, options: Annotated[dict, Body(embed=True)]) -> dict:
+        """내보내기 설정을 바꾼다 (작품의 설정으로도 기억). 끝난 작업이면 바로 다시 내보낸다."""
+        j = _job(job_id)
+        if j.status == CANCELLED:
+            raise HTTPException(409, "cancelled job")
+        try:
+            opts = ExportOptions.parse(options)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        if opts.folder and not Path(opts.folder).is_dir():
+            raise HTTPException(400, f"folder not found: {opts.folder}")
+        b = lib.bundle(j.bundle_id)
+        out = unique_output(lib, output_path(b, j.spec.target, opts), opts, b.kind, mine=j.output)
+        with st.job_lock(job_id):
+            lib.set_export(job_id, opts, out)
+        if lib.job(job_id).status == DONE:
+            st.edited(job_id)
+        else:
+            st.poke()
+        st.hub.publish("job", {"job_id": job_id, "kind": "status", "status": lib.job(job_id).status})
         return job_json(lib.job(job_id))
 
     @app.get("/api/jobs/{job_id}/pages", dependencies=auth)

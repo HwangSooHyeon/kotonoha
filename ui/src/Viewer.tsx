@@ -14,15 +14,94 @@ import {
 } from "./api";
 import { Button, Icon, PageImage, Segmented, useFit } from "./components";
 import { EditStage, EditTools, Inspector, useEdit, type BrushMode, type Tool } from "./Editor";
-import { FLAG_LABEL, KIND_LABEL, needsPilotReview, REGION_STATE, volumeLabel } from "./format";
+import { FLAG_LABEL, KIND_LABEL, needsPilotReview, REGION_STATE, TREATMENT_LABEL, volumeLabel } from "./format";
+import { msgs, useT } from "./i18n";
 import { useJobAction } from "./WorkView";
 
 type Mode = "side" | "slider" | "translated";
-const MODES: { value: Mode; label: string; icon: "split" | "slider" | "single" }[] = [
-  { value: "side", label: "나란히", icon: "split" },
-  { value: "slider", label: "겹쳐 보기", icon: "slider" },
-  { value: "translated", label: "번역본", icon: "single" },
+const MODES: { value: Mode; icon: "split" | "slider" | "single" }[] = [
+  { value: "side", icon: "split" },
+  { value: "slider", icon: "slider" },
+  { value: "translated", icon: "single" },
 ];
+
+const M = msgs({
+  ko: {
+    modes: { side: "나란히", slider: "겹쳐 보기", translated: "번역본" },
+    original: "원문",
+    translated: "번역",
+    outsidePilot: "시험 번역 범위 밖이에요. 계속 번역하면 이 페이지도 번역해요.",
+    stillTranslating: "아직 번역 중인 페이지예요",
+    noTranslation: "(번역 없음)",
+    needsReview: (n: number) => `검토 필요 ${n}`,
+    drawInHint: "그림에서 이 글자를 둘러 그려 넣어요",
+    drawIn: "그려 넣기",
+    dismiss: "안내 지우기",
+    pageText: (n: number) => `이 페이지의 글자 ${n}`,
+    noText: "번역한 글자가 없는 페이지예요.",
+    flaggedPages: (n: number) => `검토 필요 ${n}쪽`,
+    prevPage: "이전 쪽",
+    nextPage: "다음 쪽",
+    bible: "설정집",
+    continue: "계속 번역",
+    editPage: "이 페이지 고치기",
+    editOnlyTranslated: "번역한 페이지만 고칠 수 있어요",
+    doneEditing: "편집 끝",
+    edit: "편집",
+    reviewPanel: "검토 패널",
+    editAfterTranslate: "이 페이지는 번역한 뒤에 고칠 수 있어요.",
+  },
+  en: {
+    modes: { side: "Side by side", slider: "Overlay", translated: "Translated" },
+    original: "Original",
+    translated: "Translated",
+    outsidePilot: "This page is outside the pilot. It will be translated when you continue.",
+    stillTranslating: "This page is still being translated",
+    noTranslation: "(no translation)",
+    needsReview: (n: number) => `Needs review (${n})`,
+    drawInHint: "Draw around this text on the image to add it",
+    drawIn: "Draw in",
+    dismiss: "Dismiss",
+    pageText: (n: number) => `Text on this page (${n})`,
+    noText: "No translated text on this page.",
+    flaggedPages: (n: number) => `${n} to review`,
+    prevPage: "Previous page",
+    nextPage: "Next page",
+    bible: "Series bible",
+    continue: "Continue translating",
+    editPage: "Edit this page",
+    editOnlyTranslated: "Only translated pages can be edited",
+    doneEditing: "Done",
+    edit: "Edit",
+    reviewPanel: "Review panel",
+    editAfterTranslate: "You can edit this page once it's translated.",
+  },
+  ja: {
+    modes: { side: "並べて表示", slider: "重ねて表示", translated: "翻訳版" },
+    original: "原文",
+    translated: "翻訳",
+    outsidePilot: "試し翻訳の範囲外です。翻訳を続けると、このページも翻訳されます。",
+    stillTranslating: "このページはまだ翻訳中です",
+    noTranslation: "(訳文なし)",
+    needsReview: (n: number) => `要確認 ${n}`,
+    drawInHint: "画像上でこの文字を囲んで追加します",
+    drawIn: "囲んで追加",
+    dismiss: "案内を消す",
+    pageText: (n: number) => `このページの文字 ${n}`,
+    noText: "このページに翻訳した文字はありません。",
+    flaggedPages: (n: number) => `要確認 ${n}ページ`,
+    prevPage: "前のページ",
+    nextPage: "次のページ",
+    bible: "設定集",
+    continue: "翻訳を続ける",
+    editPage: "このページを編集",
+    editOnlyTranslated: "翻訳済みのページだけ編集できます",
+    doneEditing: "編集を終了",
+    edit: "編集",
+    reviewPanel: "確認パネル",
+    editAfterTranslate: "このページは翻訳後に編集できます。",
+  },
+});
 
 function stored<T extends string>(key: string, fallback: T): T {
   try {
@@ -70,6 +149,7 @@ function Framed({ src, parts, size, regions, hover, label, fit }: {
 }
 
 function Compare({ job, page, regions, hover, mode }: { job: Job; page: PageItem; regions: Region[]; hover: number | null; mode: Mode }) {
+  const m = useT(M);
   const jobId = job.id;
   const size = page.size ?? [1000, 1414];
   const side = mode === "side" && shown(page);
@@ -88,19 +168,17 @@ function Compare({ job, page, regions, hover, mode }: { job: Job; page: PageItem
   if (!shown(page)) {
     body = (
       <div className="pending-page">
-        <Framed src={original(page, res)} {...common} fit={fit} label="원문" />
+        <Framed src={original(page, res)} {...common} fit={fit} label={m.original} />
         <div className="pending-note glass">
-          {job.pilot === "pending" && !page.pilot
-            ? "시험 번역 범위 밖이에요. 계속 번역하면 이 페이지도 번역해요."
-            : "아직 번역 중인 페이지예요"}
+          {job.pilot === "pending" && !page.pilot ? m.outsidePilot : m.stillTranslating}
         </div>
       </div>
     );
   } else if (side) {
     body = (
       <>
-        <Framed src={original(page, res)} {...common} fit={fit} label="원문" />
-        <Framed src={translated(jobId, page, res)} {...common} fit={fit} label="번역" />
+        <Framed src={original(page, res)} {...common} fit={fit} label={m.original} />
+        <Framed src={translated(jobId, page, res)} {...common} fit={fit} label={m.translated} />
       </>
     );
   } else if (mode === "translated") {
@@ -126,8 +204,8 @@ function Compare({ job, page, regions, hover, mode }: { job: Job; page: PageItem
             <Icon name="slider" size={16} />
           </span>
         </div>
-        <span className="corner-label left">번역</span>
-        <span className="corner-label">원문</span>
+        <span className="corner-label left">{m.translated}</span>
+        <span className="corner-label">{m.original}</span>
       </div>
     );
   }
@@ -150,6 +228,7 @@ function ReviewPanel({ regions, missing, hover, setHover, pinned, setPinned, nam
   onDrawMissing?: () => void;
   onDismissMissing?: (id: number) => void;
 }) {
+  const m = useT(M);
   // 편집 중에는 무시한 영역·그려 넣는 중인 영역도 보인다 (고를 수 있게)
   const shown = regions.filter((r) => editing || r.state || (r.treatment && r.treatment !== "ignore"));
   const flagged = shown.filter((r) => r.flags.length > 0);
@@ -168,7 +247,7 @@ function ReviewPanel({ regions, missing, hover, setHover, pinned, setPinned, nam
         <span className="muted small">
           {r.speaker ? names.get(r.speaker) || r.speaker : KIND_LABEL[r.kind] || ""}
           {r.speaker && r.addressee && ` → ${names.get(r.addressee) || r.addressee}`}
-          {r.treatment === "annotate" ? " · 주석" : r.treatment === "keep" ? " · 원문 유지" : r.treatment === "ignore" ? " · 무시" : ""}
+          {r.treatment === "annotate" || r.treatment === "keep" || r.treatment === "ignore" ? ` · ${TREATMENT_LABEL[r.treatment]}` : ""}
         </span>
         {r.state && (
           <span className="small busy-text">
@@ -177,7 +256,7 @@ function ReviewPanel({ regions, missing, hover, setHover, pinned, setPinned, nam
           </span>
         )}
       </div>
-      <div className="review-tr">{r.translation || <span className="muted">(번역 없음)</span>}</div>
+      <div className="review-tr">{r.translation || <span className="muted">{m.noTranslation}</span>}</div>
       <div className="review-src">{r.source_text}</div>
       {r.flags.length > 0 && (
         <div className="row gap-sm wrap">
@@ -195,40 +274,41 @@ function ReviewPanel({ regions, missing, hover, setHover, pinned, setPinned, nam
     <aside className="glass review">
       {(flagged.length > 0 || missing.length > 0) && (
         <>
-          <div className="review-head">검토 필요 {flagged.length + missing.length}</div>
+          <div className="review-head">{m.needsReview(flagged.length + missing.length)}</div>
           {flagged.map(item)}
-          {missing.map((m) => (
-            <div key={`m${m.id}`} className="review-item">
+          {missing.map((x) => (
+            <div key={`m${x.id}`} className="review-item">
               <div className="row gap-sm">
                 <span className="tag tag-warn" title={FLAG_LABEL.locate.help}>
-                  위치 확인
+                  {FLAG_LABEL.locate.label}
                 </span>
                 <span className="grow" />
                 {onDrawMissing && (
-                  <Button size="sm" kind="plain" icon="bubble" onClick={onDrawMissing} title="그림에서 이 글자를 둘러 그려 넣어요">
-                    그려 넣기
+                  <Button size="sm" kind="plain" icon="bubble" onClick={onDrawMissing} title={m.drawInHint}>
+                    {m.drawIn}
                   </Button>
                 )}
                 {onDismissMissing && (
-                  <Button size="sm" kind="plain" icon="close" onClick={() => onDismissMissing(m.id)} title="안내 지우기" />
+                  <Button size="sm" kind="plain" icon="close" onClick={() => onDismissMissing(x.id)} title={m.dismiss} />
                 )}
               </div>
-              <div className="review-tr">{m.translation}</div>
+              <div className="review-tr">{x.translation}</div>
               <div className="review-src">
-                {m.source_text} <span className="muted">· {m.location_hint}</span>
+                {x.source_text} <span className="muted">· {x.location_hint}</span>
               </div>
             </div>
           ))}
         </>
       )}
-      <div className="review-head">이 페이지의 글자 {shown.length}</div>
-      {shown.length === 0 && <div className="muted small pad">번역한 글자가 없는 페이지예요.</div>}
+      <div className="review-head">{m.pageText(shown.length)}</div>
+      {shown.length === 0 && <div className="muted small pad">{m.noText}</div>}
       {shown.filter((r) => r.flags.length === 0).map(item)}
     </aside>
   );
 }
 
 export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCanvas?: number; onBible: (target: Lang) => void }) {
+  const m = useT(M);
   const { data } = usePages(jobId);
   const { data: bible } = useBible(data?.job.work_id ?? -1, data?.job.target ?? "ko");
   const act = useJobAction();
@@ -319,7 +399,7 @@ export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCa
       <nav className="glass rail">
         <div className="rail-head">
           <button type="button" className={`rail-filter${onlyFlagged ? " on" : ""}`} onClick={() => setOnlyFlagged(!onlyFlagged)} disabled={!flaggedPages}>
-            검토 필요 {flaggedPages}쪽
+            {m.flaggedPages(flaggedPages)}
           </button>
         </div>
         {visible.map((p) => {
@@ -328,7 +408,7 @@ export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCa
             <button key={p.canvas_id} type="button" data-rail={i} className={`rail-item${i === index ? " on" : ""}`} onClick={() => setIndex(i)}>
               <img src={(shown(p) ? translated(jobId, p, 200) : original(p, 200))(p.parts ? 0 : undefined)} alt="" loading="lazy" className={shown(p) ? "" : "dim"} />
               <span className="rail-num">{i + 1}</span>
-              {p.flags.length > 0 && <span className="rail-flag" title={`검토 필요 ${p.flags.length}`} />}
+              {p.flags.length > 0 && <span className="rail-flag" title={m.needsReview(p.flags.length)} />}
             </button>
           );
         })}
@@ -337,11 +417,11 @@ export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCa
       <div className="viewer-main">
         <div className="glass viewer-bar">
           <div className="row gap-sm min0">
-            <Button size="sm" icon="back" onClick={() => setIndex(Math.max(0, index - 1))} disabled={index === 0} title="이전 쪽" />
+            <Button size="sm" icon="back" onClick={() => setIndex(Math.max(0, index - 1))} disabled={index === 0} title={m.prevPage} />
             <span className="page-count">
               {index + 1} <span className="muted">/ {pages.length}</span>
             </span>
-            <Button size="sm" icon="next" onClick={() => setIndex(Math.min(pages.length - 1, index + 1))} disabled={index === pages.length - 1} title="다음 쪽" />
+            <Button size="sm" icon="next" onClick={() => setIndex(Math.min(pages.length - 1, index + 1))} disabled={index === pages.length - 1} title={m.nextPage} />
             <span className="muted small ellipsis">
               {job.work_title} · {volumeLabel(job.volume, job.bundle_name)} · {page.name}
             </span>
@@ -350,14 +430,14 @@ export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCa
             {needsPilotReview(job) && (
               <>
                 <Button size="sm" icon="book" onClick={() => onBible(job.target as Lang)}>
-                  설정집
+                  {m.bible}
                 </Button>
                 <Button size="sm" kind="primary" icon="play" onClick={() => act.mutate({ id: job.id, action: "approve" })} disabled={act.isPending}>
-                  계속 번역
+                  {m.continue}
                 </Button>
               </>
             )}
-            {!editing && <Segmented value={mode} options={MODES} onChange={setMode} />}
+            {!editing && <Segmented value={mode} options={MODES.map((o) => ({ ...o, label: m.modes[o.value] }))} onChange={setMode} />}
             <Button
               size="sm"
               icon="pencil"
@@ -368,11 +448,11 @@ export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCa
                 setTool("select");
               }}
               disabled={!canEdit && !editing}
-              title={canEdit ? "이 페이지 고치기" : "번역한 페이지만 고칠 수 있어요"}
+              title={canEdit ? m.editPage : m.editOnlyTranslated}
             >
-              {editing ? "편집 끝" : "편집"}
+              {editing ? m.doneEditing : m.edit}
             </Button>
-            {!editing && <Button size="sm" icon="panel" kind={panel ? "glass" : "plain"} onClick={togglePanel} title="검토 패널" />}
+            {!editing && <Button size="sm" icon="panel" kind={panel ? "glass" : "plain"} onClick={togglePanel} title={m.reviewPanel} />}
           </div>
         </div>
         {inEdit ? (
@@ -408,7 +488,7 @@ export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCa
           </>
         ) : (
           <>
-            {editing && !canEdit && <div className="glass pending-note edit-blocked">이 페이지는 번역한 뒤에 고칠 수 있어요.</div>}
+            {editing && !canEdit && <div className="glass pending-note edit-blocked">{m.editAfterTranslate}</div>}
             <Compare job={job} page={page} regions={regions} hover={hover ?? pinned} mode={mode} />
           </>
         )}

@@ -275,3 +275,32 @@ def test_connect_api_settings_key_and_default_preset(api, tmp_path, monkeypatch)
     spec = lib.job(j2).spec
     assert (spec.analysis.model, spec.translation.model, spec.translation.effort) == ("sonnet", "haiku", "low")
     assert client.post("/api/compare", json={"source": "/etc"}, headers=H).status_code == 501
+
+
+def test_export_options_api_checks_values_and_moves_the_output(api, tmp_path):
+    client, _, lib = api
+    root, _ = make_bundle(tmp_path / "vol")
+    job = client.post("/api/import/commit", json={"plan": client.post(
+        "/api/import/plan", json={"paths": [str(root)]}, headers=H).json(), "pilot": False}, headers=H).json()["jobs"][0]
+    put = lambda o: client.put(f"/api/jobs/{job}/export", json={"options": o}, headers=H)
+    assert put({"form": "pdf", "image": "webp"}).status_code == 400
+    assert put({"folder": str(tmp_path / "nowhere")}).status_code == 400
+    (tmp_path / "out").mkdir()
+    j = put({"form": "cbz", "folder": str(tmp_path / "out")}).json()
+    assert j["output"] == str(tmp_path / "out" / "vol [ko].cbz") and j["export"]["form"] == "cbz"
+    assert lib.work_export(j["work_id"]).form == "cbz"  # 작품의 설정으로 기억
+    (tmp_path / "out" / "vol [ko].pdf").write_text("someone else's file")
+    assert put({"form": "pdf", "folder": str(tmp_path / "out")}).json()["output"].endswith("vol [ko] (2).pdf")
+
+
+def test_ui_language_header_sets_engine_messages_and_new_jobs_display_language(api, tmp_path):
+    client, _, lib = api
+    root, _ = make_bundle(tmp_path / "vol")
+    ja = {**H, "X-Kotonoha-Lang": "ja"}
+    plan = client.post("/api/import/plan", json={"paths": [str(root), str(tmp_path / "nowhere")]}, headers=ja).json()
+    assert plan["skipped"][0]["reason"] == "見つかりません"
+    job = client.post("/api/import/commit", json={"plan": plan, "pilot": False}, headers=ja).json()["jobs"][0]
+    assert lib.job(job).spec.display == "ja"  # 작품 분석 설명·번역 메모를 일본어로
+    en = {**H, "X-Kotonoha-Lang": "en"}
+    assert client.post("/api/import/plan", json={"paths": [str(tmp_path / "x")]}, headers=en).json()["skipped"][0][
+        "reason"] == "Not found"

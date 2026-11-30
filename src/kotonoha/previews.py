@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 
 from PIL import Image
 
+from .export import out_name
 from .importing import read_bundle
 from .library import Library
 
@@ -133,8 +134,9 @@ class Previews:
         if staged.exists():  # 작업 중: 내보내기 전
             return self._cached(f"s:{staged}:{_mtime(staged)}:{width}", staged.read_bytes)
         out = job.output
-        if not out.exists():
+        if not out.exists() or out.suffix.lower() == ".pdf":  # PDF면 다 그린 페이지를 남겨 두므로 위에서 읽었다
             return None
+        rel = out_name(rel, job.spec.export)
         kind = "folder" if out.is_dir() else "zip"
         stamp = _mtime(out.joinpath(*rel.parts) if kind == "folder" else out)
         try:

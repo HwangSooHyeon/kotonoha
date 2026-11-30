@@ -1,6 +1,47 @@
 import { imageUrl, useWorks, type Job, type Work } from "./api";
 import { Button, Icon, Progress, StatusChip } from "./components";
 import { isActive, jobLine, needsPilotReview } from "./format";
+import { msgs, useT } from "./i18n";
+
+const M = msgs({
+  ko: {
+    volumes: (n: number) => `${n}권`,
+    volumesDone: (n: number) => `${n}권 완료`,
+    dropHere: "만화 zip이나 폴더를 여기로 끌어다 놓으세요",
+    intro: "작품 전체를 먼저 읽고 등장인물과 호칭을 잡은 뒤, 원본 이미지의 글자 부분만 번역해 넣어요.",
+    formats: "zip · CBZ · 이미지 폴더 (JPG, PNG, WebP, AVIF)",
+    pickFiles: "파일 고르기",
+    pickFolder: "폴더 고르기",
+    enterPaths: "경로 입력",
+    title: "서재",
+    works: (n: number) => `작품 ${n}개`,
+  },
+  en: {
+    volumes: (n: number) => (n === 1 ? "1 volume" : `${n} volumes`),
+    volumesDone: (n: number) => `${n} done`,
+    dropHere: "Drop a comic zip or folder here",
+    intro:
+      "Kotonoha reads the whole work first to pin down the characters and how they address each other, then translates only the text in the original images.",
+    formats: "zip · CBZ · image folders (JPG, PNG, WebP, AVIF)",
+    pickFiles: "Choose files",
+    pickFolder: "Choose folder",
+    enterPaths: "Enter paths",
+    title: "Library",
+    works: (n: number) => (n === 1 ? "1 work" : `${n} works`),
+  },
+  ja: {
+    volumes: (n: number) => `${n}巻`,
+    volumesDone: (n: number) => `${n}巻完了`,
+    dropHere: "漫画のzipやフォルダをここにドロップしてください",
+    intro: "まず作品全体を読んで登場人物と呼び方を把握してから、元の画像の文字部分だけを翻訳して入れます。",
+    formats: "zip · CBZ · 画像フォルダ(JPG、PNG、WebP、AVIF)",
+    pickFiles: "ファイルを選ぶ",
+    pickFolder: "フォルダを選ぶ",
+    enterPaths: "パスを入力",
+    title: "ライブラリ",
+    works: (n: number) => `作品 ${n}件`,
+  },
+});
 
 /** 작품에서 지금 보여 줄 작업 하나: 진행 중 > 대기 > 멈춤·실패 > 마지막 */
 export function headlineJob(w: Work): Job | null {
@@ -11,6 +52,7 @@ export function headlineJob(w: Work): Job | null {
 }
 
 function WorkCard({ work, onOpen }: { work: Work; onOpen: () => void }) {
+  const m = useT(M);
   const job = headlineJob(work);
   const done = work.bundles.filter((b) => b.job?.status === "done").length;
   return (
@@ -30,7 +72,8 @@ function WorkCard({ work, onOpen }: { work: Work; onOpen: () => void }) {
         <div className="work-sub">
           {work.author && <span>{work.author}</span>}
           <span>
-            {work.bundle_count}권{done > 0 && done < work.bundle_count ? ` · ${done}권 완료` : ""}
+            {m.volumes(work.bundle_count)}
+            {done > 0 && done < work.bundle_count ? ` · ${m.volumesDone(done)}` : ""}
           </span>
         </div>
         {job && (job.status !== "done" || done === work.bundle_count) && (
@@ -45,31 +88,32 @@ function WorkCard({ work, onOpen }: { work: Work; onOpen: () => void }) {
 }
 
 export function EmptyLibrary({ onPick, canPick, onPaste }: { onPick: (k: "files" | "folder") => void; canPick: boolean; onPaste: () => void }) {
+  const m = useT(M);
   return (
     <div className="empty">
       <div className="glass drop-hint">
         <div className="drop-icon">
           <Icon name="pages" size={40} />
         </div>
-        <h2>만화 zip이나 폴더를 여기로 끌어다 놓으세요</h2>
+        <h2>{m.dropHere}</h2>
         <p className="muted">
-          작품 전체를 먼저 읽고 등장인물과 호칭을 잡은 뒤, 원본 이미지의 글자 부분만 번역해 넣어요.
+          {m.intro}
           <br />
-          zip · CBZ · 이미지 폴더 (JPG, PNG, WebP, AVIF)
+          {m.formats}
         </p>
         <div className="row gap">
           {canPick ? (
             <>
               <Button kind="primary" icon="file" onClick={() => onPick("files")}>
-                파일 고르기
+                {m.pickFiles}
               </Button>
               <Button icon="folder" onClick={() => onPick("folder")}>
-                폴더 고르기
+                {m.pickFolder}
               </Button>
             </>
           ) : (
             <Button kind="primary" icon="file" onClick={onPaste}>
-              경로 입력
+              {m.enterPaths}
             </Button>
           )}
         </div>
@@ -89,14 +133,15 @@ export function Library({
   canPick: boolean;
   onPaste: () => void;
 }) {
+  const m = useT(M);
   const { data: works, isLoading } = useWorks();
   if (isLoading || !works) return <div className="loading" />;
   if (works.length === 0) return <EmptyLibrary onPick={onPick} canPick={canPick} onPaste={onPaste} />;
   return (
     <section className="page">
       <header className="section-head">
-        <h1>서재</h1>
-        <span className="muted">작품 {works.length}개</span>
+        <h1>{m.title}</h1>
+        <span className="muted">{m.works(works.length)}</span>
       </header>
       <div className="grid">
         {works.map((w) => (
