@@ -46,7 +46,7 @@ export function ActivityButton({ onView, onOpenWork }: { onView: (job: Job) => v
                 {j.work_title} · {volumeLabel(j.volume, j.bundle_name)}
               </button>
               <div className="row gap-sm">
-                <StatusChip status={j.status} />
+                <StatusChip job={j} />
                 <span className={`small ellipsis ${j.status === "failed" ? "err" : "muted"}`}>{jobLine(j)}</span>
               </div>
               {isActive(j.status) && <Progress value={j.fraction} status={j.status} />}

@@ -47,7 +47,7 @@ export type Status = {
 };
 
 export type JobStatus = "queued" | "running" | "waiting" | "paused" | "done" | "failed" | "cancelled";
-export type Stage = "detect" | "analyze" | "translate" | "export" | "done";
+export type Stage = "detect" | "analyze" | "translate" | "revise" | "pilot" | "export" | "done";
 
 export type Job = {
   id: number;
@@ -64,9 +64,13 @@ export type Job = {
   output: string;
   output_exists: boolean;
   exported: boolean;
-  progress: { total: number; detected: number; translated: number; rendered: number };
+  progress: { total: number; detected: number; translated: number; rendered: number; pilot: number; pilot_rendered: number };
   stage: Stage;
   fraction: number;
+  /** 시험 번역: "" 없음 | pending 시험분 번역 중·확인 대기 | approved 승인함 */
+  pilot: "" | "pending" | "approved";
+  /** 같은 작품의 시험 번역 확인을 기다리느라 대기열에서 쉬는 중 */
+  held: boolean;
   models: { analysis: string; translation: string };
   usage: { calls: number; wall_s: number; cost_usd_equivalent: number };
 };
@@ -125,6 +129,8 @@ export type PageItem = {
   rendered: boolean;
   changed: boolean;
   flags: string[];
+  story: string;
+  pilot: boolean;
 };
 
 export type Region = {
@@ -141,6 +147,7 @@ export type Region = {
   translation: string;
   memo: string;
   flags: string[];
+  mentions: string[];
   font_size: number;
   text_bbox: [number, number, number, number] | null;
 };
@@ -153,6 +160,56 @@ export type PageDetail = {
   missing: { location_hint: string; kind: string; source_text: string; translation: string }[];
 };
 
+// ---------- 설정집 ----------
+export type Character = {
+  id: string;
+  name_source: string;
+  name_target: string;
+  aliases: string[];
+  description: string;
+  visual_cues: string;
+};
+export type Relation = {
+  story: string;
+  from: string;
+  to: string;
+  speech_level: string;
+  form_of_address: string;
+  target_rendering: string;
+};
+export type Term = { source: string; target: string; note: string };
+export type Story = { id: string; title: string; summary: string };
+export type BibleData = {
+  summary: string;
+  stories: Story[];
+  characters: Character[];
+  address_relations: Relation[];
+  terms: Term[];
+  style_notes: string;
+  line_attribution_cautions: string[];
+};
+export type Scene = {
+  kind: "face" | "line";
+  canvas_id: number;
+  job_id: number | null;
+  crop: [number, number, number, number];
+  tag?: number;
+};
+export type StorySpan = { job_id: number; bundle: string; volume: number | null; first: number; last: number; pilot: number };
+export type Bible = {
+  target: string;
+  version: number | null;
+  origin: string;
+  note: string;
+  data: BibleData | null;
+  scenes: Record<string, Scene[]>;
+  story_pages: Record<string, StorySpan[]>;
+};
+export type BibleChange = { kind: "name" | "relation" | "term" | "style" | "info"; key: string; before: string; after: string; what: string };
+export type EditSummary = { base: number | null; changes: BibleChange[]; lines: number; pages: number; jobs: number[] };
+
+export const cropUrl = (s: Scene, w: number) => imageUrl(`/canvases/${s.canvas_id}/image`, w) + `&crop=${s.crop.join(",")}`;
+
 // ---------- 질의 ----------
 export const useHealth = () => useQuery({ queryKey: ["health"], queryFn: () => api<Health>("/health"), retry: 2 });
 export const useStatus = () => useQuery({ queryKey: ["status"], queryFn: () => api<Status>("/status") });
@@ -160,6 +217,8 @@ export const useWorks = () => useQuery({ queryKey: ["works"], queryFn: () => api
 export const useWork = (id: number) =>
   useQuery({ queryKey: ["work", id], queryFn: () => api<Work>(`/works/${id}`), enabled: id > 0 });
 export const useJobs = () => useQuery({ queryKey: ["jobs"], queryFn: () => api<Job[]>("/jobs") });
+export const useBible = (workId: number) =>
+  useQuery({ queryKey: ["bible", workId], queryFn: () => api<Bible>(`/works/${workId}/bible`), enabled: workId > 0 });
 export const usePages = (jobId: number) =>
   useQuery({ queryKey: ["pages", jobId], queryFn: () => api<{ job: Job; pages: PageItem[] }>(`/jobs/${jobId}/pages`) });
 export const usePage = (jobId: number, canvasId: number | undefined) =>
@@ -169,7 +228,9 @@ export const usePage = (jobId: number, canvasId: number | undefined) =>
     enabled: canvasId !== undefined,
   });
 
-export async function jobAction(id: number, action: "pause" | "resume" | "cancel" | "reveal"): Promise<Job> {
+export type JobActionName = "pause" | "resume" | "cancel" | "reveal" | "approve";
+
+export async function jobAction(id: number, action: JobActionName): Promise<Job> {
   return api<Job>(`/jobs/${id}/${action}`, { method: "POST" });
 }
 
@@ -199,9 +260,13 @@ export function useEngineEvents({ onDrop }: Handlers) {
     es.addEventListener("job", (e) => {
       const ev = JSON.parse((e as MessageEvent).data) as { job_id: number; kind: string };
       touch(["jobs"], ["works"], ["work"], ["pages", ev.job_id]);
-      if (ev.kind === "status" || ev.kind === "progress") touch(["page", ev.job_id]);
+      if (ev.kind === "status" || ev.kind === "progress") touch(["page", ev.job_id], ["bible"]);
     });
     es.addEventListener("library", () => touch(["works"], ["work"], ["jobs"]));
+    es.addEventListener("bible", (e) => {
+      const { work_id } = JSON.parse((e as MessageEvent).data) as { work_id: number };
+      touch(["bible", work_id], ["page"]);
+    });
     es.addEventListener("runner", () => touch(["status"]));
     es.addEventListener("drop", (e) => {
       const { paths } = JSON.parse((e as MessageEvent).data) as { paths: string[] };
