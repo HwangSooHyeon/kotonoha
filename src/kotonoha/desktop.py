@@ -1,9 +1,14 @@
 """앱 진입점: 엔진 서버를 띄우고 pywebview 창으로 화면을 연다.
 
     kotonoha                  # 배포본과 같은 방식: 빈 포트 + 새 토큰, 화면은 ui/dist
+    kotonoha 원고.zip ...      # 열면서 가져오기 미리보기를 띄움 ("이 앱으로 열기"와 같은 경로)
     kotonoha --dev            # 개발: 엔진은 8765 포트/토큰 'dev', 화면은 Vite 개발 서버(5173)
     kotonoha --self-test      # 창 없이 서버를 띄워 /api/health 를 확인하고 종료 (CI용)
     kotonoha --self-test-ui   # 실제 창을 띄워 화면이 엔진 상태를 표시하는지 확인하고 닫음 (M0 완료 기준)
+    kotonoha --self-test-drop 원고.zip  # 창에 파일을 놓은 것처럼 해서 가져오기 미리보기가 뜨는지 확인 (M3)
+
+앱 안에서 작업 실행기가 계속 돈다(BackgroundRunner). 창에 파일·폴더를 끌어다 놓으면 pywebview가 받은 전체 경로를
+화면에 drop 알림으로 보내고, 화면이 가져오기 미리보기를 연다. 자체 시험은 임시 저장소를 써서 사용자 데이터를 건드리지 않는다.
 """
 
 from __future__ import annotations
@@ -21,7 +26,7 @@ from pathlib import Path
 import uvicorn
 
 from . import APP_NAME, __version__
-from .server import create_app
+from .server import AppState, Hub, create_app
 
 DEV_PORT = 8765
 VITE_URL = "http://localhost:5173"
@@ -41,8 +46,9 @@ def free_port() -> int:
 
 
 class Engine:
-    def __init__(self, port: int, token: str, ui_dir: Path | None):
-        config = uvicorn.Config(create_app(token, ui_dir), host="127.0.0.1", port=port, log_level="warning")
+    def __init__(self, port: int, token: str, ui_dir: Path | None, state: AppState | None = None):
+        app = create_app(token, ui_dir, state)
+        config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
         self.server = uvicorn.Server(config)
         self.thread = threading.Thread(target=self.server.run, daemon=True)
         self.port, self.token = port, token
@@ -58,6 +64,83 @@ class Engine:
     def stop(self) -> None:
         self.server.should_exit = True
         self.thread.join(timeout=5)
+
+
+def make_state(self_test: bool, library: Path | None = None) -> AppState:
+    """서재와 작업 실행기. 자체 시험은 임시 저장소에서 실행기 없이."""
+    import tempfile
+    from dataclasses import asdict
+
+    from .library import Library
+
+    if self_test:
+        return AppState(Library(Path(tempfile.mkdtemp(prefix="kotonoha-selftest-"))))
+    from .ai.claude_cli import ClaudeCodeCLI
+    from .jobs import BackgroundRunner, Runner
+
+    hub = Hub()
+    lib = Library.open(library)
+    runner = Runner(lib, ClaudeCodeCLI())
+    runner.events.subscribe(lambda ev: hub.publish("job", asdict(ev)))
+    bg = BackgroundRunner(runner, on_state=lambda s: hub.publish("runner", {"state": s}))
+    return AppState(lib, hub, bg)
+
+
+def attach_window(state: AppState, window) -> threading.Event:
+    """창이 생긴 뒤: 파일 고르기 대화상자와 끌어다 놓기를 엔진에 잇는다. 반환: 끌어다 놓기 준비 끝 신호."""
+    import webview
+    from webview.dom import DOMEventHandler
+
+    def pick(kind: str) -> list[str]:
+        if kind == "folder":
+            r = window.create_file_dialog(webview.FileDialog.FOLDER, allow_multiple=True)
+        else:
+            r = window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True,
+                                          file_types=("만화 (*.zip;*.cbz)", "모든 파일 (*.*)"))
+        return list(r or [])
+
+    def on_drop(e: dict) -> None:
+        state.drops_seen += 1
+        files = (e.get("dataTransfer") or {}).get("files") or []
+        paths = [f["pywebviewFullPath"] for f in files if f.get("pywebviewFullPath")]
+        if paths:
+            state.hub.publish("drop", {"paths": paths})
+
+    ready = threading.Event()
+
+    def on_loaded() -> None:
+        if not ready.is_set():  # 한 번만 (화면은 한 페이지짜리라 다시 불러올 일이 거의 없다)
+            window.dom.document.events.drop += DOMEventHandler(on_drop, prevent_default=True)
+            ready.set()
+
+    state.pick = pick
+    window.events.loaded += on_loaded
+    return ready
+
+
+def open_paths_when_ready(state: AppState, paths: list[Path], timeout: float = 60) -> None:
+    """화면이 알림(SSE)을 받기 시작하면 끌어다 놓은 것과 같은 알림을 보낸다."""
+
+    def wait_and_send() -> None:
+        deadline = time.monotonic() + timeout
+        while state.hub.subscribers == 0 and time.monotonic() < deadline:
+            time.sleep(0.1)
+        state.hub.publish("drop", {"paths": [str(p) for p in paths]})
+
+    threading.Thread(target=wait_and_send, daemon=True).start()
+
+
+def log_to_file() -> None:
+    """창 모드 배포본은 표준 출력이 없다. 오류 기록은 PC에만 남긴다 (product-decisions "데이터와 저장")."""
+    from .assets import data_dir
+
+    logs = data_dir() / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    log = logs / "kotonoha.log"
+    if log.exists() and log.stat().st_size > 5_000_000:
+        log.replace(logs / "kotonoha.1.log")
+    stream = open(log, "a", encoding="utf-8", buffering=1)  # noqa: SIM115 — 앱이 끝날 때까지 쓴다
+    sys.stdout = sys.stderr = stream
 
 
 def health(port: int, token: str) -> dict:
@@ -91,6 +174,67 @@ def probe_ui(window, timeout: float) -> dict:
     return {"ui": status["state"], "ui_text": status["text"], "renderer": webview.renderer}
 
 
+_DISPATCH_DROP = """
+(() => {
+  window.__kotonohaErrors = window.__kotonohaErrors || [];
+  if (!window.__kotonohaErrorHook) {
+    window.__kotonohaErrorHook = true;
+    window.addEventListener('error', (e) => window.__kotonohaErrors.push(String(e.message)));
+  }
+  const dt = new DataTransfer();
+  dt.items.add(new File([''], %s));
+  document.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  return true;
+})()
+"""
+# WebView2: pywebview는 drop 때 파일 객체를 네이티브로 넘겨 경로를 받는다(FilesDropped). 자바스크립트로 만든 파일은
+# 실제 파일이 아니라서 이 단계가 실패할 수 있다. 자체 시험에서는 이 운영체제 쪽 단계를 위 (이름, 경로) 주입으로 대신한다.
+_STUB_FILES_DROPPED = """
+(() => {
+  if (window.chrome && chrome.webview && chrome.webview.postMessageWithAdditionalObjects) {
+    chrome.webview.postMessageWithAdditionalObjects = () => {};
+    return true;
+  }
+  return false;
+})()
+"""
+_READ_ERRORS = "(() => (window.__kotonohaErrors || []).slice(0, 5))()"
+_READ_DIALOG = "(() => { const d = document.querySelector('[role=dialog]'); return d ? d.textContent : ''; })()"
+
+
+def probe_drop(window, state: AppState, drop_ready: threading.Event, path: Path, timeout: float) -> dict:
+    """창에 파일을 끌어다 놓은 것처럼 한다: 운영체제 쪽이 기록하는 (이름, 경로)를 pywebview에 넣고 DOM drop 이벤트를
+    보낸다. 그 뒤로는 실제 경로 그대로다 (pywebview → 우리 drop 처리 → SSE → 화면의 가져오기 미리보기)."""
+    import webview
+    from webview.dom import _dnd_state
+
+    deadline = time.monotonic() + timeout
+    if not window.events.loaded.wait(timeout) or not drop_ready.wait(timeout):
+        return {"drop": "not-loaded", "renderer": webview.renderer}
+    while state.hub.subscribers == 0 and time.monotonic() < deadline:  # 화면이 알림을 받을 준비가 될 때까지
+        time.sleep(0.1)
+    diag: dict = {"renderer": webview.renderer, "subscribers": state.hub.subscribers, "stubbed": False}
+
+    def drop_once() -> None:
+        _dnd_state["paths"].append((path.name, str(path)))
+        window.evaluate_js(_DISPATCH_DROP % json.dumps(path.name))
+
+    drop_once()
+    retry_at = time.monotonic() + 5
+    text = ""
+    while time.monotonic() < deadline:
+        text = window.evaluate_js(_READ_DIALOG) or ""
+        if path.name in text:
+            return {"drop": "ok", "dialog": text[:300], **diag, "drops_seen": state.drops_seen}
+        if not diag["stubbed"] and state.drops_seen == 0 and time.monotonic() > retry_at:
+            diag["js_errors_before_stub"] = window.evaluate_js(_READ_ERRORS)
+            diag["stubbed"] = bool(window.evaluate_js(_STUB_FILES_DROPPED))
+            drop_once()
+        time.sleep(0.2)
+    return {"drop": "missing", "dialog": text[:300], **diag, "drops_seen": state.drops_seen,
+            "js_errors": window.evaluate_js(_READ_ERRORS)}
+
+
 def report(result: dict, out: Path | None) -> None:
     print(json.dumps(result))  # ASCII로: 윈도우 콘솔/파이프의 코드 페이지와 상관없이 출력된다
     if out:
@@ -98,22 +242,26 @@ def report(result: dict, out: Path | None) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    # 윈도우 창 모드 exe(PyInstaller)에서는 sys.stdout/stderr가 None이라 로깅·uvicorn이 깨질 수 있다.
-    # TODO(M2): 앱 데이터 폴더의 로그 파일로 보낸다.
-    import os
-
-    if sys.stdout is None:
-        sys.stdout = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
-    if sys.stderr is None:
-        sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
-
     ap = argparse.ArgumentParser(prog="kotonoha")
     ap.add_argument("--dev", action="store_true")
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--self-test-ui", action="store_true")
+    ap.add_argument("--self-test-drop", type=Path, metavar="PATH")
+    ap.add_argument("--library", type=Path, help="작품 저장소 폴더 (기본: 앱 데이터 폴더의 library)")
     ap.add_argument("--self-test-out", type=Path, help="결과 JSON을 파일로도 쓴다 (윈도우 창 모드 exe는 표준 출력이 없다)")
     ap.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
+    ap.add_argument("paths", nargs="*", type=Path, help="열면서 가져올 zip·CBZ·폴더")
     a = ap.parse_args(argv)
+    self_test = a.self_test or a.self_test_ui or a.self_test_drop is not None
+    # 창 모드 exe(PyInstaller)에서는 sys.stdout/stderr가 None이라 로깅·uvicorn이 깨진다 → 로그 파일로.
+    # 자체 시험은 결과를 표준 출력과 --self-test-out 파일로 내므로 건드리지 않는다.
+    if not self_test and (sys.stdout is None or getattr(sys, "frozen", False)):
+        log_to_file()
+    if sys.stdout is None or sys.stderr is None:
+        import os
+
+        sys.stdout = sys.stdout or open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+        sys.stderr = sys.stderr or open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
 
     ui_dir = resource_dir() / "ui" / "dist"
     if a.dev:
@@ -121,7 +269,8 @@ def main(argv: list[str] | None = None) -> int:
     else:
         port, token = free_port(), secrets.token_urlsafe(24)
 
-    engine = Engine(port, token, None if a.dev else ui_dir)
+    state = make_state(self_test, a.library)
+    engine = Engine(port, token, None if a.dev else ui_dir, state)
     engine.start()
 
     if a.self_test:
@@ -139,6 +288,11 @@ def main(argv: list[str] | None = None) -> int:
     window = webview.create_window(
         APP_NAME, f"{url}?token={token}&port={port}", width=1280, height=820, min_size=(960, 640)
     )
+    drop_ready = attach_window(state, window)
+    if state.runner is not None:
+        state.runner.start()
+    if a.paths and not self_test:
+        open_paths_when_ready(state, [p.resolve() for p in a.paths])
     outcome: dict = {}
 
     def run_ui_probe() -> None:
@@ -147,18 +301,29 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             window.destroy()
 
+    def run_drop_probe() -> None:
+        try:
+            outcome.update(probe_drop(window, state, drop_ready, a.self_test_drop.resolve(), timeout=60))
+        finally:
+            window.destroy()
+
     try:
         if a.self_test_ui:
             webview.start(run_ui_probe)
+        elif a.self_test_drop is not None:
+            webview.start(run_drop_probe)
         else:
             webview.start()
     finally:
+        if state.runner is not None:
+            state.runner.stop()
         engine.stop()
 
-    if a.self_test_ui:
+    if a.self_test_ui or a.self_test_drop is not None:
         outcome["frozen"] = bool(getattr(sys, "frozen", False))
         report(outcome, a.self_test_out)
-        return 0 if outcome.get("ui") == "ok" else 1
+        ok = outcome.get("ui") == "ok" if a.self_test_ui else outcome.get("drop") == "ok"
+        return 0 if ok else 1
     return 0
 
 

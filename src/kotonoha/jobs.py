@@ -86,6 +86,7 @@ def enqueue(
     *,
     out: Path | None = None,
     work_title: str | None = None,
+    work_id: int | None = None,
     volume: float | None = None,
     source_lang: str = "ja",
 ) -> tuple[Job, bool]:
@@ -94,7 +95,7 @@ def enqueue(
     같은 묶음·번역 언어의 끝나지 않은 작업이 있으면 그것을 이어서 한다(멈춘 작업이면 다시 대기열로).
     반환: (작업, 새로 만들었는가)
     """
-    b = lib.add_bundle(source, work_title, volume, source_lang)
+    b = lib.add_bundle(source, work_title, volume, source_lang, work_id)
     if job := lib.unfinished_job(b.id, spec.target):
         if job.status in (PAUSED, FAILED):
             lib.resume(job.id)
@@ -275,3 +276,67 @@ def _default_vision(lang: str):
     from .vision import Vision
 
     return Vision(lang)
+
+
+class BackgroundRunner:
+    """앱 안에서 작업 실행기를 계속 돌린다 (새 작업을 기다리며).
+
+    상태: running | busy(다른 곳에서 실행기가 돎, 잠시 뒤 다시 잡아 본다) | auth(로그인 필요, 재개를 기다림)
+    | error | stopped. 바뀔 때마다 on_state로 알린다.
+    """
+
+    BUSY_RETRY = 10.0
+
+    def __init__(self, runner: Runner, on_state: Callable[[str], None] = lambda _: None):
+        self.runner = runner
+        self.on_state = on_state
+        self.state = "stopped"
+        self._poke = threading.Event()
+        self._stopping = False
+        self._thread = threading.Thread(target=self._loop, name="kotonoha-runner", daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def poke(self) -> None:
+        """작업을 넣거나 재개했을 때: 기다리던 실행기를 바로 깨운다."""
+        self._poke.set()
+        self.runner.wake()
+
+    def stop(self, timeout: float = 3.0) -> None:
+        """앱을 닫을 때. 진행 중인 단계가 길면 기다리지 않는다(다음에 켜면 그 단계부터 다시)."""
+        self._stopping = True
+        self.runner.stop()
+        self._poke.set()
+        self._thread.join(timeout)
+
+    def _set(self, state: str) -> None:
+        if state != self.state:
+            self.state = state
+            self.on_state(state)
+
+    def _loop(self) -> None:
+        from .library import RunnerBusy
+
+        while not self._stopping:
+            try:
+                self._set("running")
+                result = self.runner.run(until_idle=False)
+            except RunnerBusy:
+                self._set("busy")
+                self._poke.wait(self.BUSY_RETRY)
+                self._poke.clear()
+                continue
+            except Exception:  # noqa: BLE001 — 실행기 자체의 오류로 앱이 멈추지 않게
+                traceback.print_exc()
+                self._set("error")
+                self._poke.wait(self.BUSY_RETRY)
+                self._poke.clear()
+                continue
+            if result == "auth":
+                self._set("auth")
+                self._poke.wait()
+                self._poke.clear()
+            elif result == "stopped":
+                break
+        self._set("stopped")
