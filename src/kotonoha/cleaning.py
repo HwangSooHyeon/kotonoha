@@ -5,6 +5,7 @@
 - 마스크: 글자 분할 모델의 글자 픽셀 + (원문에 테두리가 있으면) 그 주변의 테두리색 픽셀, 안티에일리어싱만큼 넓힘
 - 메우기: 마스크 둘레가 고른 바탕이면 단색 채우기, 아니면 LaMa(manga). 생성형 다시 그리기는 쓰지 않는다.
 - 영역마다 원문의 잉크색과 테두리색을 추정해서 돌려준다(식자가 같은 스타일로 그린다).
+- 마스크 붓(편집 3단계): 사람이 "남길 곳"으로 칠한 픽셀은 지우지 않고, "지울 곳"으로 칠한 픽셀은 영역 밖이어도 지운다.
 
 불변 조건: 마스크 바깥 픽셀은 바뀌지 않는다 (tests/test_cleaning.py).
 """
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 import cv2
 import numpy as np
@@ -44,12 +46,60 @@ class RegionClean:
 class CleanResult:
     image: np.ndarray
     regions: list[RegionClean] = field(default_factory=list)
+    extra: list[GlyphMask] = field(default_factory=list)  # 영역 밖에서 바꾼 픽셀 (붓으로 칠한 곳, 지난번 조각)
 
     def changed_mask(self) -> np.ndarray:
         out = np.zeros(self.image.shape[:2], bool)
-        for r in self.regions:
-            out |= r.mask.full(out.shape)
+        for m in [r.mask for r in self.regions] + self.extra:
+            out |= m.full(out.shape)
         return out
+
+
+ERASE, KEEP = 255, 128  # 붓 자국 값
+
+
+@dataclass
+class Brush:
+    """마스크 붓 자국: crop(uint8)과 위치. 255 지울 곳, 128 남길 곳."""
+
+    x: int
+    y: int
+    mask: np.ndarray
+
+    def full(self, shape: tuple[int, int], value: int) -> np.ndarray:
+        return GlyphMask(self.x, self.y, self.mask == value).full(shape)
+
+
+def paint(brush: Brush | None, strokes: list[dict], size: tuple[int, int]) -> Brush | None:
+    """붓질을 더한다. stroke: {"mode": erase|keep|clear, "r": 반지름, "points": [[x, y], ...]} (캔버스 픽셀).
+    clear는 칠한 것을 지우는 지우개다. 반환: 칠한 곳이 남지 않으면 None."""
+    w, h = size
+    boxes = [(brush.x, brush.y, brush.x + brush.mask.shape[1], brush.y + brush.mask.shape[0])] if brush else []
+    for st in strokes:
+        pts = np.asarray(st["points"], float).reshape(-1, 2)
+        r = float(st["r"])
+        boxes.append((pts[:, 0].min() - r - 1, pts[:, 1].min() - r - 1, pts[:, 0].max() + r + 2, pts[:, 1].max() + r + 2))
+    x0, y0 = max(0, int(min(b[0] for b in boxes))), max(0, int(min(b[1] for b in boxes)))
+    x1, y1 = min(w, int(np.ceil(max(b[2] for b in boxes)))), min(h, int(np.ceil(max(b[3] for b in boxes))))
+    if x1 <= x0 or y1 <= y0:
+        return brush
+    arr = np.zeros((y1 - y0, x1 - x0), np.uint8)
+    if brush:
+        bh, bw = brush.mask.shape
+        arr[brush.y - y0 : brush.y - y0 + bh, brush.x - x0 : brush.x - x0 + bw] = brush.mask
+    for st in strokes:
+        val = {"erase": ERASE, "keep": KEEP, "clear": 0}[st["mode"]]
+        pts = np.round(np.asarray(st["points"], float).reshape(-1, 2) - (x0, y0)).astype(np.int32)
+        r = max(1, round(float(st["r"])))
+        for a, b in pairwise(pts):
+            cv2.line(arr, (int(a[0]), int(a[1])), (int(b[0]), int(b[1])), val, 2 * r)
+        for a in pts:
+            cv2.circle(arr, (int(a[0]), int(a[1])), r, val, -1)
+    ys, xs = np.nonzero(arr)
+    if not len(ys):
+        return None
+    bx0, by0, bx1, by1 = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
+    return Brush(x0 + int(bx0), y0 + int(by0), arr[by0:by1, bx0:bx1].copy())
 
 
 def text_style(roi: np.ndarray, bg: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
@@ -124,10 +174,11 @@ def build_mask(img: np.ndarray, r: RegionToClean, pad: int = 4) -> tuple[GlyphMa
     return GlyphMask(x0, y0, mask), ink_c, stroke_c, bg
 
 
-def flat_background(img: np.ndarray, m: GlyphMask, ink: Color) -> tuple[bool, np.ndarray]:
+def flat_background(img: np.ndarray, m: GlyphMask, ink: Color | None) -> tuple[bool, np.ndarray]:
     """마스크 바로 바깥 고리가 고른 바탕인가. 반환: (고른가, 바탕색)
 
     0단계 5-b: 말풍선 외곽선처럼 잉크에 가까운 픽셀은 판정에서 뺀다. 그래서 흰 말풍선이 외곽선에 닿아도 단색으로 채운다.
+    ink=None이면 빼지 않는다 (붓으로 칠한 곳: 그림 경계에 걸치면 단색이 아니라 LaMa로 메우게).
     """
     pad = 6
     h, w = img.shape[:2]
@@ -141,6 +192,8 @@ def flat_background(img: np.ndarray, m: GlyphMask, ink: Color) -> tuple[bool, np
         return False, np.zeros(3)
     bg = np.median(px, axis=0)
     d_bg = np.abs(px - bg).max(axis=1)
+    if ink is None:
+        return float((d_bg <= NEAR_BG).mean()) >= FLAT_RATIO, bg
     d_ink = np.abs(px - np.array(ink)).max(axis=1)
     judged = d_ink > d_bg  # 잉크(외곽선 포함)에 더 가까운 픽셀은 빼고 본다
     if judged.sum() < 20:
@@ -148,29 +201,49 @@ def flat_background(img: np.ndarray, m: GlyphMask, ink: Color) -> tuple[bool, np
     return float((d_bg[judged] <= NEAR_BG).mean()) >= FLAT_RATIO, bg
 
 
-def clean(img: np.ndarray, regions: list[RegionToClean], inpaint: Inpaint | None = None) -> CleanResult:
-    """img는 바꾸지 않고 사본을 고친다. inpaint를 주지 않으면 LaMa를 쓴다."""
+def clean(img: np.ndarray, regions: list[RegionToClean], inpaint: Inpaint | None = None,
+          brush: Brush | None = None) -> CleanResult:
+    """img는 바꾸지 않고 사본을 고친다. inpaint를 주지 않으면 LaMa를 쓴다.
+    brush: 남길 곳은 영역 마스크에서 빼고, 지울 곳 가운데 영역 마스크 밖은 덩어리마다 따로 지운다."""
     work = img.copy()
     out = CleanResult(work)
-    lama: Inpaint | None = inpaint
+    holder: list[Inpaint] = [inpaint] if inpaint else []
+
+    def lama() -> Inpaint:
+        if not holder:
+            holder.append(Lama())
+        return holder[0]
+
+    keep = brush.full(img.shape[:2], KEEP) if brush else None
     for r in regions:
         m, ink, stroke, _ = build_mask(work, r)
+        if keep is not None:
+            mh, mw = m.mask.shape
+            m.mask &= ~keep[m.y : m.y + mh, m.x : m.x + mw]
         if not m.mask.any():
             out.regions.append(RegionClean(m, "none", ink, stroke))
             continue
-        flat, bg = flat_background(work, m, ink)
-        mh, mw = m.mask.shape
-        view = work[m.y : m.y + mh, m.x : m.x + mw]
-        if flat:
-            view[m.mask] = bg.astype(np.uint8)
-            method = "fill"
-        else:
-            if lama is None:
-                lama = Lama()
-            _inpaint_masked(work, m, lama)
-            method = "lama"
-        out.regions.append(RegionClean(m, method, ink, stroke))
+        out.regions.append(RegionClean(m, _fill(work, m, ink, lama), ink, stroke))
+    if brush is not None:
+        rest = brush.full(img.shape[:2], ERASE) & ~out.changed_mask()
+        n, labels, stats, _ = cv2.connectedComponentsWithStats(rest.astype(np.uint8), connectivity=8)
+        for i in range(1, n):
+            x, y, w, h = (int(v) for v in stats[i, :4])
+            m = GlyphMask(x, y, labels[y : y + h, x : x + w] == i)
+            _fill(work, m, None, lama)
+            out.extra.append(m)
     return out
+
+
+def _fill(work: np.ndarray, m: GlyphMask, ink: Color | None, lama: Callable[[], Inpaint]) -> str:
+    """마스크 픽셀을 메운다: 둘레가 고른 바탕이면 단색, 아니면 LaMa. 반환: 쓴 방법."""
+    flat, bg = flat_background(work, m, ink)
+    if flat:
+        mh, mw = m.mask.shape
+        work[m.y : m.y + mh, m.x : m.x + mw][m.mask] = bg.astype(np.uint8)
+        return "fill"
+    _inpaint_masked(work, m, lama())
+    return "lama"
 
 
 def _inpaint_masked(img: np.ndarray, m: GlyphMask, inpaint: Inpaint, ctx: int = 160) -> None:

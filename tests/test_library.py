@@ -149,6 +149,10 @@ def test_v1_library_is_upgraded_in_place(tmp_path):
     spec = json.dumps({"target": "ko", "display": "ko", "analysis": "opus:high", "translation": "sonnet:medium"})
     db.execute("INSERT INTO job(id, bundle_id, target_lang, spec, status, output_path, created_at, updated_at) "
                "VALUES (1, 1, 'ko', ?, 'done', '/x [ko]', 0, 0)", (spec,))
+    db.execute("INSERT INTO canvas(id, bundle_id, idx, rel_path, detected_at) VALUES (1, 1, 0, '1.png', 0)")
+    db.execute("INSERT INTO region(canvas_id, tag, box, kind_hint, score, ocr_text) VALUES (1, 1, '[0,0,9,9]', "
+               "'bubble_text', 0.9, 'あ')")
+    db.execute("INSERT INTO job_canvas(job_id, canvas_id, translated_at, rendered_at) VALUES (1, 1, 0, 0)")
     db.execute("PRAGMA user_version=1")
     db.commit()
     db.close()
@@ -158,4 +162,9 @@ def test_v1_library_is_upgraded_in_place(tmp_path):
     job = lib.job(1)
     assert job.pilot == "" and job.spec.pilot == 0 and job.status == DONE
     assert lib.scenes(1) == [] and lib.latest_bible(1, "ko") is None
+    # 스키마 3 (M5): 그린 영역·붓·사람이 고친 것. 이미 그린 페이지는 그린 적 있음(version 1)
+    (r,) = lib.regions(1)
+    assert (r.origin, r.pending) == ("detect", False) and lib.brush(1) is None
+    (jc,) = lib.job_canvases(1)
+    assert jc.version == 1 and jc.clean_key is None
     lib.close()

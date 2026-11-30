@@ -215,7 +215,7 @@ def test_rerendering_does_not_reshorten_unchanged_lines(tmp_path):
     from kotonoha.ai import PageInput, RegionInput, RegionResult, Translator
     from kotonoha.canvas import Canvas
     from kotonoha.importing import read_bundle
-    from kotonoha.pipeline import FLAG_OVERFLOW, render_page
+    from kotonoha.pipeline import FLAG_OVERFLOW, RegionStyle, render_page
 
     root, dets = make_bundle(tmp_path / "vol")
     canvas = Canvas(read_bundle(root).images[0])
@@ -224,5 +224,5 @@ def test_rerendering_does_not_reshorten_unchanged_lines(tmp_path):
     long = region(1, translation="가" * 120)  # 끊을 수 없는 한 어절: 반드시 넘친다
     tr = Translator(FakeProvider(), "ja", "ko")  # 부르면 AssertionError
     _, reports = render_page(canvas, img, dets[0], page, {1: RegionResult(**long)}, "ko", FontBook.korean, tr,
-                             no_inpaint, may_shorten=lambda _: False)
+                             no_inpaint, styles={1: RegionStyle(pinned=22)})  # 지난번에 22px로 그림
     assert FLAG_OVERFLOW in reports[0].flags and reports[0].translation == long["translation"]

@@ -35,6 +35,20 @@ export const FLAG_LABEL: Record<string, { label: string; help: string }> = {
   locate: { label: "위치 확인", help: "AI가 찾았지만 감지가 놓친 글자예요. 위치는 정확하지 않을 수 있어요." },
   bible_stale: { label: "설정집 반영 안 됨", help: "고친 설정집으로 다시 번역하지 못해 이전 번역을 두었어요. 직접 확인하세요." },
   particle: { label: "조사 확인", help: "이름 뒤의 조사가 받침에 맞지 않아 보여요 (예: 하룬는 → 하룬은)." },
+  redo_failed: { label: "다시 번역 안 됨", help: "화자를 고쳤지만 다시 번역하지 못해 이전 번역을 두었어요. 직접 확인하세요." },
+};
+
+export const TREATMENT_LABEL: Record<string, string> = {
+  replace: "교체",
+  annotate: "주석",
+  ignore: "무시",
+  keep: "원문 유지",
+};
+
+export const REGION_STATE: Record<string, string> = {
+  reading: "글자 읽는 중",
+  translating: "번역 중",
+  retranslating: "다시 번역 중",
 };
 
 export const KIND_LABEL: Record<string, string> = {

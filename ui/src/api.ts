@@ -131,14 +131,36 @@ export type PageItem = {
   flags: string[];
   story: string;
   pilot: boolean;
+  /** 그린 횟수: 다시 그리면 늘어난다 (번역본 이미지 새로 고침) */
+  version: number;
+  /** 고쳐서 다시 그리는 중 (지난번 번역본을 보여 준다) */
+  redrawing: boolean;
+};
+
+export type Box = [number, number, number, number];
+
+/** 사람이 고친 처리 방식·배치 (편집 1·2단계) */
+export type RegionEdit = {
+  treatment?: "replace" | "annotate" | "ignore";
+  size?: number;
+  role?: "dialogue" | "shout";
+  box?: Box;
+  text?: boolean;
+  speaker?: boolean;
+  reviewed?: string;
 };
 
 export type Region = {
   id: number;
-  box: [number, number, number, number];
-  bubble_box: [number, number, number, number] | null;
+  box: Box;
+  bubble_box: Box | null;
   ocr_text: string;
+  /** detect: 감지가 찾음 | user: 사람이 그려 넣거나 합침 */
+  origin: "detect" | "user";
+  /** reading: 글자 읽는 중 | translating: 번역 중 | retranslating: 다시 번역 중 */
+  state: "" | "reading" | "translating" | "retranslating";
   treatment: string;
+  is_text: boolean;
   kind: string;
   tone: string;
   speaker: string;
@@ -148,16 +170,30 @@ export type Region = {
   memo: string;
   flags: string[];
   mentions: string[];
+  edit: RegionEdit;
+  /** 번역문을 넣는 자리 (글자는 이 상자에 내접한 타원 안에) */
+  area: Box | null;
+  overflow: boolean;
   font_size: number;
-  text_bbox: [number, number, number, number] | null;
+  text_bbox: Box | null;
 };
+
+export type Missing = { id: number; location_hint: string; kind: string; source_text: string; translation: string };
 
 export type PageDetail = {
   canvas_id: number;
   name: string;
   size: [number, number] | null;
   regions: Region[];
-  missing: { location_hint: string; kind: string; source_text: string; translation: string }[];
+  missing: Missing[];
+  version: number;
+  rendered: boolean;
+  translated: boolean;
+  /** 마스크 붓 자국 (원본 픽셀) */
+  brush: { x: number; y: number; w: number; h: number; key: string } | null;
+  /** 글자 크기 고르기 범위 (원본 픽셀) */
+  sizes: { min: number; max: number };
+  roles: string[];
 };
 
 // ---------- 설정집 ----------
@@ -205,7 +241,13 @@ export type Bible = {
   scenes: Record<string, Scene[]>;
   story_pages: Record<string, StorySpan[]>;
 };
-export type BibleChange = { kind: "name" | "relation" | "term" | "style" | "info"; key: string; before: string; after: string; what: string };
+export type BibleChange = {
+  kind: "name" | "relation" | "term" | "style" | "info";
+  key: string;
+  before: string;
+  after: string;
+  what: string;
+};
 export type EditSummary = { base: number | null; changes: BibleChange[]; lines: number; pages: number; jobs: number[] };
 
 export const cropUrl = (s: Scene, w: number) => imageUrl(`/canvases/${s.canvas_id}/image`, w) + `&crop=${s.crop.join(",")}`;
@@ -214,8 +256,7 @@ export const cropUrl = (s: Scene, w: number) => imageUrl(`/canvases/${s.canvas_i
 export const useHealth = () => useQuery({ queryKey: ["health"], queryFn: () => api<Health>("/health"), retry: 2 });
 export const useStatus = () => useQuery({ queryKey: ["status"], queryFn: () => api<Status>("/status") });
 export const useWorks = () => useQuery({ queryKey: ["works"], queryFn: () => api<Work[]>("/works") });
-export const useWork = (id: number) =>
-  useQuery({ queryKey: ["work", id], queryFn: () => api<Work>(`/works/${id}`), enabled: id > 0 });
+export const useWork = (id: number) => useQuery({ queryKey: ["work", id], queryFn: () => api<Work>(`/works/${id}`), enabled: id > 0 });
 export const useJobs = () => useQuery({ queryKey: ["jobs"], queryFn: () => api<Job[]>("/jobs") });
 export const useBible = (workId: number) =>
   useQuery({ queryKey: ["bible", workId], queryFn: () => api<Bible>(`/works/${workId}/bible`), enabled: workId > 0 });
@@ -229,6 +270,11 @@ export const usePage = (jobId: number, canvasId: number | undefined) =>
   });
 
 export type JobActionName = "pause" | "resume" | "cancel" | "reveal" | "approve";
+
+/** 번역본 이미지: version이 바뀌면(다시 그림) 새로 받는다 */
+export const translatedUrl = (job: number, canvas: number, version: number, w: number) =>
+  imageUrl(`/jobs/${job}/pages/${canvas}/image`, w) + `&v=${version}`;
+export const brushUrl = (canvas: number, key: string) => imageUrl(`/canvases/${canvas}/brush`, 0) + `&v=${key}`;
 
 export async function jobAction(id: number, action: JobActionName): Promise<Job> {
   return api<Job>(`/jobs/${id}/${action}`, { method: "POST" });
@@ -256,25 +302,55 @@ export function useEngineEvents({ onDrop }: Handlers) {
       timer ??= window.setTimeout(flush, 250);
     };
 
-    const es = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
-    es.addEventListener("job", (e) => {
-      const ev = JSON.parse((e as MessageEvent).data) as { job_id: number; kind: string };
-      touch(["jobs"], ["works"], ["work"], ["pages", ev.job_id]);
-      if (ev.kind === "status" || ev.kind === "progress") touch(["page", ev.job_id], ["bible"]);
-    });
-    es.addEventListener("library", () => touch(["works"], ["work"], ["jobs"]));
-    es.addEventListener("bible", (e) => {
-      const { work_id } = JSON.parse((e as MessageEvent).data) as { work_id: number };
-      touch(["bible", work_id], ["page"]);
-    });
-    es.addEventListener("runner", () => touch(["status"]));
-    es.addEventListener("drop", (e) => {
-      const { paths } = JSON.parse((e as MessageEvent).data) as { paths: string[] };
-      dropRef.current(paths);
-    });
+    let es: EventSource;
+    let retry: number | undefined;
+    let lost = false;
+    let seen = Date.now();
+    const connect = () => {
+      seen = Date.now();
+      es = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
+      listen(es);
+      es.onopen = () => {
+        if (lost) qc.invalidateQueries(); // 끊긴 동안 놓친 알림 대신 모두 새로
+        lost = false;
+      };
+      es.onerror = () => {
+        lost = true;
+        // 연결이 아예 닫히면(엔진이 잠시 내려가 502 등) 브라우저가 다시 붙지 않는다: 직접 다시 연다
+        if (es.readyState === EventSource.CLOSED) retry = window.setTimeout(connect, 2000);
+      };
+    };
+    // 엔진이 15초마다 ping을 보낸다. 오래 아무것도 오지 않으면 끊긴 연결로 보고 다시 연다 (반쯤 열린 연결)
+    const watchdog = window.setInterval(() => {
+      if (Date.now() - seen > 40_000 && es.readyState !== EventSource.CONNECTING) {
+        es.close();
+        lost = true;
+        connect();
+      }
+    }, 10_000);
+    const listen = (es: EventSource) => {
+      const on = (name: string, fn: (data: never) => void) =>
+        es.addEventListener(name, (e) => {
+          seen = Date.now();
+          fn(JSON.parse((e as MessageEvent).data || "{}") as never);
+        });
+      on("ping", () => {});
+      on("job", (ev: { job_id: number; kind: string }) => {
+        touch(["jobs"], ["works"], ["work"], ["pages", ev.job_id]);
+        if (ev.kind === "status" || ev.kind === "progress") touch(["page", ev.job_id], ["bible"]);
+        if (ev.kind === "edited") touch(["page", ev.job_id]);
+      });
+      on("library", () => touch(["works"], ["work"], ["jobs"]));
+      on("bible", ({ work_id }: { work_id: number }) => touch(["bible", work_id], ["page"]));
+      on("runner", () => touch(["status"]));
+      on("drop", ({ paths }: { paths: string[] }) => dropRef.current(paths));
+    };
+    connect();
     return () => {
       es.close();
       if (timer) window.clearTimeout(timer);
+      if (retry) window.clearTimeout(retry);
+      window.clearInterval(watchdog);
     };
   }, [qc]);
 }

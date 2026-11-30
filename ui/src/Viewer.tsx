@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { imageUrl, useBible, usePage, usePages, type Job, type PageItem, type Region } from "./api";
-import { Button, Icon, Segmented } from "./components";
-import { FLAG_LABEL, KIND_LABEL, needsPilotReview, volumeLabel } from "./format";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { imageUrl, translatedUrl, useBible, usePage, usePages, type Job, type Missing, type PageItem, type Region } from "./api";
+import { Button, Icon, Segmented, useFit } from "./components";
+import { EditStage, EditTools, Inspector, useEdit, type BrushMode, type Tool } from "./Editor";
+import { FLAG_LABEL, KIND_LABEL, needsPilotReview, REGION_STATE, volumeLabel } from "./format";
 import { useJobAction } from "./WorkView";
 
 type Mode = "side" | "slider" | "translated";
@@ -20,28 +21,8 @@ function stored<T extends string>(key: string, fallback: T): T {
 }
 
 const original = (p: PageItem, w: number) => imageUrl(`/canvases/${p.canvas_id}/image`, w);
-const translated = (job: number, p: PageItem, w: number) => imageUrl(`/jobs/${job}/pages/${p.canvas_id}/image`, w);
-
-/** 무대(가운데 영역)에 비율을 지켜 n장을 나란히 넣을 때 한 장의 크기 (px) */
-function useFit(ratio: number, n: number) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [fit, setFit] = useState<{ w: number; h: number } | null>(null);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const measure = () => {
-      const { width, height } = el.getBoundingClientRect();
-      const w = Math.max(0, Math.min((width - GAP * (n - 1)) / n, height * ratio));
-      setFit({ w, h: w / ratio });
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [ratio, n]);
-  return { ref, fit };
-}
-const GAP = 12;
+const translated = (job: number, p: PageItem, w: number) => translatedUrl(job, p.canvas_id, p.version, w);
+const shown = (p: PageItem) => p.rendered || p.redrawing;
 
 /** 이미지와 그 위의 영역 상자. 틀의 크기가 이미지 비율과 같으므로 상자를 %로 놓으면 맞는다. */
 function Framed({ src, size, regions, hover, label, fit }: {
@@ -76,7 +57,7 @@ function Framed({ src, size, regions, hover, label, fit }: {
 function Compare({ job, page, regions, hover, mode }: { job: Job; page: PageItem; regions: Region[]; hover: number | null; mode: Mode }) {
   const jobId = job.id;
   const size = page.size ?? [1000, 1414];
-  const side = mode === "side" && page.rendered;
+  const side = mode === "side" && shown(page);
   const { ref: stage, fit } = useFit(size[0] / size[1], side ? 2 : 1);
   const [pos, setPos] = useState(50);
   const frame = useRef<HTMLDivElement>(null);
@@ -87,7 +68,7 @@ function Compare({ job, page, regions, hover, mode }: { job: Job; page: PageItem
   const common = { size, regions, hover };
 
   let body;
-  if (!page.rendered) {
+  if (!shown(page)) {
     body = (
       <div className="pending-page">
         <Framed src={original(page, 1400)} {...common} fit={fit} label="원문" />
@@ -140,24 +121,28 @@ function Compare({ job, page, regions, hover, mode }: { job: Job; page: PageItem
   );
 }
 
-function ReviewPanel({ regions, missing, hover, setHover, pinned, setPinned, names }: {
+function ReviewPanel({ regions, missing, hover, setHover, pinned, setPinned, names, editing, onDrawMissing, onDismissMissing }: {
   names: Map<string, string>;
   regions: Region[];
-  missing: { location_hint: string; kind: string; source_text: string; translation: string }[];
+  missing: Missing[];
   hover: number | null;
   setHover: (id: number | null) => void;
   pinned: number | null;
   setPinned: (id: number | null) => void;
+  editing?: boolean;
+  onDrawMissing?: () => void;
+  onDismissMissing?: (id: number) => void;
 }) {
-  const shown = regions.filter((r) => r.treatment && r.treatment !== "ignore");
+  // 편집 중에는 무시한 영역·그려 넣는 중인 영역도 보인다 (고를 수 있게)
+  const shown = regions.filter((r) => editing || r.state || (r.treatment && r.treatment !== "ignore"));
   const flagged = shown.filter((r) => r.flags.length > 0);
   const item = (r: Region) => (
     <div
       key={r.id}
-      className={`review-item${hover === r.id || pinned === r.id ? " on" : ""}`}
+      className={`review-item${hover === r.id || pinned === r.id ? " on" : ""}${r.treatment === "ignore" ? " off" : ""}`}
       onMouseEnter={() => setHover(r.id)}
       onMouseLeave={() => setHover(null)}
-      onClick={() => setPinned(pinned === r.id ? null : r.id)}
+      onClick={() => setPinned(pinned === r.id && !editing ? null : r.id)}
       role="button"
       tabIndex={0}
     >
@@ -166,8 +151,14 @@ function ReviewPanel({ regions, missing, hover, setHover, pinned, setPinned, nam
         <span className="muted small">
           {r.speaker ? names.get(r.speaker) || r.speaker : KIND_LABEL[r.kind] || ""}
           {r.speaker && r.addressee && ` → ${names.get(r.addressee) || r.addressee}`}
-          {r.treatment === "annotate" ? " · 주석" : r.treatment === "keep" ? " · 원문 유지" : ""}
+          {r.treatment === "annotate" ? " · 주석" : r.treatment === "keep" ? " · 원문 유지" : r.treatment === "ignore" ? " · 무시" : ""}
         </span>
+        {r.state && (
+          <span className="small busy-text">
+            <span className="spinner" />
+            {REGION_STATE[r.state]}
+          </span>
+        )}
       </div>
       <div className="review-tr">{r.translation || <span className="muted">(번역 없음)</span>}</div>
       <div className="review-src">{r.source_text}</div>
@@ -189,11 +180,22 @@ function ReviewPanel({ regions, missing, hover, setHover, pinned, setPinned, nam
         <>
           <div className="review-head">검토 필요 {flagged.length + missing.length}</div>
           {flagged.map(item)}
-          {missing.map((m, i) => (
-            <div key={`m${i}`} className="review-item">
-              <span className="tag tag-warn" title={FLAG_LABEL.locate.help}>
-                위치 확인
-              </span>
+          {missing.map((m) => (
+            <div key={`m${m.id}`} className="review-item">
+              <div className="row gap-sm">
+                <span className="tag tag-warn" title={FLAG_LABEL.locate.help}>
+                  위치 확인
+                </span>
+                <span className="grow" />
+                {onDrawMissing && (
+                  <Button size="sm" kind="plain" icon="bubble" onClick={onDrawMissing} title="그림에서 이 글자를 둘러 그려 넣어요">
+                    그려 넣기
+                  </Button>
+                )}
+                {onDismissMissing && (
+                  <Button size="sm" kind="plain" icon="close" onClick={() => onDismissMissing(m.id)} title="안내 지우기" />
+                )}
+              </div>
               <div className="review-tr">{m.translation}</div>
               <div className="review-src">
                 {m.source_text} <span className="muted">· {m.location_hint}</span>
@@ -213,6 +215,7 @@ export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCa
   const { data } = usePages(jobId);
   const { data: bible } = useBible(data?.job.work_id ?? -1);
   const act = useJobAction();
+  const characters = bible?.data?.characters ?? [];
   const names = useMemo(
     () => new Map((bible?.data?.characters ?? []).map((c) => [c.id, c.name_target || c.name_source])),
     [bible],
@@ -224,6 +227,14 @@ export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCa
   const [hover, setHover] = useState<number | null>(null);
   const [pinned, setPinned] = useState<number | null>(null); // 눌러서 고정한 영역 (마우스를 떼도 상자를 보인다)
   const [onlyFlagged, setOnlyFlagged] = useState(false);
+  // 편집 (M5)
+  const [editing, setEditing] = useState(false);
+  const [tool, setTool] = useState<Tool>("select");
+  const [brushMode, setBrushMode] = useState<BrushMode>("erase");
+  const [brushSize, setBrushSize] = useState(24);
+  const [zoom, setZoom] = useState(1);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [showOriginal, setShowOriginal] = useState(false);
 
   useEffect(() => {
     if (startCanvas !== undefined && pages.length) {
@@ -251,19 +262,31 @@ export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCa
 
   const visible = useMemo(() => pages.filter((p) => !onlyFlagged || p.flags.length > 0), [pages, onlyFlagged]);
   const page = pages[index];
-  useEffect(() => setPinned(null), [index]);
+  useEffect(() => {
+    setPinned(null);
+    setSelected([]);
+  }, [index]);
   const detail = usePage(jobId, page?.canvas_id);
+  const edit = useEdit(jobId, page?.canvas_id ?? -1);
   const flaggedPages = pages.filter((p) => p.flags.length > 0).length;
+  const canEdit = !!detail.data?.translated && data?.job.status !== "cancelled";
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).tagName === "INPUT") return;
+      const t = e.target as HTMLElement;
+      if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT") return;
+      if (editing) {
+        if (e.key === "Escape") return setSelected([]);
+        if (e.key === "v") return setTool("select");
+        if (e.key === "n") return setTool("add");
+        if (e.key === "b") return setTool("brush");
+      }
       if (e.key === "ArrowRight" || e.key === "ArrowDown") setIndex((i) => Math.min(pages.length - 1, i + 1));
       if (e.key === "ArrowLeft" || e.key === "ArrowUp") setIndex((i) => Math.max(0, i - 1));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pages.length]);
+  }, [pages.length, editing]);
 
   useEffect(() => {
     document.querySelector(`[data-rail="${index}"]`)?.scrollIntoView({ block: "nearest" });
@@ -271,9 +294,11 @@ export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCa
 
   if (!data || !page) return <div className="loading" />;
   const job = data.job;
+  const regions = detail.data?.regions ?? [];
+  const inEdit = editing && canEdit && detail.data;
 
   return (
-    <div className={`viewer${panel ? " with-panel" : ""}`}>
+    <div className={`viewer${panel || inEdit ? " with-panel" : ""}`}>
       <nav className="glass rail">
         <div className="rail-head">
           <button type="button" className={`rail-filter${onlyFlagged ? " on" : ""}`} onClick={() => setOnlyFlagged(!onlyFlagged)} disabled={!flaggedPages}>
@@ -284,7 +309,7 @@ export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCa
           const i = pages.indexOf(p);
           return (
             <button key={p.canvas_id} type="button" data-rail={i} className={`rail-item${i === index ? " on" : ""}`} onClick={() => setIndex(i)}>
-              <img src={p.rendered ? translated(jobId, p, 200) : original(p, 200)} alt="" loading="lazy" className={p.rendered ? "" : "dim"} />
+              <img src={shown(p) ? translated(jobId, p, 200) : original(p, 200)} alt="" loading="lazy" className={shown(p) ? "" : "dim"} />
               <span className="rail-num">{i + 1}</span>
               {p.flags.length > 0 && <span className="rail-flag" title={`검토 필요 ${p.flags.length}`} />}
             </button>
@@ -294,7 +319,7 @@ export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCa
 
       <div className="viewer-main">
         <div className="glass viewer-bar">
-          <div className="row gap-sm">
+          <div className="row gap-sm min0">
             <Button size="sm" icon="back" onClick={() => setIndex(Math.max(0, index - 1))} disabled={index === 0} title="이전 쪽" />
             <span className="page-count">
               {index + 1} <span className="muted">/ {pages.length}</span>
@@ -315,23 +340,80 @@ export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCa
                 </Button>
               </>
             )}
-            <Segmented value={mode} options={MODES} onChange={setMode} />
-            <Button size="sm" icon="panel" kind={panel ? "glass" : "plain"} onClick={togglePanel} title="검토 패널" />
+            {!editing && <Segmented value={mode} options={MODES} onChange={setMode} />}
+            <Button
+              size="sm"
+              icon="pencil"
+              kind={editing ? "primary" : "glass"}
+              onClick={() => {
+                setEditing(!editing);
+                setSelected([]);
+                setTool("select");
+              }}
+              disabled={!canEdit && !editing}
+              title={canEdit ? "이 페이지 고치기" : "번역한 페이지만 고칠 수 있어요"}
+            >
+              {editing ? "편집 끝" : "편집"}
+            </Button>
+            {!editing && <Button size="sm" icon="panel" kind={panel ? "glass" : "plain"} onClick={togglePanel} title="검토 패널" />}
           </div>
         </div>
-        <Compare job={job} page={page} regions={detail.data?.regions ?? []} hover={hover ?? pinned} mode={mode} />
+        {inEdit ? (
+          <>
+            <EditTools
+              tool={tool}
+              setTool={setTool}
+              brushMode={brushMode}
+              setBrushMode={setBrushMode}
+              brushSize={brushSize}
+              setBrushSize={setBrushSize}
+              zoom={zoom}
+              setZoom={setZoom}
+              showOriginal={showOriginal}
+              setShowOriginal={setShowOriginal}
+              hasBrush={!!detail.data!.brush}
+              onClearBrush={() => edit.mutate({ path: "/brush", method: "DELETE" })}
+            />
+            <EditStage
+              jobId={jobId}
+              page={page}
+              detail={detail.data!}
+              tool={tool}
+              brushMode={brushMode}
+              brushSize={brushSize}
+              zoom={zoom}
+              setZoom={setZoom}
+              selected={selected}
+              setSelected={setSelected}
+              showOriginal={showOriginal}
+              edit={edit}
+            />
+          </>
+        ) : (
+          <>
+            {editing && !canEdit && <div className="glass pending-note edit-blocked">이 페이지는 번역한 뒤에 고칠 수 있어요.</div>}
+            <Compare job={job} page={page} regions={regions} hover={hover ?? pinned} mode={mode} />
+          </>
+        )}
       </div>
 
-      {panel && (
-        <ReviewPanel
-          regions={detail.data?.regions ?? []}
-          missing={detail.data?.missing ?? []}
-          hover={hover}
-          setHover={setHover}
-          pinned={pinned}
-          setPinned={setPinned}
-          names={names}
-        />
+      {inEdit && selected.length > 0 ? (
+        <Inspector detail={detail.data!} selected={selected} setSelected={setSelected} characters={characters} edit={edit} />
+      ) : (
+        (panel || inEdit) && (
+          <ReviewPanel
+            regions={regions}
+            missing={detail.data?.missing ?? []}
+            hover={hover}
+            setHover={setHover}
+            pinned={pinned}
+            setPinned={inEdit ? (id) => id !== null && setSelected([id]) : setPinned}
+            names={names}
+            editing={!!inEdit}
+            onDrawMissing={inEdit ? () => setTool("add") : undefined}
+            onDismissMissing={inEdit ? (id) => edit.mutate({ path: `/missing/${id}`, method: "DELETE" }) : undefined}
+          />
+        )
       )}
     </div>
   );

@@ -14,6 +14,10 @@
 시험 번역(ADR-0006): 작품 분석이 찾은 새 이야기마다 앞 `spec.pilot`페이지만 먼저 번역하고, 작업을 멈춘다
 (pause_reason=pilot). 승인하면 나머지를 한다. 시험분은 그대로 최종 결과에 쓴다.
 
+결과를 고치면(editing.py) 할 일이 저장소에 남는다: 사람이 그린 영역 읽기 → 화자를 고친 대사 다시 번역 →
+번역이 없는 영역만 번역 → 그 페이지 다시 그리기 → 다시 내보내기. 편집 일꾼은 `next_edit_step`으로 이것만 한다.
+다시 그릴 때 지울 영역과 붓이 그대로면 지난번 지운 자리 조각을 다시 쓰고, 그대로인 대사는 지난번 크기로 그린다.
+
 TODO: 표지·판권 페이지 인식 단계. TODO(M8): 번역과 지우기를 겹쳐 돌리기.
 """
 
@@ -21,6 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import math
 import os
 import re
@@ -36,6 +41,7 @@ from . import ai
 from . import bible as B
 from .ai import (
     FLAG_PARTICLE,
+    FLAG_REDO,
     FLAG_STALE,
     FLAG_UNTRANSLATED,
     PageInput,
@@ -46,13 +52,27 @@ from .ai import (
 )
 from .ai.provider import BadOutput, Provider, Refused
 from .canvas import Canvas
-from .cleaning import CleanResult, Inpaint, RegionToClean, clean
+from .cleaning import Brush, CleanResult, Inpaint, RegionClean, RegionToClean, clean
 from .export import export
 from .importing import Bundle, ImportError_, read_bundle
 from .korean import particle_errors, rename
-from .library import PILOT_PENDING, CanvasRec, Job, JobCanvas, Library, Patch, SceneRec, StaleLine
-from .typesetting import FontBook, Placement, TypesetResult, anchor_ellipse, default_sizes, typeset
-from .vision import DetectedRegion
+from .library import (
+    CANCELLED,
+    DONE,
+    PILOT_PENDING,
+    CanvasRec,
+    Job,
+    JobCanvas,
+    Library,
+    Patch,
+    RegionRec,
+    SceneRec,
+    StaleLine,
+    TranslationRec,
+)
+from .library import Brush as BrushRec
+from .typesetting import Ellipse, FontBook, Placement, TypesetResult, anchor_ellipse, default_sizes, typeset
+from .vision import Box, DetectedRegion, GlyphMask
 
 # 종류별 기본 처리 방식 (product-decisions "텍스트 처리")
 REPLACE_KINDS = {"dialogue", "narration", "aside"}
@@ -89,6 +109,30 @@ class RegionReport:
     ink: tuple | None = None
     stroke: tuple | None = None
     text_bbox: tuple | None = None  # 그린 번역문 전체의 상자
+
+
+@dataclass
+class RegionStyle:
+    """사람이 고친 처리 방식·배치(편집 1·2단계)와 지난번 배치. 다시 그릴 때 쓴다."""
+
+    treatment: str = ""  # 사람이 고른 처리 방식 (replace | annotate | ignore). ''면 자동
+    size: int | None = None  # 사람이 정한 글자 크기
+    role: str = ""  # 사람이 고른 글꼴 역할 (dialogue | shout)
+    box: Box | None = None  # 사람이 정한 글자 상자 (글자는 이 상자에 내접한 타원 안에 넣는다)
+    pinned: int = 0  # 지난번에 그린 크기: 번역문과 배치가 그대로면 그 크기로 똑같이 그린다
+    human_text: bool = False  # 사람이 쓴 번역문: 넘쳐도 더 짧은 번역을 받지 않는다
+    reviewed: bool = False  # 사람이 확인함: 넘쳐도 검토 필요 표시를 붙이지 않는다
+
+    @property
+    def may_shorten(self) -> bool:
+        return not self.pinned and not self.human_text
+
+    @classmethod
+    def of(cls, t: TranslationRec) -> RegionStyle:
+        e = t.edit
+        return cls(e.get("treatment", ""), e.get("size"), e.get("role", ""),
+                   tuple(e["box"]) if e.get("box") else None, t.font_size, bool(e.get("text")),
+                   bool(t.result.translation) and e.get("reviewed") == t.result.translation)
 
 
 @dataclass
@@ -169,21 +213,53 @@ class JobPipeline:
         for i, p in enumerate(pages, 1):
             if not p.canvas.detected:
                 return self._step("detect", i, n, p.canvas, lambda c=p.canvas: self._detect(c))
+        if step := self._recognize_step():
+            return step
         if job.bible_version is None:
             return self._step("analyze", 1, 1, None, self._analyze)
         if step := self._revision(job):
             return step
+        if step := self._redo(job):
+            return step
         pilot = job.pilot == PILOT_PENDING
         todo = [p for p in pages if p.pilot] if pilot else pages
+        need = self.lib.needs_translation(self.job_id)
         for i, p in enumerate(todo, 1):
             if not p.translated:
                 return self._step("translate", i, len(todo), p.canvas, lambda p=p: self._translate(p))
-            if not p.rendered:
-                return self._step("render", i, len(todo), p.canvas, lambda c=p.canvas: self._render(c))
+            if step := self._page_edit(p, i, len(todo), need):
+                return step
         if pilot:  # 시험분을 다 그렸다: 확인을 기다린다
             return self._step("pilot", len(todo), len(todo), None, lambda: self.lib.pause(self.job_id, "pilot"))
         if not job.exported:
             return self._step("export", 1, 1, None, self._export)
+        return None
+
+    def next_edit_step(self) -> Step | None:
+        """결과를 고친 뒤 할 일만 (편집 일꾼, jobs.EditWorker): 그려 넣은 영역 읽기, 화자를 고친 대사 다시 번역,
+        번역이 없는 영역만 번역, 다시 그리기, 끝난 작업이면 다시 내보내기. 페이지 번역과 작품 분석은 하지 않는다."""
+        job = self.lib.job(self.job_id)
+        if job.status == CANCELLED or job.bible_version is None:
+            return None
+        if step := self._recognize_step():
+            return step
+        if step := self._redo(job):
+            return step
+        pages = [p for p in self.lib.job_canvases(self.job_id) if p.translated]
+        need = self.lib.needs_translation(self.job_id)
+        for i, p in enumerate(pages, 1):
+            if step := self._page_edit(p, i, len(pages), need):
+                return step
+        if job.status == DONE and not job.exported:
+            return self._step("export", 1, 1, None, self._export)
+        return None
+
+    def _page_edit(self, p: JobCanvas, i: int, n: int, need: dict[int, list[int]]) -> Step | None:
+        """번역한 페이지에 남은 일: 번역이 없는 영역만 번역, 다시 그리기."""
+        if ids := need.get(p.canvas.id):
+            return self._step("translate", i, n, p.canvas, lambda: self._translate_regions(p, ids))
+        if not p.rendered:
+            return self._step("render", i, n, p.canvas, lambda: self._render(p.canvas))
         return None
 
     def _step(self, stage: str, i: int, n: int, c: CanvasRec | None, fn: Callable[[], None], label: str = "") -> Step:
@@ -227,6 +303,19 @@ class JobPipeline:
         canvas, img, sha = self._load(c)
         regions = self.vision(self.rec.source_lang).find_text(img)
         self.lib.save_detection(c.id, sha, canvas.size, regions)
+
+    def _recognize_step(self) -> Step | None:
+        """사람이 그려 넣은 영역의 글자를 읽는다 (글자 상자, 원문, 글자 마스크)."""
+        pending = self.lib.pending_regions(self.rec.id)
+        if not pending:
+            return None
+        r = pending[0]
+        c = self.lib.canvas(r.canvas_id)
+        return self._step("detect", 1, len(pending), c, lambda: self._recognize(r, c))
+
+    def _recognize(self, r: RegionRec, c: CanvasRec) -> None:
+        _, img, _ = self._load(c)
+        self.lib.save_recognized(r.id, self.vision(self.rec.source_lang).read_region(img, r.box))
 
     def _analyze(self) -> None:
         job = self.lib.job(self.job_id)
@@ -332,23 +421,53 @@ class JobPipeline:
         c = p.canvas
         job = self.lib.job(self.job_id)
         _, img, _ = self._load(c)
-        regs = self.lib.regions(c.id)
-        size = hint_size(img.shape)
-        ris = [RegionInput(r.tag, r.box, r.kind_hint, r.ocr_text, capacity(anchor_ellipse(r.box, r.bubble_box), size))
-               for r in regs]
+        regs = [r for r in self.lib.regions(c.id) if not r.pending]
         bible = B.normalize(self.lib.bible(job))
         result = self.tr.translate_page(
-            PageInput(c.idx + 1, img, ris), B.for_story(bible, p.story),
+            PageInput(c.idx + 1, img, self._inputs(regs, img)), B.for_story(bible, p.story),
             self.lib.previous_lines(self.job_id, c.idx, p.story),
         )
-        if job.spec.target == "ko":
-            names = B.names(bible)
-            for r in result.regions.values():
-                if r.translation and particle_errors(r.translation, names):
-                    r.flags.append(FLAG_PARTICLE)
+        self._check_particles(job, bible, result.regions.values())
         by_tag = {r.tag: r.id for r in regs}
         self.lib.save_translation(self.job_id, c.id, {by_tag[t]: r for t, r in result.regions.items()},
                                   result.missing, job.bible_version)
+
+    @staticmethod
+    def _inputs(regs: list[RegionRec], img: np.ndarray) -> list[RegionInput]:
+        size = hint_size(img.shape)
+        return [RegionInput(r.tag, r.box, r.kind_hint, r.ocr_text, capacity(anchor_ellipse(r.box, r.bubble_box), size))
+                for r in regs]
+
+    @staticmethod
+    def _check_particles(job: Job, bible: dict, results) -> None:
+        if job.spec.target == "ko":
+            names = B.names(bible)
+            for r in results:
+                if r.translation and particle_errors(r.translation, names):
+                    r.flags.append(FLAG_PARTICLE)
+
+    def _translate_regions(self, p: JobCanvas, region_ids: list[int]) -> None:
+        """번역한 페이지에서 영역 몇 개만 번역한다 (사람이 그려 넣거나 합친 영역, 다시 번역). 같은 페이지의 다른
+        대사 번역을 함께 보내 흐름을 맞추고, 결과는 그 영역에만 쓴다."""
+        c = p.canvas
+        job = self.lib.job(self.job_id)
+        _, img, _ = self._load(c)
+        regs = [r for r in self.lib.regions(c.id) if not r.pending]
+        trs = self.lib.translations(self.job_id, c.id)
+        only = {r.tag for r in regs if r.id in region_ids}
+        context = [f"#{r.tag} {t.result.speaker or '?'}: {t.result.source_text} → {' '.join(t.result.translation.split())}"
+                   for r in regs if r.tag not in only and (t := trs.get(r.id)) and t.result.translation]
+        bible = B.normalize(self.lib.bible(job))
+        result = self.tr.translate_page(
+            PageInput(c.idx + 1, img, self._inputs(regs, img)), B.for_story(bible, p.story),
+            self.lib.previous_lines(self.job_id, c.idx, p.story), only=only, context=context,
+        )
+        self._check_particles(job, bible, result.regions.values())
+        by_tag = {r.tag: r.id for r in regs}
+        got = {by_tag[t]: r for t, r in result.regions.items() if t in only}
+        self.lib.save_region_results(self.job_id, c.id, got, job.bible_version)
+        read = [r.ocr_text for r in regs if r.tag in only] + [r.source_text for r in got.values() if r.is_text]
+        self.lib.resolve_missing(self.job_id, c.id, read)
 
     # ---------- 설정집을 고친 뒤 ----------
     def _revision(self, job: Job) -> Step | None:
@@ -392,17 +511,68 @@ class JobPipeline:
         changed = self.lib.save_revision(job.id, updates, job.bible_version)
         self.note(f"설정집 반영: 대사 {len(batch)}개 가운데 {changed}개가 바뀌었습니다.")
 
+    # ---------- 화자를 고친 뒤 ----------
+    def _redo(self, job: Job) -> Step | None:
+        """사람이 화자(·상대)를 고친 대사를 다시 번역한다 (이미지 없이, 같은 이야기끼리 묶어서)."""
+        lines = self.lib.redo_lines(job.id)
+        if not lines:
+            return None
+        story = lines[0][0].story
+        batch = [x for x in lines if x[0].story == story][:REVISE_BATCH]
+        return self._step("revise", len(batch), len(lines), None, lambda: self._redo_lines(job, batch, story),
+                          label=f"{len(lines)}")
+
+    def _redo_lines(self, job: Job, batch: list[tuple[StaleLine, dict]], story: str) -> None:
+        cur = B.normalize(self.lib.bible(job))
+
+        def name(cid: str) -> str:
+            c = B.character(cur, cid) if cid else None
+            return (c["name_target"] or c["name_source"] or cid) if c else (cid or "unknown")
+
+        items, edits = [], []
+        for k, (line, why) in enumerate(batch, 1):
+            r = line.result
+            items.append(ReviseItem(k, line.page, r.speaker, r.addressee, r.source_text, r.translation))
+            edits.append(f"#{k}: the speaker was corrected to {name(r.speaker)} (the current translation was written as "
+                         f"if {name(why.get('was', ''))} said it). Re-translate it in {name(r.speaker)}'s voice, with "
+                         f"{name(r.speaker)}'s speech level and form of address toward {name(r.addressee)}.")
+        got = self.tr.revise(items, B.for_story(cur, story), edits)
+        names = B.names(cur)
+        updates = {}
+        for k, (line, _) in enumerate(batch, 1):
+            r = line.result
+            flags = [f for f in r.flags if f not in (FLAG_REDO, FLAG_PARTICLE)]
+            if k in got:
+                text, memo = got[k][0], got[k][1] or r.memo
+            else:  # 거절되거나 빠짐: 옛 번역문을 두고 표시 (다시 보내지는 않는다)
+                text, memo = r.translation, r.memo
+                flags.append(FLAG_REDO)
+            if job.spec.target == "ko" and particle_errors(text, names):
+                flags.append(FLAG_PARTICLE)
+            updates[line.region_id] = (text, memo, flags)
+        changed = self.lib.save_revision(job.id, updates, job.bible_version, clear_redo=True)
+        self.note(f"화자 반영: 대사 {len(batch)}개 가운데 {changed}개가 바뀌었습니다.")
+
+    # ---------- 그리기 ----------
     def _render(self, c: CanvasRec) -> None:
         job = self.lib.job(self.job_id)
         canvas, img, _ = self._load(c)
         trs = self.lib.translations(self.job_id, c.id)
         regs = [r for r in self.lib.regions(c.id) if r.id in trs]
         page = PageInput(c.idx + 1, img, [RegionInput(r.tag, r.box, r.kind_hint, r.ocr_text, 0) for r in regs])
-        # 다시 그릴 때(설정집을 고친 뒤) 그대로인 대사는 더 짧은 번역을 다시 받지 않는다: 해당 대사만 바뀌게
-        laid_out = {r.tag for r in regs if trs[r.id].font_size > 0}
+        results = {r.tag: trs[r.id].result for r in regs}
+        # 다시 그릴 때(설정집이나 결과를 고친 뒤) 그대로인 대사는 지난번 크기로 그리고 더 짧은 번역을 다시 받지
+        # 않는다: 고친 대사만 바뀌게
+        styles = {r.tag: RegionStyle.of(trs[r.id]) for r in regs}
+        b = self.lib.brush(c.id)
+        brush = Brush(b.x, b.y, self.lib.brush_mask(b)) if b else None
+        replaced = [r for r in regs if treatment_of(results[r.tag], job.spec.target, styles[r.tag].treatment) == "replace"]
+        key = clean_key(replaced, b)
+        jc = self.lib.job_canvas(self.job_id, c.id)
+        reuse = self._reuse(jc, img, [trs[r.id] for r in replaced]) if jc.clean_key == key else None
         outcome, reports = render_page(
-            canvas, img, [self.lib.detected(r) for r in regs], page, {r.tag: trs[r.id].result for r in regs},
-            job.spec.target, self.fonts, self.tr, self.inpaint, may_shorten=lambda tag: tag not in laid_out,
+            canvas, img, [self.lib.detected(r) for r in regs], page, results, job.spec.target, self.fonts, self.tr,
+            self.inpaint, styles, brush, reuse,
         )
         staged = []
         if outcome.cleaned is not None:
@@ -423,7 +593,24 @@ class JobPipeline:
             }
             for rep in reports
         }
-        self.lib.save_render(self.job_id, c.id, staged, self._patch(outcome), updates)
+        self.lib.save_render(self.job_id, c.id, staged, self._patch(outcome), updates, key)
+
+    def _reuse(self, jc: JobCanvas, img: np.ndarray, rows: list[TranslationRec]) -> CleanResult | None:
+        """지울 영역과 붓이 지난번과 같으면 지난번 지운 결과(조각)를 다시 쓴다 — 지우기(LaMa)를 다시 하지 않고
+        식자만 다시. 영역마다 잉크·테두리색은 번역 기록에 있다."""
+        if any(not t.clean_method for t in rows):
+            return None
+        image = img.copy()
+        extra = []
+        if jc.patch:
+            rgba = np.array(Image.open(io.BytesIO(self.lib.read_file(jc.patch.file))).convert("RGBA"))
+            h, w = rgba.shape[:2]
+            a = rgba[..., 3] > 0
+            image[jc.patch.y : jc.patch.y + h, jc.patch.x : jc.patch.x + w][a] = rgba[..., :3][a]
+            extra.append(GlyphMask(jc.patch.x, jc.patch.y, a))
+        empty = GlyphMask(0, 0, np.zeros((0, 0), bool))
+        return CleanResult(image, [RegionClean(empty, t.clean_method, t.ink or (0, 0, 0), t.stroke) for t in rows],
+                           extra)
 
     def _patch(self, outcome: PageOutcome) -> Patch | None:
         """지운 자리 조각을 번역 기록으로 남긴다 (나중에 지우기를 다시 하지 않고 식자만 고칠 수 있게)."""
@@ -489,6 +676,46 @@ def _treatment(r: RegionResult, target: str) -> str:
     return "replace" if r.kind in REPLACE_KINDS else "annotate" if r.kind in ANNOTATE_KINDS else "replace"
 
 
+def treatment_of(r: RegionResult, target: str, chosen: str = "") -> str:
+    """처리 방식: 사람이 고른 것(chosen)이 먼저다. 번역문이 없으면 교체·주석을 골랐어도 원문을 둔다."""
+    if chosen == "ignore":
+        return "ignore"
+    if chosen in ("replace", "annotate"):
+        return chosen if r.translation else "keep"
+    return _treatment(r, target)
+
+
+def clean_key(replaced: list[RegionRec], brush: BrushRec | None) -> str:
+    """지우기의 입력: 지울 영역(꼬리표, 글자 마스크, 상자)과 붓. 같으면 지운 결과도 같다."""
+    data = [[r.tag, r.glyph_file, list(r.box)] for r in replaced] + [[brush.file, brush.x, brush.y] if brush else None]
+    return hashlib.sha1(json.dumps(data).encode()).hexdigest()
+
+
+def note_ellipse(box: Box, image_shape) -> Ellipse:
+    """주석 자리: 원문 아래 (TODO(M6): 빈 쪽 고르기)."""
+    min_size = default_sizes(image_shape)[1]
+    x0, _, x1, y1 = box
+    w = max(x1 - x0, min_size * 6)
+    return ((x0 + x1) / 2, y1 + min_size, w / 2, min_size * 1.6)
+
+
+def placement(treatment: str, box: Box, bubble_box: Box | None, chosen: Box | None, image_shape) -> Ellipse | None:
+    """번역문을 넣을 타원. 사람이 정한 상자가 있으면 거기에 내접한 타원."""
+    if chosen:
+        x0, y0, x1, y1 = chosen
+        return ((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2)
+    if treatment == "replace":
+        return anchor_ellipse(box, bubble_box)
+    if treatment == "annotate":
+        return note_ellipse(box, image_shape)
+    return None
+
+
+def ellipse_box(e: Ellipse) -> list[float]:
+    cx, cy, rx, ry = e
+    return [round(cx - rx, 1), round(cy - ry, 1), round(cx + rx, 1), round(cy + ry, 1)]
+
+
 def render_page(
     c: Canvas,
     img: np.ndarray,
@@ -499,16 +726,22 @@ def render_page(
     fonts: Callable[[], FontBook],
     tr: Translator,
     inpaint: Inpaint | None = None,
-    may_shorten: Callable[[int], bool] = lambda _: True,
+    styles: dict[int, RegionStyle] | None = None,
+    brush: Brush | None = None,
+    reuse: CleanResult | None = None,
 ) -> tuple[PageOutcome, list[RegionReport]]:
     """지우기 → 식자(넘치면 짧게 다시) → 주석. img는 바꾸지 않는다.
-    may_shorten(영역 번호): 넘칠 때 AI에게 더 짧은 번역을 받아도 되는가 (아니면 바로 넘치게 그리고 표시)."""
+
+    styles: 영역 번호 → 사람이 고친 처리 방식·배치와 지난번 크기. brush: 마스크 붓.
+    reuse: 지난번 지운 결과 (지울 영역과 붓이 그대로일 때. 영역 순서는 교체할 영역의 페이지 순서)."""
+    styles = styles or {}
+    plain = RegionStyle()
     reports: dict[int, RegionReport] = {}
     replace: list[tuple[RegionInput, DetectedRegion, RegionResult]] = []
     annotate: list[tuple[RegionInput, DetectedRegion, RegionResult]] = []
     for ri, det in zip(page.regions, regions, strict=True):
         res = results[ri.id]
-        t = _treatment(res, target)
+        t = treatment_of(res, target, styles.get(ri.id, plain).treatment)
         reports[ri.id] = RegionReport(
             ri.id, c.name, list(ri.box), ri.ocr_text, t, res.source_text, res.translation, res.kind, res.tone,
             res.speaker, res.addressee, res.memo, flags=[f for f in res.flags if f != FLAG_OVERFLOW],
@@ -517,47 +750,52 @@ def render_page(
             replace.append((ri, det, res))
         elif t == "annotate":
             annotate.append((ri, det, res))
-    if not replace and not annotate:
+    if not replace and not annotate and brush is None:
         return PageOutcome(c.name, img, img, None, []), list(reports.values())
 
-    book = fonts()
-    cleaned = clean(img, [RegionToClean(det.box, det.glyph) for _, det, _ in replace], inpaint)
-    max_size, min_size = default_sizes(img.shape)
-    placements = []
-    for (ri, det, res), rc in zip(replace, cleaned.regions, strict=True):
-        rep = reports[ri.id]
-        rep.clean_method, rep.ink, rep.stroke = rc.method, rc.ink, rc.stroke
-        role = "shout" if res.tone == "shout" else "dialogue"
-        placements.append(Placement(ri.id, res.translation, anchor_ellipse(det.box, det.bubble_box), rc.ink, rc.stroke, role))
-
+    cleaned = reuse or clean(img, [RegionToClean(det.box, det.glyph) for _, det, _ in replace], inpaint, brush)
+    image = cleaned.image
     typesets: list[TypesetResult] = []
-    first = typeset(cleaned.image, placements, book, (max_size, min_size))
-    typesets.append(first)
-    image = first.image
-    if first.overflow:
-        # 넘치면: 더 짧은 번역을 받아 다시 → 그래도 넘치면 테두리를 둘러 넘치게 그리고 검토 필요 표시
-        over = [p for p in placements if p.region_id in first.overflow]
-        shorter = tr.shorten([(p.region_id, p.text, capacity(p.ellipse, min_size)) for p in over
-                              if may_shorten(p.region_id)])
-        for p in over:
-            if p.region_id in shorter:
-                p.text = shorter[p.region_id]
-                reports[p.region_id].translation = p.text
-        again = typeset(image, over, book, (max_size, min_size), force=True)
-        typesets.append(again)
-        image = again.image
-        for pl in again.placed:
-            if pl.overflow:
-                reports[pl.region_id].flags.append(FLAG_OVERFLOW)
+    max_size, min_size = default_sizes(img.shape)
+    if replace:
+        book = fonts()
+        placements = []
+        for (ri, det, res), rc in zip(replace, cleaned.regions, strict=True):
+            st = styles.get(ri.id, plain)
+            rep = reports[ri.id]
+            rep.clean_method, rep.ink, rep.stroke = rc.method, rc.ink, rc.stroke
+            role = st.role or ("shout" if res.tone == "shout" else "dialogue")
+            placements.append(Placement(ri.id, res.translation, placement("replace", det.box, det.bubble_box, st.box,
+                                                                          img.shape),
+                                        rc.ink, rc.stroke, role, st.size or st.pinned or None, page_size=not st.size))
+        first = typeset(image, placements, book, (max_size, min_size))
+        typesets.append(first)
+        image = first.image
+        if first.overflow:
+            # 넘치면: 더 짧은 번역을 받아 다시 → 그래도 넘치면 테두리를 둘러 넘치게 그리고 검토 필요 표시
+            over = [p for p in placements if p.region_id in first.overflow]
+            shorter = tr.shorten([(p.region_id, p.text, capacity(p.ellipse, min_size)) for p in over
+                                  if styles.get(p.region_id, plain).may_shorten])
+            for p in over:
+                if p.region_id in shorter:
+                    p.text = shorter[p.region_id]
+                    reports[p.region_id].translation = p.text
+            again = typeset(image, over, book, (max_size, min_size), force=True)
+            typesets.append(again)
+            image = again.image
+            for pl in again.placed:
+                if pl.overflow and not styles.get(pl.region_id, plain).reviewed:
+                    reports[pl.region_id].flags.append(FLAG_OVERFLOW)
 
     if annotate:
-        # 효과음·배경 글자 주석: 원문은 두고, 옆에 작은 글씨와 흰 테두리로 (TODO(M6): 빈 쪽 고르기)
+        # 효과음·배경 글자 주석: 원문은 두고, 옆에 작은 글씨와 흰 테두리로
+        book = fonts()
         notes = []
         for ri, det, res in annotate:
-            x0, _, x1, y1 = det.box
-            w = max(x1 - x0, min_size * 6)
-            notes.append(Placement(ri.id, res.translation, ((x0 + x1) / 2, y1 + min_size, w / 2, min_size * 1.6),
-                                   (0, 0, 0), (255, 255, 255), "annotation"))
+            st = styles.get(ri.id, plain)
+            notes.append(Placement(ri.id, res.translation, placement("annotate", det.box, None, st.box, img.shape),
+                                   (0, 0, 0), (255, 255, 255), st.role or "annotation", st.size or st.pinned or None,
+                                   page_size=not st.size))
         ann = typeset(image, notes, book, (round(min_size * 1.2), min_size), force=True)
         typesets.append(ann)
         image = ann.image

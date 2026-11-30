@@ -37,7 +37,7 @@ from .ai.provider import Completion
 from .importing import read_bundle
 from .vision import Box, DetectedRegion, GlyphMask
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # 번역 작업 상태
 QUEUED = "queued"  # 대기열에서 차례를 기다림
@@ -198,6 +198,19 @@ CREATE TABLE scene (                                                     -- 설�
 CREATE INDEX scene_work ON scene(work_id);
 CREATE INDEX job_canvas_canvas ON job_canvas(canvas_id);
 """,
+    2: """
+ALTER TABLE region ADD COLUMN origin TEXT NOT NULL DEFAULT 'detect';     -- detect | user (사람이 그려 넣음·합침)
+ALTER TABLE region ADD COLUMN pending INTEGER NOT NULL DEFAULT 0;        -- 사람이 그린 영역: 아직 글자를 읽지 않음
+ALTER TABLE region ADD COLUMN removed INTEGER NOT NULL DEFAULT 0;        -- 사람이 지움 (꼬리표 번호는 다시 쓰지 않는다)
+ALTER TABLE canvas ADD COLUMN brush_file TEXT;                           -- 마스크 붓 (L: 255 지울 곳, 128 남길 곳)
+ALTER TABLE canvas ADD COLUMN brush_x INTEGER;
+ALTER TABLE canvas ADD COLUMN brush_y INTEGER;
+ALTER TABLE translation ADD COLUMN edit TEXT NOT NULL DEFAULT '{}';      -- 사람이 고친 처리 방식·배치 (editing.py)
+ALTER TABLE translation ADD COLUMN redo TEXT NOT NULL DEFAULT '';        -- 다시 번역할 까닭: '' | {"kind": speaker|translate}
+ALTER TABLE job_canvas ADD COLUMN clean_key TEXT;                        -- 지운 자리 조각을 만든 입력 (같으면 다시 지우지 않는다)
+ALTER TABLE job_canvas ADD COLUMN rendered_v INTEGER NOT NULL DEFAULT 0; -- 그릴 때마다 1씩 (화면의 이미지 새로 고침)
+UPDATE job_canvas SET rendered_v=1 WHERE rendered_at IS NOT NULL;
+""",
 }
 
 
@@ -276,6 +289,17 @@ class RegionRec:
     ocr_text: str
     glyph_file: str | None
     glyph_xy: tuple[int, int] | None
+    origin: str = "detect"  # detect | user
+    pending: bool = False  # 사람이 그렸고 아직 읽지 않음
+
+
+@dataclass(frozen=True)
+class Brush:
+    """마스크 붓 자국 (캔버스 하나, crop과 위치). 값: 255 지울 곳, 128 남길 곳, 0 칠하지 않음."""
+
+    file: str
+    x: int
+    y: int
 
 
 @dataclass(frozen=True)
@@ -294,6 +318,8 @@ class JobCanvas:
     patch: Patch | None
     story: str = ""
     pilot: bool = False
+    clean_key: str | None = None
+    version: int = 0  # 그린 횟수 (0: 아직 한 번도 그리지 않음)
 
 
 @dataclass(frozen=True)
@@ -355,6 +381,8 @@ class TranslationRec:
     stroke: tuple | None
     font_size: int
     text_bbox: tuple | None
+    edit: dict = field(default_factory=dict)  # 사람이 고친 것 (editing.py)
+    redo: dict = field(default_factory=dict)  # 다시 번역할 까닭 {"kind": speaker|translate, ...}
 
 
 def _j(v) -> str | None:
@@ -513,14 +541,7 @@ class Library:
 
     # ---------- 감지 (묶음 단위: 번역 언어가 달라도 같이 쓴다) ----------
     def save_detection(self, canvas_id: int, sha256: str, size: tuple[int, int], regions: list[DetectedRegion]):
-        glyphs = []
-        for r in regions:
-            if r.glyph is None:
-                glyphs.append(None)
-                continue
-            buf = io.BytesIO()
-            Image.fromarray(r.glyph.mask.astype(np.uint8) * 255).convert("1").save(buf, "PNG", optimize=True)
-            glyphs.append((self.put_file(buf.getvalue(), ".png"), r.glyph.x, r.glyph.y))
+        glyphs = [self._glyph_file(r.glyph) for r in regions]
         with self._tx() as db:
             db.execute("DELETE FROM region WHERE canvas_id=?", (canvas_id,))
             for tag, (r, g) in enumerate(zip(regions, glyphs, strict=True), 1):
@@ -533,12 +554,82 @@ class Library:
                        (sha256, size[0], size[1], time.time(), canvas_id))
 
     def regions(self, canvas_id: int) -> list[RegionRec]:
-        return [
-            RegionRec(r["id"], r["canvas_id"], r["tag"], _tuple(r["box"]), r["kind_hint"], r["score"],
-                      _tuple(r["bubble_box"]), r["ocr_text"], r["glyph_file"],
-                      (r["glyph_x"], r["glyph_y"]) if r["glyph_file"] else None)
-            for r in self._all("SELECT * FROM region WHERE canvas_id=? ORDER BY tag", (canvas_id,))
-        ]
+        """페이지의 텍스트 영역 (사람이 지운 것은 빼고). 사람이 그렸고 아직 읽지 않은 영역은 pending."""
+        return [_region(r) for r in self._all("SELECT * FROM region WHERE canvas_id=? AND removed=0 ORDER BY tag",
+                                              (canvas_id,))]
+
+    def region(self, region_id: int) -> RegionRec:
+        if (r := self._one("SELECT * FROM region WHERE id=?", (region_id,))) is None:
+            raise KeyError(f"no region #{region_id}")
+        return _region(r)
+
+    # ---------- 영역 고치기 (편집 3단계, 묶음 단위: 번역 언어가 달라도 같이 쓴다) ----------
+    def add_region(self, canvas_id: int, area: Box) -> RegionRec:
+        """사람이 그린 영역. 글자를 읽기 전(pending)이라 상자는 그린 상자 그대로다."""
+        with self._tx() as db:
+            tag = db.execute("SELECT COALESCE(MAX(tag), 0) + 1 FROM region WHERE canvas_id=?", (canvas_id,)).fetchone()[0]
+            rid = db.execute(
+                "INSERT INTO region(canvas_id, tag, box, kind_hint, score, bubble_box, ocr_text, origin, pending) "
+                "VALUES (?,?,?,?,?,?,?,?,1)",
+                (canvas_id, tag, _j(area), "bubble_text", 1.0, _j(area), "", "user")).lastrowid
+        return self.region(rid)
+
+    def insert_region(self, canvas_id: int, r: DetectedRegion) -> RegionRec:
+        """사람이 만든 다 읽은 영역 (합치기)."""
+        glyph = self._glyph_file(r.glyph)
+        with self._tx() as db:
+            tag = db.execute("SELECT COALESCE(MAX(tag), 0) + 1 FROM region WHERE canvas_id=?", (canvas_id,)).fetchone()[0]
+            rid = db.execute(
+                "INSERT INTO region(canvas_id, tag, box, kind_hint, score, bubble_box, ocr_text, glyph_file, glyph_x, "
+                "glyph_y, origin) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (canvas_id, tag, _j(r.box), r.kind_hint, r.score, _j(r.bubble_box), r.ocr_text,
+                 *(glyph or (None, None, None)), "user")).lastrowid
+        return self.region(rid)
+
+    def pending_regions(self, bundle_id: int) -> list[RegionRec]:
+        return [_region(r) for r in self._all(
+            "SELECT r.* FROM region r JOIN canvas c ON c.id=r.canvas_id WHERE c.bundle_id=? AND r.pending=1 "
+            "AND r.removed=0 ORDER BY c.idx, r.tag", (bundle_id,))]
+
+    def save_recognized(self, region_id: int, r: DetectedRegion) -> None:
+        """사람이 그린 영역을 읽은 결과: 글자 상자, 말풍선(그린 상자), 원문, 글자 마스크."""
+        glyph = self._glyph_file(r.glyph)
+        with self._tx() as db:
+            db.execute("UPDATE region SET box=?, kind_hint=?, bubble_box=?, ocr_text=?, glyph_file=?, glyph_x=?, "
+                       "glyph_y=?, pending=0 WHERE id=?",
+                       (_j(r.box), r.kind_hint, _j(r.bubble_box), r.ocr_text, *(glyph or (None, None, None)),
+                        region_id))
+
+    def remove_regions(self, region_ids: list[int]) -> None:
+        """지운 영역은 모든 번역 작업에서 빠진다(번역 기록도 지운다). 꼬리표 번호는 남겨 다시 쓰지 않는다."""
+        with self._tx() as db:
+            db.executemany("UPDATE region SET removed=1 WHERE id=?", [(i,) for i in region_ids])
+            db.executemany("DELETE FROM translation WHERE region_id=?", [(i,) for i in region_ids])
+
+    def brush(self, canvas_id: int) -> Brush | None:
+        r = self._one("SELECT brush_file, brush_x, brush_y FROM canvas WHERE id=?", (canvas_id,))
+        return Brush(r["brush_file"], r["brush_x"], r["brush_y"]) if r and r["brush_file"] else None
+
+    def set_brush(self, canvas_id: int, x: int, y: int, mask: np.ndarray | None) -> Brush | None:
+        """mask: uint8 crop (255 지울 곳, 128 남길 곳) 또는 None(붓 자국 모두 지움)."""
+        key = None
+        if mask is not None:
+            buf = io.BytesIO()
+            Image.fromarray(mask.astype(np.uint8), "L").save(buf, "PNG", optimize=True)
+            key = self.put_file(buf.getvalue(), ".png")
+        self._update("UPDATE canvas SET brush_file=?, brush_x=?, brush_y=? WHERE id=?",
+                     (key, x if key else None, y if key else None, canvas_id))
+        return self.brush(canvas_id)
+
+    def brush_mask(self, b: Brush) -> np.ndarray:
+        return np.array(Image.open(io.BytesIO(self.read_file(b.file))).convert("L"))
+
+    def _glyph_file(self, g: GlyphMask | None) -> tuple[str, int, int] | None:
+        if g is None:
+            return None
+        buf = io.BytesIO()
+        Image.fromarray(g.mask.astype(np.uint8) * 255).convert("1").save(buf, "PNG", optimize=True)
+        return self.put_file(buf.getvalue(), ".png"), g.x, g.y
 
     def detected(self, r: RegionRec) -> DetectedRegion:
         """저장한 영역을 지우기·식자가 쓰는 모양으로 (글자 마스크 포함)."""
@@ -694,14 +785,21 @@ class Library:
     def job_canvases(self, job_id: int) -> list[JobCanvas]:
         rows = self._all(
             "SELECT c.*, jc.translated_at, jc.rendered_at, jc.staged, jc.patch_file, jc.patch_x, jc.patch_y, "
-            "jc.story, jc.pilot FROM job_canvas jc JOIN canvas c ON c.id=jc.canvas_id WHERE jc.job_id=? ORDER BY c.idx",
+            "jc.story, jc.pilot, jc.clean_key, jc.rendered_v FROM job_canvas jc JOIN canvas c ON c.id=jc.canvas_id "
+            "WHERE jc.job_id=? ORDER BY c.idx",
             (job_id,))
         return [
             JobCanvas(_canvas(r), r["translated_at"] is not None, r["rendered_at"] is not None,
                       json.loads(r["staged"]), Patch(r["patch_file"], r["patch_x"], r["patch_y"]) if r["patch_file"] else None,
-                      r["story"], bool(r["pilot"]))
+                      r["story"], bool(r["pilot"]), r["clean_key"], r["rendered_v"])
             for r in rows
         ]
+
+    def job_canvas(self, job_id: int, canvas_id: int) -> JobCanvas:
+        jc = next((p for p in self.job_canvases(job_id) if p.canvas.id == canvas_id), None)
+        if jc is None:
+            raise KeyError(f"no canvas #{canvas_id} in job #{job_id}")
+        return jc
 
     def save_bible(self, job_id: int, data: dict, note: str = "") -> int:
         job = self.job(job_id)
@@ -810,9 +908,10 @@ class Library:
             db.executemany("UPDATE translation SET bible_version=? WHERE job_id=? AND region_id=?",
                            [(version, job_id, rid) for rid in region_ids])
 
-    def save_revision(self, job_id: int, updates: dict[int, tuple[str, str, list[str]]], version: int) -> int:
+    def save_revision(self, job_id: int, updates: dict[int, tuple[str, str, list[str]]], version: int,
+                      clear_redo: bool = False) -> int:
         """다시 번역한 대사: 영역 id → (번역문, 메모, 검토 필요 표시). 번역문이 바뀐 페이지는 다시 그리고,
-        다시 내보낸다. 반환: 번역문이 바뀐 대사 수."""
+        다시 내보낸다. clear_redo: 사람이 고친 것(화자) 때문에 다시 번역한 대사. 반환: 번역문이 바뀐 대사 수."""
         changed = 0
         with self._tx() as db:
             pages = set()
@@ -827,8 +926,9 @@ class Library:
                     pages.add(r["canvas_id"])
                 # font_size=0: 새로 배치할 글 (다시 그릴 때 넘치면 더 짧은 번역을 받아도 되는 것은 이것뿐)
                 db.execute("UPDATE translation SET text=?, memo=?, flags=?, bible_version=?, "
-                           "font_size=CASE WHEN ? THEN 0 ELSE font_size END WHERE job_id=? AND region_id=?",
-                           (text, memo, json.dumps(flags), version, fresh, job_id, rid))
+                           "font_size=CASE WHEN ? THEN 0 ELSE font_size END, redo=CASE WHEN ? THEN '' ELSE redo END "
+                           "WHERE job_id=? AND region_id=?",
+                           (text, memo, json.dumps(flags), version, fresh, clear_redo, job_id, rid))
             db.executemany("UPDATE job_canvas SET rendered_at=NULL WHERE job_id=? AND canvas_id=?",
                            [(job_id, cid) for cid in pages])
             if pages:
@@ -838,6 +938,97 @@ class Library:
     def unrender(self, job_id: int, canvas_id: int) -> None:
         """다 그린 페이지 파일을 잃었을 때: 그 페이지를 다시 그리게 한다."""
         self._update("UPDATE job_canvas SET rendered_at=NULL WHERE job_id=? AND canvas_id=?", (job_id, canvas_id))
+
+    def dirty(self, job_id: int, canvas_id: int) -> None:
+        """결과를 고쳤다: 그 페이지를 다시 그리고 다시 내보낸다."""
+        with self._tx() as db:
+            db.execute("UPDATE job_canvas SET rendered_at=NULL WHERE job_id=? AND canvas_id=?", (job_id, canvas_id))
+            db.execute("UPDATE job SET exported_at=NULL, updated_at=? WHERE id=?", (time.time(), job_id))
+
+    def reopen(self, job_id: int) -> bool:
+        """끝난 작업을 고쳤는데 지금 여기서 다시 할 수 없을 때(한도, 다른 실행기): 대기열로 돌린다."""
+        return self._set(job_id, (DONE,), status=QUEUED)
+
+    # ---------- 결과 고치기 (편집 1·2단계) ----------
+    def translation(self, job_id: int, region_id: int) -> TranslationRec | None:
+        r = self._one("SELECT t.*, r.tag FROM translation t JOIN region r ON r.id=t.region_id "
+                      "WHERE t.job_id=? AND t.region_id=?", (job_id, region_id))
+        return _translation(r) if r else None
+
+    def update_line(self, job_id: int, region_id: int, **cols) -> None:
+        """사람이 고친 대사: text, speaker, addressee, flags, edit, redo, font_size, treatment 가운데."""
+        allowed = {"text", "speaker", "addressee", "flags", "edit", "redo", "font_size", "treatment"}
+        if not cols or set(cols) - allowed:
+            raise ValueError(f"bad columns {sorted(cols)}")
+        vals = [json.dumps(v, ensure_ascii=False) if k in ("flags", "edit") else
+                (json.dumps(v, ensure_ascii=False) if v else "") if k == "redo" else v for k, v in cols.items()]
+        self._update(f"UPDATE translation SET {', '.join(f'{k}=?' for k in cols)} WHERE job_id=? AND region_id=?",
+                     (*vals, job_id, region_id))
+
+    def needs_translation(self, job_id: int) -> dict[int, list[int]]:
+        """번역한 페이지 가운데 번역이 없는 영역(사람이 그려 넣거나 합친 것)이나 다시 번역하기로 한 영역.
+        반환: 캔버스 id → 영역 id들."""
+        out: dict[int, list[int]] = {}
+        for r in self._all(
+            "SELECT r.id, r.canvas_id FROM region r JOIN job_canvas jc ON jc.canvas_id=r.canvas_id AND jc.job_id=? "
+            "LEFT JOIN translation t ON t.region_id=r.id AND t.job_id=jc.job_id "
+            "WHERE jc.translated_at IS NOT NULL AND r.removed=0 AND r.pending=0 "
+            "AND (t.region_id IS NULL OR t.redo LIKE '%\"translate\"%') ORDER BY r.canvas_id, r.tag", (job_id,)):
+            out.setdefault(r["canvas_id"], []).append(r["id"])
+        return out
+
+    def redo_lines(self, job_id: int) -> list[tuple[StaleLine, dict]]:
+        """화자를 고쳐서 다시 번역할 대사 (이미지 없이). 반환: (대사, 까닭)."""
+        rows = self._all(
+            "SELECT t.*, r.tag, r.canvas_id, c.idx, jc.story FROM translation t JOIN region r ON r.id=t.region_id "
+            "JOIN canvas c ON c.id=r.canvas_id JOIN job_canvas jc ON jc.job_id=t.job_id AND jc.canvas_id=c.id "
+            "WHERE t.job_id=? AND t.redo LIKE '%\"speaker\"%' ORDER BY c.idx, r.tag", (job_id,))
+        return [(StaleLine(r["region_id"], r["canvas_id"], r["idx"] + 1, r["bible_version"], r["story"], _result(r)),
+                 json.loads(r["redo"])) for r in rows]
+
+    def save_region_results(self, job_id: int, canvas_id: int, results: dict[int, RegionResult],
+                            bible_version: int | None) -> None:
+        """영역 몇 개만 번역한 결과 (사람이 그려 넣은 영역, 다시 번역). 사람이 고친 처리 방식·배치는 두고,
+        사람이 정한 화자도 둔다. 그 페이지를 다시 그리게 한다."""
+        with self._tx() as db:
+            for rid, r in results.items():
+                old = db.execute("SELECT speaker, addressee, edit FROM translation WHERE job_id=? AND region_id=?",
+                                 (job_id, rid)).fetchone()
+                edit = json.loads(old["edit"]) if old else {}
+                speaker, addressee = ((old["speaker"], old["addressee"]) if old and edit.get("speaker")
+                                      else (r.speaker, r.addressee))
+                db.execute("DELETE FROM translation WHERE job_id=? AND region_id=?", (job_id, rid))
+                db.execute(
+                    "INSERT INTO translation(job_id, region_id, is_text, reading_order, kind, tone, speaker, "
+                    "speaker_confidence, addressee, source_text, text, memo, flags, bible_version, refs, edit) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (job_id, rid, int(r.is_text), r.reading_order, r.kind, r.tone, speaker, r.speaker_confidence,
+                     addressee, r.source_text, r.translation, r.memo, json.dumps(r.flags), bible_version,
+                     json.dumps({"mentions": r.mentions, "terms": r.terms}, ensure_ascii=False),
+                     json.dumps({k: v for k, v in edit.items() if k != "text"}, ensure_ascii=False)))
+            db.execute("UPDATE job_canvas SET rendered_at=NULL WHERE job_id=? AND canvas_id=?", (job_id, canvas_id))
+            db.execute("UPDATE job SET exported_at=NULL, updated_at=? WHERE id=?", (time.time(), job_id))
+
+    def resolve_missing(self, job_id: int, canvas_id: int, texts: list[str]) -> int:
+        """감지가 놓친 글자 안내 가운데, 사람이 그려 넣은 영역과 같은 글을 지운다. 반환: 지운 수."""
+        from difflib import SequenceMatcher
+
+        def norm(t: str) -> str:
+            return "".join(t.split())
+
+        gone = []
+        for m in self._all("SELECT id, source_text FROM missing_region WHERE job_id=? AND canvas_id=?",
+                           (job_id, canvas_id)):
+            a = norm(m["source_text"])
+            if a and any((b := norm(t)) and (a in b or b in a or SequenceMatcher(None, a, b).ratio() >= 0.6)
+                         for t in texts):
+                gone.append(m["id"])
+        self.dismiss_missing(job_id, gone)
+        return len(gone)
+
+    def dismiss_missing(self, job_id: int, ids: list[int]) -> None:
+        with self._tx() as db:
+            db.executemany("DELETE FROM missing_region WHERE job_id=? AND id=?", [(job_id, i) for i in ids])
 
     def save_translation(self, job_id: int, canvas_id: int, results: dict[int, RegionResult],
                          missing: list[MissingRegion], bible_version: int | None) -> None:
@@ -864,13 +1055,7 @@ class Library:
     def translations(self, job_id: int, canvas_id: int) -> dict[int, TranslationRec]:
         rows = self._all("SELECT t.*, r.tag FROM translation t JOIN region r ON r.id=t.region_id "
                          "WHERE t.job_id=? AND r.canvas_id=?", (job_id, canvas_id))
-        out = {}
-        for r in rows:
-            res = _result(r)
-            out[r["region_id"]] = TranslationRec(r["region_id"], res, r["treatment"], r["clean_method"],
-                                                 _tuple(r["ink"]), _tuple(r["stroke"]), r["font_size"],
-                                                 _tuple(r["text_bbox"]))
-        return out
+        return {r["region_id"]: _translation(r) for r in rows}
 
     def previous_lines(self, job_id: int, before_idx: int, story: str | None = None) -> list[str]:
         """앞 페이지 가운데 번역문이 있는 마지막 페이지의 대사 (흐름용). 글자 없는 페이지는 건너뛴다.
@@ -888,8 +1073,9 @@ class Library:
         return [f"{r['speaker'] or '?'}: {r['source_text']} → {r['text']}" for r in rows if r["idx"] == last]
 
     def save_render(self, job_id: int, canvas_id: int, staged: list[str], patch: Patch | None,
-                    updates: dict[int, dict]) -> None:
-        """updates: 영역 행 id → {treatment, text, flags, clean_method, ink, stroke, font_size, text_bbox}."""
+                    updates: dict[int, dict], clean_key: str | None = None) -> None:
+        """updates: 영역 행 id → {treatment, text, flags, clean_method, ink, stroke, font_size, text_bbox}.
+        clean_key: 지운 자리 조각을 만든 입력 (다음에 같으면 지우기를 다시 하지 않는다)."""
         with self._tx() as db:
             for rid, u in updates.items():
                 db.execute(
@@ -898,10 +1084,10 @@ class Library:
                     (u["treatment"], u["text"], json.dumps(u["flags"]), u["clean_method"], _j(u["ink"]),
                      _j(u["stroke"]), u["font_size"], _j(u["text_bbox"]), job_id, rid))
             db.execute(
-                "UPDATE job_canvas SET rendered_at=?, staged=?, patch_file=?, patch_x=?, patch_y=? "
-                "WHERE job_id=? AND canvas_id=?",
+                "UPDATE job_canvas SET rendered_at=?, staged=?, patch_file=?, patch_x=?, patch_y=?, clean_key=?, "
+                "rendered_v=rendered_v+1 WHERE job_id=? AND canvas_id=?",
                 (time.time(), json.dumps(staged), *((patch.file, patch.x, patch.y) if patch else (None, None, None)),
-                 job_id, canvas_id))
+                 clean_key, job_id, canvas_id))
 
     def mark_exported(self, job_id: int) -> None:
         self._update("UPDATE job SET exported_at=?, updated_at=? WHERE id=?", (time.time(), time.time(), job_id))
@@ -941,7 +1127,7 @@ class Library:
 
     def missing_regions(self, job_id: int, canvas_id: int) -> list[dict]:
         return [dict(r) for r in self._all(
-            "SELECT location_hint, kind, source_text, translation FROM missing_region WHERE job_id=? AND canvas_id=? "
+            "SELECT id, location_hint, kind, source_text, translation FROM missing_region WHERE job_id=? AND canvas_id=? "
             "ORDER BY id", (job_id, canvas_id))]
 
     def report(self, job_id: int) -> dict:
@@ -992,6 +1178,18 @@ def _result(r: sqlite3.Row) -> RegionResult:
     return RegionResult(r["tag"], bool(r["is_text"]), r["reading_order"], r["kind"], r["tone"], r["speaker"],
                         r["speaker_confidence"], r["addressee"], r["source_text"], r["text"], r["memo"],
                         json.loads(r["flags"]), refs.get("mentions", []), refs.get("terms", []))
+
+
+def _translation(r: sqlite3.Row) -> TranslationRec:
+    return TranslationRec(r["region_id"], _result(r), r["treatment"], r["clean_method"], _tuple(r["ink"]),
+                          _tuple(r["stroke"]), r["font_size"], _tuple(r["text_bbox"]), json.loads(r["edit"] or "{}"),
+                          json.loads(r["redo"]) if r["redo"] else {})
+
+
+def _region(r: sqlite3.Row) -> RegionRec:
+    return RegionRec(r["id"], r["canvas_id"], r["tag"], _tuple(r["box"]), r["kind_hint"], r["score"],
+                     _tuple(r["bubble_box"]), r["ocr_text"], r["glyph_file"],
+                     (r["glyph_x"], r["glyph_y"]) if r["glyph_file"] else None, r["origin"], bool(r["pending"]))
 
 
 def _canvas(r: sqlite3.Row) -> CanvasRec:

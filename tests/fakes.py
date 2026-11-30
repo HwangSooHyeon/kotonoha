@@ -117,3 +117,60 @@ def no_inpaint(crop, mask):
 BIBLE = {"summary": "s", "characters": [{"id": "mayu"}]}
 PAGE1 = {"regions": [region(1, translation="오늘은 일찍 들어가고 싶은데", speaker_confidence="low")], "missing_regions": []}
 PAGE3 = {"regions": [region(1, is_text=False)], "missing_regions": []}  # 3쪽: 오검출
+
+
+# ---------- 편집 (M5): 감지가 말풍선 하나를 놓친 페이지 ----------
+BUBBLE_A = (60.0, 40.0, 540.0, 360.0)  # 감지한 말풍선
+BUBBLE_B = (60.0, 420.0, 540.0, 760.0)  # 감지가 놓친 말풍선
+DRAWN_B = (110.0, 470.0, 490.0, 710.0)  # 사람이 그려 넣는 상자 (말풍선 B 안쪽)
+
+
+def two_bubble_page() -> tuple[bytes, list[DetectedRegion]]:
+    """말풍선 둘. 감지 결과에는 위(A)만 있다."""
+    im = Image.new("RGB", (600, 800), (180, 190, 200))
+    d = ImageDraw.Draw(im)
+    mask = Image.new("L", im.size, 0)
+    md = ImageDraw.Draw(mask)
+    for b in (BUBBLE_A, BUBBLE_B):
+        d.ellipse(b, fill="white", outline="black", width=4)
+    for (cx, cy), text in (((300, 200), "ABCD"), ((300, 590), "EFG")):
+        d.text((cx, cy), text, font=FONT, anchor="mm", fill="black")
+        md.text((cx, cy), text, font=FONT, anchor="mm", fill=255)
+    glyph = np.array(mask) > 0
+    glyph[400:] = False  # A의 글자만
+    ys, xs = np.nonzero(glyph)
+    box = (float(xs.min()), float(ys.min()), float(xs.max() + 1), float(ys.max() + 1))
+    x0, y0, x1, y1 = int(box[0]) - 8, int(box[1]) - 8, int(box[2]) + 8, int(box[3]) + 8
+    return _png(im), [DetectedRegion(box, "bubble_text", 0.9, BUBBLE_A, "ABCD", GlyphMask(x0, y0, glyph[y0:y1, x0:x1]))]
+
+
+def make_edit_bundle(root: Path) -> tuple[Path, list[list[DetectedRegion]]]:
+    """3쪽: 1쪽 말풍선 둘(하나만 감지), 2쪽 글자 없음, 3쪽 말풍선 하나."""
+    root.mkdir(parents=True)
+    pages = [two_bubble_page(), bubble_page(None), bubble_page("XYZ")]
+    for name, (data, _) in zip(["1.png", "2.png", "3.png"], pages, strict=True):
+        (root / name).write_bytes(data)
+    return root, [d for _, d in pages]
+
+
+class EditVision(FakeVision):
+    """감지는 미리 정한 결과, 그려 넣은 상자는 어두운 픽셀을 글자로 읽는다."""
+
+    def __init__(self, per_page=(), text="EFG"):
+        super().__init__(per_page)
+        self.text = text
+        self.reads = []
+
+    def read_region(self, img, area):
+        """가운데 60% 안의 어두운 픽셀 (실제 글자 분할 모델처럼 말풍선 외곽선은 빼려고)."""
+        x0, y0, x1, y1 = (round(v) for v in area)
+        crop = img[y0:y1, x0:x1]
+        mask = crop.max(axis=2) < 100
+        h, w = mask.shape
+        inner = np.zeros_like(mask)
+        inner[int(h * 0.2) : int(h * 0.8), int(w * 0.2) : int(w * 0.8)] = True
+        mask &= inner
+        ys, xs = np.nonzero(mask)
+        box = (float(x0 + xs.min()), float(y0 + ys.min()), float(x0 + xs.max() + 1), float(y0 + ys.max() + 1))
+        self.reads.append(area)
+        return DetectedRegion(box, "bubble_text", 1.0, tuple(area), self.text, GlyphMask(x0, y0, mask))

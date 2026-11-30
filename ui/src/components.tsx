@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Job, JobStatus } from "./api";
 import { statusLabel } from "./format";
 
@@ -75,6 +75,56 @@ const PATHS: Record<string, ReactNode> = {
     <>
       <path d="M9 7.5H15a4.5 4.5 0 0 1 0 9H8" />
       <path d="M11.5 4.5 8.5 7.5l3 3" />
+    </>
+  ),
+  pencil: (
+    <>
+      <path d="M15.5 5.5l3 3L8.5 18.5l-4 1 1-4z" />
+      <path d="M13.5 7.5l3 3" />
+    </>
+  ),
+  cursor: <path d="M6 4.5l12 6.2-5.3 1.6-2.2 5.2z" />,
+  bubble: (
+    <>
+      <path d="M12 4.5c4.7 0 8.5 2.9 8.5 6.5s-3.8 6.5-8.5 6.5c-1 0-2-.1-2.9-.4L5 19l1-3.6C4.4 14.2 3.5 12.7 3.5 11c0-3.6 3.8-6.5 8.5-6.5z" />
+      <path d="M12 8.5v5M9.5 11h5" />
+    </>
+  ),
+  brush: (
+    <>
+      <path d="M19.5 4.5l-8 8" />
+      <path d="M11.5 12.5c-2-.6-4.3.6-4.6 3-.2 1.6-1 2.5-2.4 3 3.8 1.4 7.5 0 8-3 .2-1-.2-2.2-1-3z" />
+    </>
+  ),
+  trash: (
+    <>
+      <path d="M5 7h14M10 7V5h4v2" />
+      <path d="M6.5 7l1 12a1.5 1.5 0 0 0 1.5 1.4h6a1.5 1.5 0 0 0 1.5-1.4l1-12" />
+    </>
+  ),
+  merge: (
+    <>
+      <path d="M6 4.5v4a4 4 0 0 0 4 4h4a4 4 0 0 1 4 4v3" />
+      <path d="M18 4.5v4a4 4 0 0 1-4 4" />
+      <path d="M15.5 17l2.5 2.5 2.5-2.5" />
+    </>
+  ),
+  zoomIn: (
+    <>
+      <circle cx="10.5" cy="10.5" r="6" />
+      <path d="M15 15l5 5M10.5 8v5M8 10.5h5" />
+    </>
+  ),
+  zoomOut: (
+    <>
+      <circle cx="10.5" cy="10.5" r="6" />
+      <path d="M15 15l5 5M8 10.5h5" />
+    </>
+  ),
+  eye: (
+    <>
+      <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
+      <circle cx="12" cy="12" r="2.8" />
     </>
   ),
 };
@@ -197,4 +247,24 @@ export function Banner({ tone, children, action }: { tone: "warn" | "info" | "er
       {action}
     </div>
   );
+}
+
+/** 틀(ref) 안에 비율을 지켜 n장을 나란히 넣을 때 한 장의 크기 (px) */
+export function useFit(ratio: number, n: number, gap = 12) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState<{ w: number; h: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const { width, height } = el.getBoundingClientRect();
+      const w = Math.max(0, Math.min((width - gap * (n - 1)) / n, height * ratio));
+      setFit({ w, h: w / ratio });
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ratio, n, gap]);
+  return { ref, fit };
 }

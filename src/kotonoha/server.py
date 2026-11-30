@@ -4,8 +4,10 @@
 - /api/* 는 실행마다 새로 만든 토큰을 요구한다. `X-Kotonoha-Token` 헤더, 또는 헤더를 못 붙이는 <img>와
   EventSource를 위해 `?token=`.
 - 배포본에서는 빌드된 화면(ui/dist)을 / 에서 함께 내준다. 개발 중에는 Vite 개발 서버가 /api 를 이쪽으로 넘긴다.
-- 진행 상황은 /api/events (SSE)로 밀어 준다: job(작업 실행기 알림), library(서재가 바뀜), runner(실행기 상태),
-  drop(앱 창에 파일을 끌어다 놓음), bible(설정집이 바뀜).
+- 진행 상황은 /api/events (SSE)로 밀어 준다: job(작업 실행기·편집 일꾼 알림), library(서재가 바뀜),
+  runner(실행기 상태), drop(앱 창에 파일을 끌어다 놓음), bible(설정집이 바뀜).
+- 결과 고치기(편집 1~3단계)는 /api/jobs/{작업}/pages/{캔버스}/regions… 와 …/brush 이다. 고친 것은 저장소에 쓰고
+  편집 일꾼을 깨운다. 응답은 고친 뒤의 페이지 (다시 그린 이미지는 알림 뒤에 version이 바뀐다).
 """
 
 from __future__ import annotations
@@ -69,7 +71,7 @@ class Hub:
                 try:
                     kind, data = await asyncio.wait_for(sub[1].get(), HEARTBEAT)
                 except TimeoutError:
-                    yield ": ping\n\n"
+                    yield "event: ping\ndata: {}\n\n"  # 화면이 연결이 살아 있는지 본다 (주석은 화면에 보이지 않는다)
                     continue
                 yield f"event: {kind}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
         finally:
@@ -96,10 +98,16 @@ class AppState:
     reveal: Callable[[Path], None] = reveal_in_file_manager
     planned: set[str] = field(default_factory=set)  # 표지 미리보기를 허락한 경로 (가져오기 계획에 나온 것만)
     drops_seen: int = 0  # 창에서 받은 drop 이벤트 수 (자체 시험의 진단용)
+    editor: object | None = None  # EditWorker: 결과를 고치면 그 작업의 남은 일을 바로
 
     def poke(self) -> None:
         if self.runner is not None:
             self.runner.poke()
+
+    def edited(self, job_id: int) -> None:
+        self.hub.publish("job", {"job_id": job_id, "kind": "edited"})
+        if self.editor is not None:
+            self.editor.poke(job_id)
 
 
 def create_app(token: str, ui_dir: Path | None = None, state: AppState | None = None) -> FastAPI:
@@ -132,12 +140,14 @@ def create_app(token: str, ui_dir: Path | None = None, state: AppState | None = 
 def _library_routes(app: FastAPI, auth, st: AppState) -> None:
     from . import assets
     from . import bible as B
+    from . import editing as E
     from .ai import PRESETS
     from .ai.claude_cli import find_claude
     from .importplan import commit_import, plan_import
     from .jobs import enqueue
     from .library import CANCELLED, DONE, PAUSED, PILOT_PAGES, PILOT_PENDING, BibleConflict, JobSpec, Library
-    from .previews import Previews
+    from .pipeline import FLAG_OVERFLOW, RegionStyle, ellipse_box, placement, treatment_of
+    from .previews import Previews, brush_png
 
     lib: Library = st.lib
     previews = Previews(lib)
@@ -416,34 +426,106 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             c = p.canvas
             out.append({"canvas_id": c.id, "idx": c.idx, "name": str(c.rel_path), "size": c.size,
                         "translated": p.translated, "rendered": p.rendered, "changed": bool(p.staged) or p.patch is not None,
-                        "flags": flags.get(c.id, []), "story": p.story, "pilot": p.pilot})
+                        "flags": flags.get(c.id, []), "story": p.story, "pilot": p.pilot, "version": p.version,
+                        "redrawing": p.translated and not p.rendered and p.version > 0})
         return {"job": job_json(j), "pages": out}
 
-    @app.get("/api/jobs/{job_id}/pages/{canvas_id}", dependencies=auth)
-    def page(job_id: int, canvas_id: int) -> dict:
-        _job(job_id)
+    def page_json(job_id: int, canvas_id: int) -> dict:
+        job = _job(job_id)
+        try:
+            c = lib.canvas(canvas_id)
+            jc = lib.job_canvas(job_id, canvas_id)
+        except KeyError as e:
+            raise HTTPException(404, str(e)) from e
         trs = lib.translations(job_id, canvas_id)
+        need = set(lib.needs_translation(job_id).get(canvas_id, []))
+        shape = (c.size[1], c.size[0]) if c.size else None
         regions = []
         for r in lib.regions(canvas_id):
             t = trs.get(r.id)
             res = t.result if t else None
+            style = RegionStyle.of(t) if t else RegionStyle()
+            treatment = treatment_of(res, job.spec.target, style.treatment) if res else ""
+            ell = placement(treatment, r.box, r.bubble_box, style.box, shape) if res and shape else None
+            state = ("reading" if r.pending else "translating" if r.id in need
+                     else "retranslating" if t and t.redo else "")
             regions.append({
-                "id": r.tag, "box": r.box, "bubble_box": r.bubble_box, "ocr_text": r.ocr_text,
-                "treatment": t.treatment if t else "", "kind": res.kind if res else "", "tone": res.tone if res else "",
+                "id": r.tag, "box": r.box, "bubble_box": r.bubble_box, "ocr_text": r.ocr_text, "origin": r.origin,
+                "state": state, "treatment": treatment, "is_text": res.is_text if res else True,
+                "kind": res.kind if res else "", "tone": res.tone if res else "",
                 "speaker": res.speaker if res else "", "addressee": res.addressee if res else "",
                 "source_text": res.source_text if res else "", "translation": res.translation if res else "",
                 "memo": res.memo if res else "", "flags": res.flags if res else [],
-                "mentions": res.mentions if res else [],
+                "mentions": res.mentions if res else [], "edit": t.edit if t else {},
+                "area": ellipse_box(ell) if ell else None, "overflow": bool(res and FLAG_OVERFLOW in res.flags),
                 "font_size": t.font_size if t else 0, "text_bbox": t.text_bbox if t else None,
             })
-        c = lib.canvas(canvas_id)
+        b = lib.brush(canvas_id)
+        brush = None
+        if b:
+            h, w = lib.brush_mask(b).shape
+            brush = {"x": b.x, "y": b.y, "w": w, "h": h, "key": b.file}
         return {"canvas_id": canvas_id, "name": str(c.rel_path), "size": c.size, "regions": regions,
-                "missing": lib.missing_regions(job_id, canvas_id)}
+                "missing": lib.missing_regions(job_id, canvas_id), "version": jc.version, "rendered": jc.rendered,
+                "translated": jc.translated, "brush": brush, "sizes": E.page_sizes(c.size), "roles": list(E.ROLES)}
+
+    @app.get("/api/jobs/{job_id}/pages/{canvas_id}", dependencies=auth)
+    def page(job_id: int, canvas_id: int) -> dict:
+        return page_json(job_id, canvas_id)
 
     @app.get("/api/jobs/{job_id}/pages/{canvas_id}/image", dependencies=auth)
     def page_image(job_id: int, canvas_id: int, w: int = 1600) -> Response:
         _job(job_id)
         return jpeg(previews.translated(job_id, canvas_id, w))
+
+    # ---------- 결과 고치기 (편집 1~3단계) ----------
+    def edit(job_id: int, canvas_id: int, fn) -> dict:
+        _job(job_id)
+        try:
+            out = fn()
+        except E.EditError as e:
+            raise HTTPException(400, str(e)) from e
+        except KeyError as e:
+            raise HTTPException(404, str(e)) from e
+        st.edited(job_id)
+        return {**page_json(job_id, canvas_id), **(out if isinstance(out, dict) else {})}
+
+    @app.patch("/api/jobs/{job_id}/pages/{canvas_id}/regions/{tag}", dependencies=auth)
+    def edit_region(job_id: int, canvas_id: int, tag: int, body: Annotated[dict, Body()]) -> dict:
+        return edit(job_id, canvas_id, lambda: E.edit_region(lib, job_id, canvas_id, tag, body))
+
+    @app.post("/api/jobs/{job_id}/pages/{canvas_id}/regions", dependencies=auth)
+    def add_region(job_id: int, canvas_id: int, box: Annotated[list[float], Body(embed=True)]) -> dict:
+        return edit(job_id, canvas_id, lambda: {"tag": E.add_region(lib, job_id, canvas_id, box)})
+
+    @app.delete("/api/jobs/{job_id}/pages/{canvas_id}/regions/{tag}", dependencies=auth)
+    def remove_region(job_id: int, canvas_id: int, tag: int) -> dict:
+        return edit(job_id, canvas_id, lambda: E.remove_region(lib, job_id, canvas_id, tag))
+
+    @app.post("/api/jobs/{job_id}/pages/{canvas_id}/regions/merge", dependencies=auth)
+    def merge_regions(job_id: int, canvas_id: int, tags: Annotated[list[int], Body(embed=True)]) -> dict:
+        return edit(job_id, canvas_id, lambda: {"tag": E.merge_regions(lib, job_id, canvas_id, tags)})
+
+    @app.post("/api/jobs/{job_id}/pages/{canvas_id}/brush", dependencies=auth)
+    def paint(job_id: int, canvas_id: int, strokes: Annotated[list[dict], Body(embed=True)]) -> dict:
+        return edit(job_id, canvas_id, lambda: E.paint(lib, job_id, canvas_id, strokes))
+
+    @app.delete("/api/jobs/{job_id}/pages/{canvas_id}/brush", dependencies=auth)
+    def clear_brush(job_id: int, canvas_id: int) -> dict:
+        return edit(job_id, canvas_id, lambda: E.clear_brush(lib, job_id, canvas_id))
+
+    @app.delete("/api/jobs/{job_id}/pages/{canvas_id}/missing/{missing_id}", dependencies=auth)
+    def dismiss_missing(job_id: int, canvas_id: int, missing_id: int) -> dict:
+        return edit(job_id, canvas_id, lambda: E.dismiss_missing(lib, job_id, canvas_id, missing_id))
+
+    @app.get("/api/canvases/{canvas_id}/brush", dependencies=auth)
+    def brush_image(canvas_id: int) -> Response:
+        """마스크 붓 자국을 화면에 겹쳐 보일 PNG (지울 곳 빨강, 남길 곳 초록). 위치는 페이지 응답의 brush."""
+        b = lib.brush(canvas_id)
+        if b is None:
+            raise HTTPException(404, "no brush")
+        return Response(brush_png(lib.brush_mask(b)), media_type="image/png",
+                        headers={"Cache-Control": "private, max-age=86400"})
 
 
 def _grow(box, size: tuple[int, int], k: float, square: bool = False) -> list[int]:

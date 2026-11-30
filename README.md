@@ -12,7 +12,7 @@
 ## 문서
 
 - [제품 결정 요약](docs/product-decisions.md), [v1 개발 계획](docs/v1-plan.md), [용어집](GLOSSARY.md), [ADR](docs/adr/)
-- 검증 기록: [0단계](docs/research/2026-11-29-phase0-results.md), [M1](docs/research/2026-11-30-m1-results.md), [M2](docs/research/2026-11-30-m2-results.md), [M3](docs/research/2026-11-30-m3-results.md), [M4](docs/research/2026-11-30-m4-results.md)
+- 검증 기록: [0단계](docs/research/2026-11-29-phase0-results.md), [M1](docs/research/2026-11-30-m1-results.md), [M2](docs/research/2026-11-30-m2-results.md), [M3](docs/research/2026-11-30-m3-results.md), [M4](docs/research/2026-11-30-m4-results.md), [M5](docs/research/2026-11-30-m5-results.md)
 
 ## 개발
 
@@ -44,6 +44,7 @@ uv run kotonoha 원고.zip                               # 열면서 바로 가�
 
 - 새 작품은 이야기마다 앞 10쪽만 먼저 번역하고 멈춘다(시험 번역). 결과 보기와 설정집 화면에서 확인한 뒤 계속 번역을 누르면 나머지를 번역한다.
 - 설정집 화면에서는 등장인물(얼굴과 근거 장면), 호칭과 말투, 용어, 번역 방침 메모를 보고 고친다. 적용하면 고친 항목이 들어간 대사만 다시 번역하고 그 페이지만 다시 그린다.
+- 결과 보기의 편집에서 번역문(줄바꿈), 처리 방식, 화자, 글자 크기·글꼴·상자를 고친다. 놓친 말풍선은 둘러 그려 넣고, 남은 글자는 마스크 붓으로 지운다. 고친 영역만 다시 번역하고 그 페이지만 다시 그린다.
 
 명령줄 번역 (화면 없음):
 

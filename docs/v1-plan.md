@@ -24,7 +24,7 @@
   - 바깥에서 접근하지 못하도록 127.0.0.1에만 열고, 실행할 때마다 새로 만든 토큰을 요구한다.
 - **기술 선택**:
   - 엔진: Python 3.13과 uv
-  - 화면: React, TypeScript, Vite, TanStack Query, Konva(편집 캔버스, MIT)
+  - 화면: React, TypeScript, Vite, TanStack Query. 편집 캔버스는 SVG 겹침 (계획은 Konva였다. M5 참고)
   - 묶기: PyInstaller. 부트로더 예외 조항이 있어서 앱 라이선스에 영향이 없다. 0단계 마일스톤에서 맥과 윈도우 빌드를 먼저 검증한다.
 
 ## 2. 모듈과 인터페이스
@@ -187,6 +187,11 @@ M2에서 실제로 만든 스키마는 [`src/kotonoha/library.py`](../src/kotono
   - 텍스트 영역이 기댄 항목은 `translation.refs`(이름이 나온 인물, 쓴 용어)와 화자·상대, 페이지의 이야기(`job_canvas.story`)로 기록한다. 번역할 때 쓴 설정집 버전은 `translation.bible_version`에 남는다.
   - 얼굴과 근거 장면은 `scene` 표에 있다.
   - 원작 정보를 번역 언어끼리 함께 쓰는 일은 번역 언어가 늘어나는 M6에서 한다.
+- 결과 편집(M5)은 위 요약의 `layout_override`와 `cleaning` 대신 다음처럼 두었다. 무엇을 다시 할지 정하는 규칙은 [`editing.py`](../src/kotonoha/editing.py)가 숨긴다.
+  - 사람이 고친 처리 방식과 배치(크기, 글꼴, 글자 상자)는 `translation.edit` JSON에 둔다. 다시 번역할 까닭(화자를 고침, 다시 번역)은 `translation.redo`에 둔다.
+  - 사람이 그려 넣은 영역은 `region` 행이다(`origin=user`, 읽기 전에는 `pending`). 지운 영역은 `removed`로 남겨 꼬리표 번호를 다시 쓰지 않는다. 마스크 붓은 캔버스마다 붓 자국 하나다.
+  - 지운 자리 조각(`job_canvas.patch_*`)을 만든 입력을 `clean_key`로 남긴다. 다음에 같으면 지우기를 다시 하지 않고 식자만 다시 한다.
+  - 편집 캔버스는 Konva 대신 SVG 겹침으로 그렸다. 지우기·식자는 엔진이 하고, 화면은 상자와 붓 자국만 그리기 때문이다.
 
 ## 4. 마일스톤
 

@@ -9,12 +9,15 @@
 - 글꼴 대체: 기본 글꼴에 없는 글자는 대체 글꼴로 그린다(0단계 4-1: 「─」가 Pretendard에 없음).
 - 넘침: 최소 크기로도 안 들어가면 overflow로 알린다. 호출하는 쪽이 더 짧은 번역을 받아 다시 시도하고,
   그래도 넘치면 force=True로 말풍선 밖으로 약간 넘치게 테두리를 둘러 그린 뒤 검토 필요 표시를 붙인다.
+- 사람이 고친 배치(편집 2단계): 번역문 속 줄바꿈("\n")은 그대로 줄을 나눈다. 크기를 정한 배치(Placement.size)는
+  그 크기로만 그린다 — 사람이 정한 크기이거나, 다시 그릴 때 그대로인 대사의 지난번 크기다.
 """
 
 from __future__ import annotations
 
 import statistics
 import sys
+import threading
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -194,22 +197,54 @@ def layout(words: list[str], chain: FontChain, size: int, ell: Ellipse) -> Layou
     return None if best is None else best[1]
 
 
+def manual_lines(text: str) -> list[str] | None:
+    """사람이 나눈 줄 (번역문 속 줄바꿈). 줄바꿈이 없으면 None — 식자가 어절 단위로 나눈다."""
+    if "\n" not in text:
+        return None
+    return [ln for ln in (" ".join(x.split()) for x in text.split("\n")) if ln] or None
+
+
+def layout_lines(lines: list[str], chain: FontChain, size: int, ell: Ellipse) -> Layout | None:
+    """정해진 줄을 이 크기로 타원 안에 넣는다. 안 들어가면 None."""
+    _, cy, _, ry = ell
+    lh = size * LINE_HEIGHT
+    if len(lines) * lh > 2 * ry:
+        return None
+    top = cy - len(lines) * lh / 2
+    for i, line in enumerate(lines):
+        if chain.length(line, size) > 2 * min(_half_width(ell, top + i * lh), _half_width(ell, top + (i + 1) * lh)):
+            return None
+    return Layout(size, lines, top, lh)
+
+
+def at_size(text: str, chain: FontChain, ell: Ellipse, size: int) -> Layout | None:
+    """이 크기로만 (사람이 정한 크기, 또는 다시 그릴 때 지난번 크기). 안 들어가면 None."""
+    lines = manual_lines(text)
+    return layout_lines(lines, chain, size, ell) if lines else layout(tokens(text), chain, size, ell)
+
+
 def fit(text: str, chain: FontChain, ell: Ellipse, max_size: int, min_size: int) -> Layout | None:
-    """들어가는 가장 큰 글자 크기를 찾는다(이분 탐색). 외톨이 줄이 있으면 최대 15%까지 줄여 본다."""
+    """들어가는 가장 큰 글자 크기를 찾는다(이분 탐색). 외톨이 줄이 있으면 최대 15%까지 줄여 본다.
+    사람이 나눈 줄이면 줄은 그대로 두고 크기만 찾는다."""
     words = tokens(text)
     if not words or max_size < min_size:
         return None
-    if (lay := layout(words, chain, max_size, ell)) is None:
+    lines = manual_lines(text)
+
+    def place(size: int) -> Layout | None:
+        return layout_lines(lines, chain, size, ell) if lines else layout(words, chain, size, ell)
+
+    if (lay := place(max_size)) is None:
         lo, hi = min_size, max_size - 1  # 들어가는 가장 큰 크기 ∈ [lo, hi]
-        if (lay := layout(words, chain, lo, ell)) is None:
+        if (lay := place(lo)) is None:
             return None
         while lo < hi:
             mid = (lo + hi + 1) // 2
-            if (m := layout(words, chain, mid, ell)) is not None:
+            if (m := place(mid)) is not None:
                 lo, lay = mid, m
             else:
                 hi = mid - 1
-    if not lay.has_orphan():
+    if lines or not lay.has_orphan():
         return lay
     for size in range(lay.size - 1, max(min_size, int(lay.size * ORPHAN_SHRINK)) - 1, -1):
         if (alt := layout(words, chain, size, ell)) is not None and not alt.has_orphan():
@@ -231,11 +266,13 @@ def _greedy(words: list[str], chain: FontChain, size: int, width: float) -> list
 @dataclass
 class Placement:
     region_id: int
-    text: str  # 줄바꿈 없는 번역문
+    text: str  # 번역문. 줄바꿈("\n")이 있으면 사람이 나눈 줄
     ellipse: Ellipse
     ink: Color = (0, 0, 0)
     stroke: Color | None = None
     role: str = "dialogue"
+    size: int | None = None  # 이 크기로만 그린다
+    page_size: bool = True  # 페이지 글자 크기 맞추기에 넣는가 (사람이 정한 크기는 넣지 않는다)
 
 
 @dataclass
@@ -282,9 +319,22 @@ def typeset(
     force: bool = False,
 ) -> TypesetResult:
     """image는 바꾸지 않고 사본에 그린다. force=False면 넘치는 영역은 그리지 않고 overflow에 담는다."""
-    max_size, min_size = sizes or default_sizes(image.shape)
-    fits = {p.region_id: fit(p.text, fonts.chain(p.role), p.ellipse, max_size, min_size) for p in placements}
-    maxes = [f.size for f in fits.values() if f]
+    with _LOCK:  # 글꼴 객체를 스레드끼리 같이 쓴다 (작업 실행기와 편집 일꾼)
+        return _typeset(image, placements, fonts, sizes or default_sizes(image.shape), force)
+
+
+_LOCK = threading.Lock()
+
+
+def _typeset(image: np.ndarray, placements: list[Placement], fonts: FontBook, sizes: tuple[int, int],
+             force: bool) -> TypesetResult:
+    max_size, min_size = sizes
+    fits = {}
+    for p in placements:
+        chain = fonts.chain(p.role)
+        fits[p.region_id] = (at_size(p.text, chain, p.ellipse, p.size) if p.size
+                             else fit(p.text, chain, p.ellipse, max_size, min_size))
+    maxes = [f.size for p in placements if (f := fits[p.region_id]) and p.page_size]
     page_size = int(statistics.median(maxes)) if maxes else max_size
 
     out = Image.fromarray(image.copy())
@@ -293,16 +343,19 @@ def typeset(
     for p in placements:
         chain = fonts.chain(p.role)
         own = fits[p.region_id]
-        lay = fit(p.text, chain, p.ellipse, min(page_size, own.size), min_size) if own else None
+        if p.size:
+            lay = own
+        else:
+            lay = fit(p.text, chain, p.ellipse, min(page_size, own.size), min_size) if own else None
         overflow = lay is None
         if overflow:
             if not force:
                 res.overflow.append(p.region_id)
                 continue
-            words = tokens(p.text)
-            lines = _greedy(words, chain, min_size, p.ellipse[2] * 2 * 1.15)
-            lh = min_size * LINE_HEIGHT
-            lay = Layout(min_size, lines, p.ellipse[1] - len(lines) * lh / 2, lh)
+            size = p.size or min_size
+            lines = manual_lines(p.text) or _greedy(tokens(p.text), chain, size, p.ellipse[2] * 2 * 1.15)
+            lh = size * LINE_HEIGHT
+            lay = Layout(size, lines, p.ellipse[1] - len(lines) * lh / 2, lh)
         stroke = p.stroke if p.stroke is not None else ((255, 255, 255) if overflow else None)
         bbox = _draw(draw, p, chain, lay, stroke)
         res.placed.append(Placed(p.region_id, lay.size, lay.lines, bbox, overflow))

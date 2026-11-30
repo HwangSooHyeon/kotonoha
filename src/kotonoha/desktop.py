@@ -76,14 +76,16 @@ def make_state(self_test: bool, library: Path | None = None) -> AppState:
     if self_test:
         return AppState(Library(Path(tempfile.mkdtemp(prefix="kotonoha-selftest-"))))
     from .ai.claude_cli import ClaudeCodeCLI
-    from .jobs import BackgroundRunner, Runner
+    from .jobs import BackgroundRunner, EditWorker, Runner
 
     hub = Hub()
     lib = Library.open(library)
     runner = Runner(lib, ClaudeCodeCLI())
     runner.events.subscribe(lambda ev: hub.publish("job", asdict(ev)))
     bg = BackgroundRunner(runner, on_state=lambda s: hub.publish("runner", {"state": s}))
-    return AppState(lib, hub, bg)
+    # 결과를 고치면 대기열과 따로 바로 (이 앱의 실행기가 저장소 잠금을 가졌을 때만. 아니면 대기열로 넘긴다)
+    editor = EditWorker(runner, can_run=lambda: bg.state == "running", on_requeue=bg.poke)
+    return AppState(lib, hub, bg, editor=editor)
 
 
 def attach_window(state: AppState, window) -> threading.Event:
@@ -291,6 +293,8 @@ def main(argv: list[str] | None = None) -> int:
     drop_ready = attach_window(state, window)
     if state.runner is not None:
         state.runner.start()
+    if state.editor is not None:
+        state.editor.start()
     if a.paths and not self_test:
         open_paths_when_ready(state, [p.resolve() for p in a.paths])
     outcome: dict = {}
@@ -315,6 +319,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             webview.start()
     finally:
+        if state.editor is not None:
+            state.editor.stop()
         if state.runner is not None:
             state.runner.stop()
         engine.stop()
