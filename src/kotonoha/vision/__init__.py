@@ -123,6 +123,21 @@ class Vision:
         self.recognizer = Baberu()
         self.segmenter = GlyphSegmenter()
 
+    def read_region(self, img: np.ndarray, area: Box) -> DetectedRegion:
+        """사람이 그린 상자(놓친 말풍선) 안의 글자를 읽는다. 그린 상자는 글자를 넣을 곳(말풍선)으로 보고,
+        그 안의 글자 픽셀 덩어리를 글자 상자로 본다. 글자 픽셀이 없으면 그린 상자 전체를 글자 상자로."""
+        h, w = img.shape[:2]
+        x0, y0, x1, y1 = (round(v) for v in area)
+        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
+        mask = self.segmenter(img[y0:y1, x0:x1])
+        box = area
+        if mask.any():
+            ys, xs = np.nonzero(mask)
+            box = (float(x0 + xs.min()), float(y0 + ys.min()), float(x0 + xs.max() + 1), float(y0 + ys.max() + 1))
+        px0, py0, px1, py1 = pad_box(box, w, h, 0.06)
+        text = self.recognizer(img[py0:py1, px0:px1])
+        return DetectedRegion(box, "bubble_text", 1.0, tuple(float(v) for v in area), text, GlyphMask(x0, y0, mask))
+
     def find_text(self, img: np.ndarray) -> list[DetectedRegion]:
         h, w = img.shape[:2]
         regions = select_text_regions(self.detector(img, DETECTOR_FLOOR), h, rtl=self.source_lang == "ja")

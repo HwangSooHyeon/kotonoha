@@ -49,6 +49,20 @@ def _crop(data: bytes, box: tuple[int, int, int, int]) -> bytes:
     return buf.getvalue()
 
 
+def brush_png(mask) -> bytes:
+    """붓 자국 crop(255 지울 곳, 128 남길 곳) → 반투명 색 PNG."""
+    import numpy as np
+
+    from .cleaning import ERASE, KEEP
+
+    rgba = np.zeros((*mask.shape, 4), np.uint8)
+    rgba[mask == ERASE] = (255, 69, 58, 120)
+    rgba[mask == KEEP] = (48, 209, 88, 120)
+    buf = io.BytesIO()
+    Image.fromarray(rgba, "RGBA").save(buf, "PNG", optimize=True)
+    return buf.getvalue()
+
+
 def _mtime(p: Path) -> int:
     try:
         return os.stat(p).st_mtime_ns
@@ -84,10 +98,11 @@ class Previews:
         return self._cached(key, lambda: _crop(read_member(b.source, b.kind, c.rel_path), crop))
 
     def translated(self, job_id: int, canvas_id: int, width: int) -> bytes | None:
-        """다 그린 페이지. 바꿀 것이 없던 페이지는 원본. 아직 안 그렸거나 번역본을 찾을 수 없으면 None."""
+        """다 그린 페이지. 바꿀 것이 없던 페이지는 원본. 고쳐서 다시 그리는 중이면 지난번 것.
+        아직 한 번도 그리지 않았거나 번역본을 찾을 수 없으면 None."""
         job = self.lib.job(job_id)
         jc = next((p for p in self.lib.job_canvases(job_id) if p.canvas.id == canvas_id), None)
-        if jc is None or not jc.rendered:
+        if jc is None or not (jc.rendered or jc.version > 0):
             return None
         if not jc.staged:
             return self.original(canvas_id, width)

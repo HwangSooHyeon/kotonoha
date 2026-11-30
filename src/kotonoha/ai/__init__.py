@@ -3,7 +3,8 @@
     tr = Translator(ClaudeCodeCLI(), "ja", "ko", display="ko")
     raw = tr.analyze(pages, existing_bible)          # 설정집 + 이야기 구간 + 인물이 나온 곳
     result = tr.translate_page(page, bible, previous)
-    revised = tr.revise(lines, bible, edits)         # 설정집을 고친 뒤 영향받은 대사만
+    result = tr.translate_page(page, bible, previous, only={7}, context=lines)   # 그려 넣은 영역만
+    revised = tr.revise(lines, bible, edits)         # 설정집을 고친 뒤 영향받은 대사만, 화자를 고친 대사
 
 숨기는 것: 프롬프트와 스키마, 영역 번호 꼬리표(Set-of-Mark), 빠진 번호 재요청, 일시적 오류 재시도,
 거절된 페이지의 "이미지 없이 대사만" 1회 재요청, 검토 필요 표시.
@@ -37,6 +38,7 @@ FLAG_TEXT_ONLY = "text_only"  # 이미지 없이 대사만 번역됨: 화자와 
 FLAG_UNTRANSLATED = "untranslated"  # 번역되지 않음 (거절 또는 응답 누락)
 FLAG_STALE = "bible_stale"  # 설정집을 고친 것이 반영되지 않음 (다시 번역 호출이 거절되거나 응답이 빠짐)
 FLAG_PARTICLE = "particle"  # 이름 뒤 조사가 받침에 맞지 않아 보임
+FLAG_REDO = "redo_failed"  # 화자를 고쳤지만 다시 번역하지 못함 (거절 또는 응답 누락): 번역문을 직접 확인
 
 
 @dataclass
@@ -237,29 +239,36 @@ class Translator:
         return self._call(system, content, prompts.ANALYSIS_SCHEMA, self.analysis).output
 
     # ---------- 번역 ----------
-    def translate_page(self, page: PageInput, bible: dict, previous: list[str] | None = None) -> PageTranslation:
-        """페이지 하나를 번역한다. 응답에 빠진 영역 번호는 한 번 더 요청한다."""
-        known = {r.id for r in page.regions}
+    def translate_page(self, page: PageInput, bible: dict, previous: list[str] | None = None,
+                       only: set[int] | None = None, context: list[str] | None = None) -> PageTranslation:
+        """페이지 하나를 번역한다. 응답에 빠진 영역 번호는 한 번 더 요청한다.
+
+        only: 이 영역들만 번역한다(사람이 그려 넣거나 합친 영역, 다시 번역). 이미지에는 페이지의 영역 번호를 모두
+        그리고, context로 같은 페이지의 다른 대사 번역을 함께 보내 흐름을 맞춘다."""
+        targets = [r for r in page.regions if only is None or r.id in only]
+        known = {r.id for r in targets}
         result = PageTranslation({})
         if not known:
             return result
         system = prompts.translation_system(self.source, self.target, self.display, bible)
+        first = "" if only is None else f"Answer only for these region ids: {sorted(known)}."
         try:
             out = self._call(
-                system, self._page_content(page, page.regions, previous), prompts.TRANSLATE_SCHEMA, self.translation
+                system, self._page_content(page, targets, previous, first, context), prompts.TRANSLATE_SCHEMA,
+                self.translation,
             )
         except Refused:
-            return self._text_only(page, bible)
+            return self._text_only(page, bible, targets)
         except BadOutput:  # 다시 받아도 형식이 깨짐 → 원문 유지, 번역되지 않음 표시 (product-decisions "오류와 한도")
-            return PageTranslation({r.id: _untranslated(r) for r in page.regions})
+            return PageTranslation({r.id: _untranslated(r) for r in targets})
         result.calls.append(out)
-        self._merge(result, out.output, page, known)
-        if missing := [r for r in page.regions if r.id not in result.regions]:
+        self._merge(result, out.output, page, known, with_missing=only is None)
+        if missing := [r for r in targets if r.id not in result.regions]:
             note = f"Answer only for these region ids: {[r.id for r in missing]}."
             try:
                 out = self._call(
                     system,
-                    self._page_content(page, missing, previous, note),
+                    self._page_content(page, missing, previous, note, context),
                     prompts.TRANSLATE_SCHEMA,
                     self.translation,
                 )
@@ -267,13 +276,14 @@ class Translator:
                 self._merge(result, out.output, page, {r.id for r in missing}, with_missing=False)
             except (Refused, BadOutput):
                 pass
-        for r in page.regions:
+        for r in targets:
             if r.id not in result.regions:
                 result.regions[r.id] = _untranslated(r)
         return result
 
     def _page_content(
-        self, page: PageInput, regions: list[RegionInput], previous: list[str] | None, note: str = ""
+        self, page: PageInput, regions: list[RegionInput], previous: list[str] | None, note: str = "",
+        context: list[str] | None = None,
     ) -> list[Block]:
         content: list[Block] = []
         if previous:
@@ -281,6 +291,14 @@ class Translator:
                 {
                     "type": "text",
                     "text": "Previous page, for flow (speaker: source → translation):\n" + "\n".join(previous),
+                }
+            )
+        if context:
+            content.append(
+                {
+                    "type": "text",
+                    "text": "Other regions on this page, already translated (keep consistent; do not answer for them):\n"
+                    + "\n".join(context),
                 }
             )
         sub = PageInput(page.number, page.image, regions)
@@ -316,21 +334,21 @@ class Translator:
                     )
                 )
 
-    def _text_only(self, page: PageInput, bible: dict) -> PageTranslation:
+    def _text_only(self, page: PageInput, bible: dict, targets: list[RegionInput]) -> PageTranslation:
         """페이지가 거절되면 대사만 한 번 더 (원문 그대로, 같은 모델). 다시 거절되면 번역되지 않음으로 둔다."""
         result = PageTranslation({})
         system = prompts.text_only_system(self.source, self.target, self.display, bible)
-        lines = "\n".join(f"#{r.id} [{r.kind_hint}] {json.dumps(r.ocr_text, ensure_ascii=False)}" for r in page.regions)
+        lines = "\n".join(f"#{r.id} [{r.kind_hint}] {json.dumps(r.ocr_text, ensure_ascii=False)}" for r in targets)
         content: list[Block] = [{"type": "text", "text": f"Page {page.number} dialogue (OCR):\n{lines}"}]
         try:
             out = self._call(system, content, prompts.TRANSLATE_SCHEMA, self.translation)
             result.calls.append(out)
-            self._merge(result, out.output, page, {r.id for r in page.regions}, with_missing=False)
+            self._merge(result, out.output, page, {r.id for r in targets}, with_missing=False)
             for r in result.regions.values():
                 r.flags.append(FLAG_TEXT_ONLY)
         except (Refused, BadOutput):
             pass
-        for r in page.regions:
+        for r in targets:
             if r.id not in result.regions:
                 result.regions[r.id] = _untranslated(r)
         return result

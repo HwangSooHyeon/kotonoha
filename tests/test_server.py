@@ -169,3 +169,67 @@ def test_pilot_then_bible_screen_then_edit(api, tmp_path):
     assert client.get(f"/api/jobs/{job_id}", headers=H).json()["stage"] == "pilot"
     assert client.post(f"/api/jobs/{job_id}/approve", headers=H).json()["status"] == QUEUED
     assert client.post(f"/api/jobs/{job_id}/approve", headers=H).status_code == 409
+
+
+# ---------- 결과 고치기 API (M5) ----------
+@pytest.mark.fonts
+def test_edit_api_adds_a_region_edits_and_paints(api, tmp_path):
+    from kotonoha.jobs import EditWorker
+
+    from .fakes import DRAWN_B, EditVision, make_edit_bundle, region
+    from .test_editing import BIBLE, P1, P3
+
+    client, st, lib = api
+    root, dets = make_edit_bundle(tmp_path / "vol")
+    plan = client.post("/api/import/plan", json={"paths": [str(root)]}, headers=H).json()
+    (job_id,) = client.post("/api/import/commit", json={"plan": plan, "pilot": False}, headers=H).json()["jobs"]
+    vision = EditVision(dets)
+    fake = FakeProvider(BIBLE, P1, P3, {"regions": [region(2, translation="새 말풍선")], "missing_regions": []})
+    runner = Runner(lib, fake, vision=lambda _: vision, fonts=FontBook.korean, inpaint=no_inpaint)
+    runner.run()
+
+    class Editor:  # 편집 일꾼 대신: 깨운 작업을 기록하고, 테스트가 직접 끝까지 돌린다
+        def __init__(self):
+            self.poked = []
+
+        def poke(self, j):
+            self.poked.append(j)
+
+    st.editor = Editor()
+    worker = EditWorker(runner)
+    pages = client.get(f"/api/jobs/{job_id}/pages", headers=H).json()["pages"]
+    c1 = pages[0]["canvas_id"]
+    v0 = pages[0]["version"]
+    base = f"/api/jobs/{job_id}/pages/{c1}"
+
+    r = client.post(f"{base}/regions", json={"box": list(DRAWN_B)}, headers=H).json()
+    assert r["tag"] == 2 and st.editor.poked == [job_id]
+    new = next(x for x in r["regions"] if x["id"] == 2)
+    assert (new["origin"], new["state"]) == ("user", "reading")
+    worker.drain(job_id)
+    detail = client.get(base, headers=H).json()
+    new = next(x for x in detail["regions"] if x["id"] == 2)
+    assert (new["state"], new["translation"], new["treatment"]) == ("", "새 말풍선", "replace") and new["area"]
+    assert detail["version"] == v0 + 1 and detail["sizes"]["min"] < detail["sizes"]["max"]
+
+    r = client.patch(f"{base}/regions/1", json={"translation": "고침", "size": 30}, headers=H).json()
+    one = next(x for x in r["regions"] if x["id"] == 1)
+    assert one["translation"] == "고침" and one["edit"] == {"text": True, "size": 30}
+    assert client.get(f"/api/jobs/{job_id}/pages", headers=H).json()["pages"][0]["redrawing"]
+    # 다시 그리는 동안에도 지난번 번역본을 보여 준다
+    assert client.get(f"{base}/image", params={"w": 200, "token": "t"}).status_code == 200
+    assert client.patch(f"{base}/regions/1", json={"treatment": "burn"}, headers=H).status_code == 400
+    assert client.patch(f"{base}/regions/9", json={"translation": "x"}, headers=H).status_code == 400
+
+    r = client.post(f"{base}/brush", json={"strokes": [{"mode": "erase", "r": 10, "points": [[50, 50], [80, 60]]}]},
+                    headers=H).json()
+    assert r["brush"]["w"] > 0
+    png = client.get(f"/api/canvases/{c1}/brush", params={"token": "t"})
+    assert png.status_code == 200 and png.headers["content-type"] == "image/png"
+    assert client.delete(f"{base}/brush", headers=H).json()["brush"] is None
+    assert client.get(f"/api/canvases/{c1}/brush", params={"token": "t"}).status_code == 404
+
+    r = client.delete(f"{base}/regions/2", headers=H).json()
+    assert [x["id"] for x in r["regions"]] == [1]
+    worker.drain(job_id)
+    assert lib.job(job_id).status == DONE and lib.job(job_id).exported
