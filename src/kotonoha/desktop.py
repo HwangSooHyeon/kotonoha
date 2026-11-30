@@ -66,6 +66,25 @@ class Engine:
         self.thread.join(timeout=5)
 
 
+def connection_deps() -> dict:
+    """묶은 앱에 연결에 필요한 것이 들어갔는지 (자체 시험): API SDK, 운영체제 키체인 백엔드."""
+    out: dict = {}
+    try:
+        import anthropic
+
+        out["anthropic"] = anthropic.__version__
+    except Exception as e:  # noqa: BLE001 — 시험 결과로 보고한다
+        out["anthropic"] = f"error: {type(e).__name__}: {e}"
+    try:
+        import keyring
+
+        k = keyring.get_keyring()
+        out["keyring"] = f"{type(k).__module__}.{type(k).__name__}"
+    except Exception as e:  # noqa: BLE001
+        out["keyring"] = f"error: {type(e).__name__}: {e}"
+    return out
+
+
 def make_state(self_test: bool, library: Path | None = None) -> AppState:
     """서재와 작업 실행기. 자체 시험은 임시 저장소에서 실행기 없이."""
     import tempfile
@@ -75,17 +94,41 @@ def make_state(self_test: bool, library: Path | None = None) -> AppState:
 
     if self_test:
         return AppState(Library(Path(tempfile.mkdtemp(prefix="kotonoha-selftest-"))))
-    from .ai.claude_cli import ClaudeCodeCLI
+    import os
+
+    from .connect import Connection
     from .jobs import BackgroundRunner, EditWorker, Runner
+    from .library import PAUSED
 
     hub = Hub()
     lib = Library.open(library)
-    runner = Runner(lib, ClaudeCodeCLI())
+    holder: dict = {}
+
+    def changed(what: str) -> None:
+        hub.publish("connect", {"what": what})
+        conn = holder.get("conn")
+        if what == "login" and conn is not None and conn.login.state == "done":
+            # 로그인이 끝났다: 로그인 문제로 멈춘 작업을 대기열로 돌리고 실행기를 깨운다
+            for j in lib.jobs():
+                if j.status == PAUSED and j.pause_reason == "auth":
+                    lib.resume(j.id)
+            if holder.get("bg") is not None:
+                holder["bg"].poke()
+
+    src = os.environ.get("KOTONOHA_ASSETS_FROM")  # 개발용: 같은 구조로 받아 둔 폴더에서 복사
+    conn = Connection(changed, assets_from=Path(src) if src else None)
+    holder["conn"] = conn
+    runner = Runner(lib, conn.switch)
     runner.events.subscribe(lambda ev: hub.publish("job", asdict(ev)))
     bg = BackgroundRunner(runner, on_state=lambda s: hub.publish("runner", {"state": s}))
+    holder["bg"] = bg
     # 결과를 고치면 대기열과 따로 바로 (이 앱의 실행기가 저장소 잠금을 가졌을 때만. 아니면 대기열로 넘긴다)
     editor = EditWorker(runner, can_run=lambda: bg.state == "running", on_requeue=bg.poke)
-    return AppState(lib, hub, bg, editor=editor)
+    from .assets import data_dir
+    from .compare import CompareService
+
+    compare = CompareService(data_dir() / "compare", runner, on_change=lambda d: hub.publish("compare", d))
+    return AppState(lib, hub, bg, editor=editor, conn=conn, compare=compare)
 
 
 def attach_window(state: AppState, window) -> threading.Event:
@@ -279,7 +322,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             info = health(port, token)
             ui_ok = (ui_dir / "index.html").exists()
-            report({"health": info, "ui_bundled": ui_ok}, a.self_test_out)
+            report({"health": info, "ui_bundled": ui_ok, "connect": connection_deps()}, a.self_test_out)
             return 0 if ui_ok or a.dev else 1
         finally:
             engine.stop()

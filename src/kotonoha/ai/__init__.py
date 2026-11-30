@@ -56,7 +56,10 @@ class ModelChoice:
 PRESETS = {
     "quality": (ModelChoice("opus", "high"), ModelChoice("opus", "medium")),
     "balanced": (ModelChoice("opus", "high"), ModelChoice("sonnet", "medium")),
+    "economy": (ModelChoice("sonnet", "high"), ModelChoice("haiku", "medium")),  # 조합 비교로 품질을 먼저 확인
 }
+MODEL_NAMES = ("opus", "sonnet", "haiku")
+EFFORTS = ("low", "medium", "high")
 
 
 @dataclass

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import time
@@ -28,13 +29,17 @@ TRANSIENT_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 529}
 
 
 def find_claude() -> str | None:
-    """PATH에 없을 수도 있다(데스크톱 앱은 셸 PATH를 받지 못한다). 흔한 설치 위치도 본다."""
+    """PATH에 없을 수도 있다(데스크톱 앱은 셸 PATH를 받지 못한다). 흔한 설치 위치도 본다.
+    KOTONOHA_CLAUDE: 개발·시험용으로 실행 파일을 정한다 (없는 경로면 "설치 안 됨")."""
+    if env := os.environ.get("KOTONOHA_CLAUDE"):
+        return env if Path(env).exists() else None
     if found := shutil.which("claude"):
         return found
     home = Path.home()
     for p in (
         home / ".claude" / "local" / "claude",
         home / ".local" / "bin" / "claude",
+        home / ".local" / "bin" / "claude.exe",  # 공식 설치 프로그램 (윈도우)
         Path("/opt/homebrew/bin/claude"),
         Path("/usr/local/bin/claude"),
         home / "AppData" / "Roaming" / "npm" / "claude.cmd",

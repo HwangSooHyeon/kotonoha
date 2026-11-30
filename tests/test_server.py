@@ -233,3 +233,45 @@ def test_edit_api_adds_a_region_edits_and_paints(api, tmp_path):
     assert [x["id"] for x in r["regions"]] == [1]
     worker.drain(job_id)
     assert lib.job(job_id).status == DONE and lib.job(job_id).exported
+
+
+# ---------- 연결 API (M7) ----------
+def test_connect_api_settings_key_and_default_preset(api, tmp_path, monkeypatch):
+    from kotonoha import connect as C
+
+    from .test_connect import MemoryKeys
+
+    monkeypatch.setenv("KOTONOHA_DATA_DIR", str(tmp_path / "data"))
+    client, st, lib = api
+    assert client.get("/api/connect", headers=H).status_code == 501  # 연결 관리자가 없는 엔진 (테스트·자체 시험)
+    keys = MemoryKeys()
+    st.conn = C.Connection(keys=keys, status=lambda: {"installed": True, "logged_in": True, "subscription": "pro",
+                                                     "plan": "pro", "expiring": True, "path": "/x/claude"})
+    d = client.get("/api/connect", headers=H).json()
+    assert (d["recommended"], d["preset"], d["ready"]) == ("economy", "economy", True)
+    assert [p["id"] for p in d["presets"]] == ["quality", "balanced", "economy"]
+    s = client.get("/api/status", headers=H).json()
+    assert s["ready"] and s["login_expiring"] and not s["notice_seen"]
+
+    assert client.patch("/api/connect", json={"preset": "nope"}, headers=H).status_code == 400
+    d = client.patch("/api/connect", json={"preset": "quality", "notice_seen": True}, headers=H).json()
+    assert d["preset"] == "quality" and d["notice_seen"]
+    assert client.put("/api/connect/api-key", json={"key": "nope"}, headers=H).status_code == 400
+    assert client.post("/api/connect/login/code", json={"code": "x"}, headers=H).status_code == 409
+
+    # 가져오기: 프리셋을 고르지 않으면 설정의 기본 프리셋, 직접 고른 조합도 받는다
+    root, _ = make_bundle(tmp_path / "vol")
+    plan = client.post("/api/import/plan", json={"paths": [str(root)]}, headers=H).json()
+    (j1,) = client.post("/api/import/commit", json={"plan": plan}, headers=H).json()["jobs"]
+    assert lib.job(j1).spec.translation.model == "opus"  # quality
+    root2, _ = make_bundle(tmp_path / "vol2")
+    plan = client.post("/api/import/plan", json={"paths": [str(root2)]}, headers=H).json()
+    bad = client.post("/api/import/commit", json={"plan": plan, "models": {"analysis": "x:y", "translation": "a:b"}},
+                      headers=H)
+    assert bad.status_code == 400
+    (j2,) = client.post("/api/import/commit", json={"plan": plan, "models": {"analysis": "sonnet:high",
+                                                                            "translation": "haiku:low"}},
+                        headers=H).json()["jobs"]
+    spec = lib.job(j2).spec
+    assert (spec.analysis.model, spec.translation.model, spec.translation.effort) == ("sonnet", "haiku", "low")
+    assert client.post("/api/compare", json={"source": "/etc"}, headers=H).status_code == 501

@@ -121,6 +121,12 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M15 15l5 5M8 10.5h5" />
     </>
   ),
+  link: (
+    <>
+      <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" />
+      <path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
+    </>
+  ),
   eye: (
     <>
       <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
@@ -224,15 +230,29 @@ export function Segmented<T extends string>({
 }
 
 // ---------- 시트 (가운데 뜨는 창) ----------
-export function Sheet({ children, onClose, wide }: { children: ReactNode; onClose: () => void; wide?: boolean }) {
+/** hidden: 위에 다른 시트를 띄우는 동안 상태는 두고 가린다 (Esc도 받지 않는다) */
+export function Sheet({
+  children,
+  onClose,
+  wide,
+  size,
+  hidden,
+}: {
+  children: ReactNode;
+  onClose: () => void;
+  wide?: boolean;
+  size?: "xl";
+  hidden?: boolean;
+}) {
   useEffect(() => {
+    if (hidden) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, hidden]);
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`glass sheet${wide ? " sheet-wide" : ""}`} role="dialog" aria-modal>
+    <div className="scrim" hidden={hidden} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className={`glass sheet${wide ? " sheet-wide" : ""}${size ? ` sheet-${size}` : ""}`} role="dialog" aria-modal>
         {children}
       </div>
     </div>
