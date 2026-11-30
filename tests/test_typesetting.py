@@ -113,3 +113,26 @@ def test_anchor_uses_text_center_and_nearest_bubble_edge():
     # 한쪽으로 치우치면 가까운 쪽 거리를 쓰되, 말풍선 반지름의 70%보다 작아지지는 않는다
     _, _, rx, _ = anchor_ellipse((140, 150, 160, 250), (100, 50, 300, 350))
     assert rx == pytest.approx(0.7 * 100 * 0.86)
+
+
+# ---------- 사람이 고친 배치 (M5) ----------
+def test_line_breaks_written_by_hand_are_kept(book):
+    img = np.full((800, 600, 3), 255, np.uint8)
+    text = "오늘은 일찍\n들어가고 싶은데"
+    res = typeset(img, [Placement(1, text, (300, 300, 220, 160))], book)
+    (p,) = res.placed
+    assert p.lines == ["오늘은 일찍", "들어가고 싶은데"] and not p.overflow
+    lay = fit("한 줄로 써도\n\n 빈 줄은   빼고", book.chain("dialogue"), (300, 300, 220, 160), 60, 10)
+    assert lay.lines == ["한 줄로 써도", "빈 줄은 빼고"]
+
+
+def test_fixed_size_is_drawn_as_is_and_left_out_of_the_page_size(book):
+    img = np.full((800, 600, 3), 255, np.uint8)
+    ell = (300, 300, 220, 200)
+    auto = [Placement(i, "응", ell) for i in (1, 2)]
+    res = typeset(img, [*auto, Placement(3, "응", ell, size=20, page_size=False)], book, (60, 10))
+    sizes = {p.region_id: p.size for p in res.placed}
+    assert sizes[3] == 20 and sizes[1] == sizes[2] == 60  # 사람이 정한 작은 크기가 다른 대사를 끌어내리지 않는다
+    # 지난번 크기로 그대로 그리는 대사(page_size=True)는 새 대사의 크기 기준에 들어간다
+    res = typeset(img, [Placement(1, "응", ell, size=30), Placement(2, "응", ell)], book, (60, 10))
+    assert {p.region_id: p.size for p in res.placed} == {1: 30, 2: 45}

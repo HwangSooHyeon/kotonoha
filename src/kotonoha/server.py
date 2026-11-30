@@ -71,7 +71,7 @@ class Hub:
                 try:
                     kind, data = await asyncio.wait_for(sub[1].get(), HEARTBEAT)
                 except TimeoutError:
-                    yield ": ping\n\n"
+                    yield "event: ping\ndata: {}\n\n"  # 화면이 연결이 살아 있는지 본다 (주석은 화면에 보이지 않는다)
                     continue
                 yield f"event: {kind}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
         finally:

@@ -174,10 +174,11 @@ def build_mask(img: np.ndarray, r: RegionToClean, pad: int = 4) -> tuple[GlyphMa
     return GlyphMask(x0, y0, mask), ink_c, stroke_c, bg
 
 
-def flat_background(img: np.ndarray, m: GlyphMask, ink: Color) -> tuple[bool, np.ndarray]:
+def flat_background(img: np.ndarray, m: GlyphMask, ink: Color | None) -> tuple[bool, np.ndarray]:
     """마스크 바로 바깥 고리가 고른 바탕인가. 반환: (고른가, 바탕색)
 
     0단계 5-b: 말풍선 외곽선처럼 잉크에 가까운 픽셀은 판정에서 뺀다. 그래서 흰 말풍선이 외곽선에 닿아도 단색으로 채운다.
+    ink=None이면 빼지 않는다 (붓으로 칠한 곳: 그림 경계에 걸치면 단색이 아니라 LaMa로 메우게).
     """
     pad = 6
     h, w = img.shape[:2]
@@ -191,6 +192,8 @@ def flat_background(img: np.ndarray, m: GlyphMask, ink: Color) -> tuple[bool, np
         return False, np.zeros(3)
     bg = np.median(px, axis=0)
     d_bg = np.abs(px - bg).max(axis=1)
+    if ink is None:
+        return float((d_bg <= NEAR_BG).mean()) >= FLAT_RATIO, bg
     d_ink = np.abs(px - np.array(ink)).max(axis=1)
     judged = d_ink > d_bg  # 잉크(외곽선 포함)에 더 가까운 픽셀은 빼고 본다
     if judged.sum() < 20:
@@ -227,17 +230,12 @@ def clean(img: np.ndarray, regions: list[RegionToClean], inpaint: Inpaint | None
         for i in range(1, n):
             x, y, w, h = (int(v) for v in stats[i, :4])
             m = GlyphMask(x, y, labels[y : y + h, x : x + w] == i)
-            # 칠한 곳은 바탕이 대부분이라, 바탕과 뚜렷이 다른 픽셀(남은 글자)을 잉크로 본다
-            bg = np.median(_box_ring(img[max(0, y - 3) : y + h + 3, max(0, x - 3) : x + w + 3]), axis=0)
-            px = img[y : y + h, x : x + w][m.mask].astype(np.int16)
-            far = px[np.abs(px - bg).max(axis=1) > 60]
-            ink = tuple(int(v) for v in (np.median(far, axis=0) if len(far) else 255 - bg))
-            _fill(work, m, ink, lama)
+            _fill(work, m, None, lama)
             out.extra.append(m)
     return out
 
 
-def _fill(work: np.ndarray, m: GlyphMask, ink: Color, lama: Callable[[], Inpaint]) -> str:
+def _fill(work: np.ndarray, m: GlyphMask, ink: Color | None, lama: Callable[[], Inpaint]) -> str:
     """마스크 픽셀을 메운다: 둘레가 고른 바탕이면 단색, 아니면 LaMa. 반환: 쓴 방법."""
     flat, bg = flat_background(work, m, ink)
     if flat:
