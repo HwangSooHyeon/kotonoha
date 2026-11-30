@@ -51,6 +51,33 @@ export type Status = {
   library: string;
   can_pick: boolean;
   presets: string[];
+  /** 화면 언어 (""은 운영체제 언어) */
+  ui_lang: "" | "ko" | "en" | "ja";
+  reduce_transparency: boolean;
+  update: { state: Update["state"]; version: string | null } | null;
+};
+
+/** 새 버전 확인과 업데이트 (M8) */
+export type Update = {
+  state: "idle" | "checking" | "none" | "available" | "downloading" | "ready" | "waiting" | "installing" | "failed";
+  error: string;
+  current: string;
+  checked_at: number | null;
+  latest: { version: string; url: string; notes: string; published_at: string | null } | null;
+  done_bytes: number;
+  total_bytes: number;
+  /** 설치 파일로 바꿀 수 있다 (아니면 릴리스 페이지를 연다) */
+  can_install: boolean;
+};
+
+/** 모델·글꼴 묶음 (M8 모델 관리) */
+export type AssetPack = {
+  id: "base" | "src_ja" | "src_ko" | "font_ko" | "font_ja" | "font_en";
+  size: number;
+  missing_bytes: number;
+  ready: boolean;
+  partial: boolean;
+  files: { name: string; size: number; license: string; ready: boolean; source: string }[];
 };
 
 export type Lang = "ko" | "en" | "ja";
@@ -301,6 +328,9 @@ export type Connect = {
   custom: Combo | null;
   notice_seen: boolean;
   ready: boolean;
+  ui_lang: "" | "ko" | "en" | "ja";
+  reduce_transparency: boolean;
+  check_updates: boolean;
   claude: {
     installed: boolean;
     version?: string;
@@ -322,6 +352,7 @@ export type Connect = {
     done_bytes: number;
     total_bytes: number;
     current: string;
+    packs: AssetPack[];
   };
 };
 
@@ -364,6 +395,7 @@ export const useStatus = () => useQuery({ queryKey: ["status"], queryFn: () => a
 export const useWorks = () => useQuery({ queryKey: ["works"], queryFn: () => api<Work[]>("/works") });
 export const useWork = (id: number) => useQuery({ queryKey: ["work", id], queryFn: () => api<Work>(`/works/${id}`), enabled: id > 0 });
 export const useConnect = () => useQuery({ queryKey: ["connect"], queryFn: () => api<Connect>("/connect"), retry: false });
+export const useUpdate = () => useQuery({ queryKey: ["update"], queryFn: () => api<Update>("/update"), retry: false });
 export const useCompare = () => useQuery({ queryKey: ["compare"], queryFn: () => api<CompareState | null>("/compare") });
 export const useJobs = () => useQuery({ queryKey: ["jobs"], queryFn: () => api<Job[]>("/jobs") });
 export const useBible = (workId: number, target: string = "ko") =>
@@ -458,6 +490,7 @@ export function useEngineEvents({ onDrop }: Handlers) {
       on("bible", ({ work_id }: { work_id: number }) => touch(["bible", work_id], ["page"]));
       on("runner", () => touch(["status"]));
       on("connect", () => touch(["connect"], ["status"]));
+      on("update", () => touch(["update"], ["status"]));
       on("compare", () => touch(["compare"]));
       on("drop", ({ paths }: { paths: string[] }) => dropRef.current(paths));
     };

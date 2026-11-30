@@ -12,6 +12,7 @@
   --line: rgba(20, 30, 60, 0.1);
   --glass: rgba(255, 255, 255, 0.56);
   --glass-strong: rgba(255, 255, 255, 0.78);
+  --glass-solid: #f6f7fa;
   --glass-border: rgba(255, 255, 255, 0.72);
   --glass-shadow: 0 10px 36px rgba(24, 34, 70, 0.13), 0 1px 2px rgba(24, 34, 70, 0.06);
   --glass-hi: inset 0 1px 0 rgba(255, 255, 255, 0.6);
@@ -41,6 +42,7 @@
     --line: rgba(255, 255, 255, 0.1);
     --glass: rgba(32, 36, 48, 0.56);
     --glass-strong: rgba(38, 42, 56, 0.86);
+    --glass-solid: #1d2029;
     --glass-border: rgba(255, 255, 255, 0.12);
     --glass-shadow: 0 10px 36px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.3);
     --glass-hi: inset 0 1px 0 rgba(255, 255, 255, 0.08);
@@ -54,14 +56,26 @@
     --seg-on: rgba(255, 255, 255, 0.17);
   }
 }
+/* 투명도 줄이기: 운영체제 설정, 또는 앱 설정(data-reduce-transparency) */
 @media (prefers-reduced-transparency: reduce) {
   :root {
-    --glass: var(--glass-strong);
+    --glass: var(--glass-solid);
+    --glass-strong: var(--glass-solid);
   }
   .glass {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
+}
+:root[data-reduce-transparency] {
+  --glass: var(--glass-solid);
+  --glass-strong: var(--glass-solid);
+}
+:root[data-reduce-transparency] .glass,
+:root[data-reduce-transparency] .scrim,
+:root[data-reduce-transparency] .btn-glass {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 * {
@@ -2108,4 +2122,74 @@ textarea.field.insp-text {
 }
 .export-err {
   grid-column: 1 / -1;
+}
+
+/* ---------- 설정 (M8) ---------- */
+.settings-sec .setup-body {
+  gap: 12px;
+}
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.settings-row > span {
+  min-width: 92px;
+  font-weight: 600;
+}
+.setup-lang .settings-row > span {
+  min-width: 0;
+  color: var(--muted);
+  font-weight: 500;
+}
+.update-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--faint);
+}
+.update-box .setup-ok {
+  color: var(--accent);
+}
+.pack-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+}
+.pack-pick > .small {
+  min-width: 92px;
+}
+.pack-list {
+  display: flex;
+  flex-direction: column;
+}
+.pack-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.pack-row:first-child {
+  border-top: none;
+}
+.ok-text {
+  color: var(--ok);
+}
+.ext-link {
+  color: var(--accent);
+  text-decoration: none;
+}
+.ext-link:hover {
+  text-decoration: underline;
+}
+.credits {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  columns: 2;
+  font-size: 12.5px;
+  line-height: 1.7;
 }

@@ -21,6 +21,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 import webbrowser
 from collections.abc import Callable
@@ -108,6 +109,14 @@ class Updater:
             self._set("checking")
             try:
                 d = json.loads(_get(self.api))
+            except urllib.error.HTTPError as e:
+                self.checked_at = time.time()
+                if e.code == 404:  # 아직 릴리스가 없다
+                    self._set("none")
+                else:
+                    self._set("failed", tr("새 버전을 확인하지 못했습니다: {e}", "Couldn't check for updates: {e}",
+                                           "新しいバージョンを確認できませんでした: {e}", e=e))
+                return self.to_dict()
             except Exception as e:  # noqa: BLE001 — 오프라인 등: 다음에 다시
                 self.checked_at = time.time()
                 self._set("failed", tr("새 버전을 확인하지 못했습니다: {e}", "Couldn't check for updates: {e}",

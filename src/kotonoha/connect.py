@@ -338,15 +338,28 @@ class ProviderSwitch:
         return self.current().complete(system, content, schema, model, effort)
 
 
+class NoKey:
+    """API 키 연결을 골랐는데 키가 없다: 부르면 로그인 필요 오류 (작업은 멈추고 화면이 키를 넣으라고 알린다).
+    Claude Code로 대신 부르지 않는다: 사용자가 고르지 않은 계정의 사용량을 쓰게 되므로."""
+
+    def complete(self, *a, **kw) -> Completion:
+        from .ai.provider import AuthRequired
+
+        raise AuthRequired(tr("API 키가 없습니다. 설정에서 키를 넣으세요.", "No API key. Add one in Settings.",
+                              "APIキーがありません。設定でキーを入力してください。"))
+
+
 def make_provider(settings: Callable[[], Settings], keys: KeyStore):
-    """설정대로 제공자를 만든다. API 키가 없으면 Claude Code로 (호출할 때 로그인 필요 오류가 난다)."""
+    """설정대로 제공자를 만든다: 구독 연결이면 Claude Code, API 키 연결이면 그 키 (없으면 NoKey)."""
 
     def make():
         s = settings()
-        if s.connection == "api_key" and (key := keys.get()):
-            from .ai.claude_api import ClaudeAPI
+        if s.connection == "api_key":
+            if key := keys.get():
+                from .ai.claude_api import ClaudeAPI
 
-            return ClaudeAPI(key)
+                return ClaudeAPI(key)
+            return NoKey()
         return ClaudeCodeCLI()
 
     return make
