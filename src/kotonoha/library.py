@@ -37,7 +37,7 @@ from .ai.provider import Completion
 from .importing import read_bundle
 from .vision import Box, DetectedRegion, GlyphMask
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # 번역 작업 상태
 QUEUED = "queued"  # 대기열에서 차례를 기다림
@@ -48,6 +48,10 @@ DONE = "done"
 FAILED = "failed"  # 다시 시작할 수 있다
 CANCELLED = "cancelled"
 UNFINISHED = (QUEUED, RUNNING, WAITING, PAUSED, FAILED)
+
+# 시험 번역 (ADR-0006): 새 이야기마다 앞부분만 먼저 번역하고 멈춘다 (pause_reason = pilot)
+PILOT_PENDING = "pending"  # 시험분을 번역하는 중이거나 확인을 기다림
+PILOT_APPROVED = "approved"
 
 _SCHEMA = """
 CREATE TABLE work (
@@ -173,9 +177,39 @@ CREATE INDEX job_status ON job(status);
 CREATE INDEX region_canvas ON region(canvas_id);
 """
 
+# 버전 올리기: 키의 버전에서 다음 버전으로. 새 저장소도 v1을 만든 뒤 차례로 올린다.
+_MIGRATIONS = {
+    1: """
+ALTER TABLE translation ADD COLUMN refs TEXT NOT NULL DEFAULT '{}';      -- {"mentions": [인물 id], "terms": [용어 원문]}
+ALTER TABLE job ADD COLUMN pilot TEXT NOT NULL DEFAULT '';               -- '' | pending | approved
+ALTER TABLE job_canvas ADD COLUMN story TEXT NOT NULL DEFAULT '';        -- 작품 분석이 정한 이야기 id
+ALTER TABLE job_canvas ADD COLUMN pilot INTEGER NOT NULL DEFAULT 0;      -- 시험 번역할 페이지
+ALTER TABLE bible ADD COLUMN origin TEXT NOT NULL DEFAULT 'analysis';    -- analysis | edit (사람이 고침)
+CREATE TABLE scene (                                                     -- 설정집 화면의 얼굴과 근거 장면
+    id INTEGER PRIMARY KEY,
+    work_id INTEGER NOT NULL REFERENCES work(id),
+    character TEXT NOT NULL,
+    canvas_id INTEGER NOT NULL REFERENCES canvas(id),
+    tag INTEGER,                                                         -- 그 인물이 하는 대사 (영역 꼬리표)
+    face TEXT,                                                           -- 얼굴 상자 (원본 픽셀, AI가 짚은 대략의 위치)
+    job_id INTEGER,
+    created_at REAL NOT NULL
+);
+CREATE INDEX scene_work ON scene(work_id);
+CREATE INDEX job_canvas_canvas ON job_canvas(canvas_id);
+""",
+}
+
 
 class RunnerBusy(Exception):
     """다른 실행기(앱이나 다른 명령줄)가 이 저장소의 대기열을 처리하고 있다."""
+
+
+class BibleConflict(Exception):
+    """고치는 동안 설정집이 바뀌었다 (다른 묶음의 작품 분석이 끝남 등). 다시 읽고 고쳐야 한다."""
+
+
+PILOT_PAGES = 10  # 시험 번역 분량: 이야기마다 앞 10페이지 (ADR-0006)
 
 
 @dataclass(frozen=True)
@@ -184,18 +218,21 @@ class JobSpec:
     display: str = "ko"
     analysis: ModelChoice = field(default_factory=lambda: ModelChoice("opus", "high"))
     translation: ModelChoice = field(default_factory=lambda: ModelChoice("sonnet", "medium"))
+    pilot: int = PILOT_PAGES  # 새 이야기의 시험 번역 페이지 수. 0이면 시험 번역 없이 끝까지
 
     def to_json(self) -> str:
         return json.dumps({
             "target": self.target, "display": self.display,
             "analysis": f"{self.analysis.model}:{self.analysis.effort}",
             "translation": f"{self.translation.model}:{self.translation.effort}",
+            "pilot": self.pilot,
         })
 
     @classmethod
     def from_json(cls, s: str) -> JobSpec:
         d = json.loads(s)
-        return cls(d["target"], d["display"], ModelChoice.parse(d["analysis"]), ModelChoice.parse(d["translation"]))
+        return cls(d["target"], d["display"], ModelChoice.parse(d["analysis"]), ModelChoice.parse(d["translation"]),
+                   int(d.get("pilot", 0)))  # M3까지 만든 작업에는 시험 번역이 없었다
 
 
 @dataclass(frozen=True)
@@ -255,6 +292,8 @@ class JobCanvas:
     rendered: bool
     staged: list[str]
     patch: Patch | None
+    story: str = ""
+    pilot: bool = False
 
 
 @dataclass(frozen=True)
@@ -271,6 +310,39 @@ class Job:
     output: Path
     exported: bool
     created_at: float
+    pilot: str = ""  # '' | pending | approved
+
+
+@dataclass(frozen=True)
+class BibleRec:
+    work_id: int
+    target: str
+    version: int
+    data: dict
+    origin: str  # analysis | edit
+    note: str
+    created_at: float
+
+
+@dataclass(frozen=True)
+class SceneRec:
+    character: str
+    canvas_id: int
+    tag: int | None
+    face: Box | None
+    job_id: int | None = None  # 그 장면을 찾은 작품 분석 (결과 보기로 그 페이지를 열 때)
+
+
+@dataclass(frozen=True)
+class StaleLine:
+    """번역한 뒤 설정집이 바뀐 대사 (다시 번역할지 따져 볼 것)."""
+
+    region_id: int
+    canvas_id: int
+    page: int  # 묶음 안 페이지 번호 (1부터)
+    bible_version: int | None
+    story: str
+    result: RegionResult
 
 
 @dataclass
@@ -326,12 +398,13 @@ class Library:
             v = self._db.execute("PRAGMA user_version").fetchone()[0]
             if v > SCHEMA_VERSION:
                 raise RuntimeError(f"library was made by a newer Kotonoha (schema {v} > {SCHEMA_VERSION})")
-            if v == 0:
-                with self._tx() as db:  # executescript는 트랜잭션을 먼저 끝내 버려서 한 문장씩
-                    for stmt in _SCHEMA.split(";"):
-                        if stmt.strip():
-                            db.execute(stmt)
-                    db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            with self._tx() as db:  # executescript는 트랜잭션을 먼저 끝내 버려서 한 문장씩
+                script = (_SCHEMA if v == 0 else "") + "".join(_MIGRATIONS[n] for n in range(max(v, 1), SCHEMA_VERSION))
+                if not script:
+                    return
+                for stmt in _statements(script):
+                    db.execute(stmt)
+                db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:
@@ -517,12 +590,25 @@ class Library:
         w = self._one(_JOB_SELECT + " WHERE j.status=? ORDER BY j.resume_at LIMIT 1", (WAITING,))
         if w:
             return ("run" if (w["resume_at"] or 0) <= now else "wait"), _job(w)
+        # 같은 작품의 시험 번역이 확인을 기다리면, 아직 분석하지 않은 다음 권은 기다린다 (승인된 설정집으로 이어 쓰게)
         q = self._one(
-            _JOB_SELECT + " WHERE j.status=? ORDER BY "
+            _JOB_SELECT + " WHERE j.status=? AND NOT (j.bible_version IS NULL AND EXISTS ("
+            " SELECT 1 FROM job j3 JOIN bundle b3 ON b3.id=j3.bundle_id WHERE b3.work_id=b.work_id AND j3.id!=j.id"
+            " AND j3.target_lang=j.target_lang AND j3.pilot=? AND j3.status!=?)) ORDER BY "
             "(SELECT MIN(j2.id) FROM job j2 JOIN bundle b2 ON b2.id=j2.bundle_id "
             " WHERE b2.work_id=b.work_id AND j2.status=?), b.volume IS NULL, b.volume, b.id, j.id LIMIT 1",
-            (QUEUED, QUEUED))
+            (QUEUED, PILOT_PENDING, CANCELLED, QUEUED))
         return ("run", _job(q)) if q else None
+
+    def held_for_pilot(self, job_id: int) -> bool:
+        """같은 작품의 시험 번역 확인을 기다리느라 대기열에서 쉬는 중인가 (화면 표시용)."""
+        j = self.job(job_id)
+        if j.status != QUEUED or j.bible_version is not None:
+            return False
+        return self._one(
+            "SELECT 1 FROM job j3 JOIN bundle b3 ON b3.id=j3.bundle_id WHERE b3.work_id=? AND j3.id!=? "
+            "AND j3.target_lang=? AND j3.pilot=? AND j3.status!=?",
+            (j.work_id, j.id, j.spec.target, PILOT_PENDING, CANCELLED)) is not None
 
     def _set(self, job_id: int, frm: tuple[str, ...], **fields) -> bool:
         fields["updated_at"] = time.time()
@@ -539,6 +625,16 @@ class Library:
     def resume(self, job_id: int) -> bool:
         """멈춘 작업을 대기열로. 한도로 기다리는 작업이면 "지금 다시 해 보기"."""
         return self._set(job_id, (PAUSED, FAILED, WAITING), status=QUEUED, pause_reason="", resume_at=None, error="")
+
+    def approve_pilot(self, job_id: int) -> bool:
+        """시험 번역을 승인: 나머지 페이지를 번역하러 대기열로."""
+        with self._tx() as db:
+            ok = db.execute("UPDATE job SET pilot=?, updated_at=? WHERE id=? AND pilot=? AND status!=?",
+                            (PILOT_APPROVED, time.time(), job_id, PILOT_PENDING, CANCELLED)).rowcount > 0
+            if ok:
+                db.execute("UPDATE job SET status=?, pause_reason='', updated_at=? WHERE id=? AND status=? "
+                           "AND pause_reason='pilot'", (QUEUED, time.time(), job_id, PAUSED))
+        return ok
 
     def cancel(self, job_id: int) -> bool:
         running = self.job(job_id).status == RUNNING
@@ -597,11 +693,13 @@ class Library:
     # ---------- 번역 작업: 단계별 결과 (체크포인트) ----------
     def job_canvases(self, job_id: int) -> list[JobCanvas]:
         rows = self._all(
-            "SELECT c.*, jc.translated_at, jc.rendered_at, jc.staged, jc.patch_file, jc.patch_x, jc.patch_y "
-            "FROM job_canvas jc JOIN canvas c ON c.id=jc.canvas_id WHERE jc.job_id=? ORDER BY c.idx", (job_id,))
+            "SELECT c.*, jc.translated_at, jc.rendered_at, jc.staged, jc.patch_file, jc.patch_x, jc.patch_y, "
+            "jc.story, jc.pilot FROM job_canvas jc JOIN canvas c ON c.id=jc.canvas_id WHERE jc.job_id=? ORDER BY c.idx",
+            (job_id,))
         return [
             JobCanvas(_canvas(r), r["translated_at"] is not None, r["rendered_at"] is not None,
-                      json.loads(r["staged"]), Patch(r["patch_file"], r["patch_x"], r["patch_y"]) if r["patch_file"] else None)
+                      json.loads(r["staged"]), Patch(r["patch_file"], r["patch_x"], r["patch_y"]) if r["patch_file"] else None,
+                      r["story"], bool(r["pilot"]))
             for r in rows
         ]
 
@@ -619,9 +717,127 @@ class Library:
     def bible(self, job: Job) -> dict:
         if job.bible_version is None:
             return {}
+        return self.bible_at(job.work_id, job.spec.target, job.bible_version)
+
+    def bible_at(self, work_id: int, target: str, version: int | None) -> dict:
+        if version is None:
+            return {}
         r = self._one("SELECT data FROM bible WHERE work_id=? AND target_lang=? AND version=?",
-                      (job.work_id, job.spec.target, job.bible_version))
+                      (work_id, target, version))
         return json.loads(r["data"]) if r else {}
+
+    def latest_bible(self, work_id: int, target: str) -> BibleRec | None:
+        r = self._one("SELECT * FROM bible WHERE work_id=? AND target_lang=? ORDER BY version DESC LIMIT 1",
+                      (work_id, target))
+        return BibleRec(r["work_id"], r["target_lang"], r["version"], json.loads(r["data"]), r["origin"], r["note"],
+                        r["created_at"]) if r else None
+
+    def save_analysis(self, job_id: int, data: dict, note: str, stories: dict[int, str], pilot: set[int],
+                      scenes: list[SceneRec]) -> int:
+        """작품 분석 결과를 한 트랜잭션에: 설정집 새 버전, 페이지마다 이야기, 시험 번역할 페이지, 얼굴과 근거 장면.
+        stories·pilot은 캔버스 id 기준."""
+        job = self.job(job_id)
+        now = time.time()
+        with self._tx() as db:
+            v = db.execute("SELECT COALESCE(MAX(version), 0) + 1 FROM bible WHERE work_id=? AND target_lang=?",
+                           (job.work_id, job.spec.target)).fetchone()[0]
+            db.execute("INSERT INTO bible(work_id, target_lang, version, data, job_id, note, created_at) "
+                       "VALUES (?,?,?,?,?,?,?)",
+                       (job.work_id, job.spec.target, v, json.dumps(data, ensure_ascii=False), job_id, note, now))
+            db.executemany("UPDATE job_canvas SET story=?, pilot=? WHERE job_id=? AND canvas_id=?",
+                           [(story, int(cid in pilot), job_id, cid) for cid, story in stories.items()])
+            db.execute("DELETE FROM scene WHERE job_id=?", (job_id,))
+            db.executemany("INSERT INTO scene(work_id, character, canvas_id, tag, face, job_id, created_at) "
+                           "VALUES (?,?,?,?,?,?,?)",
+                           [(job.work_id, x.character, x.canvas_id, x.tag, _j(x.face), job_id, now) for x in scenes])
+            db.execute("UPDATE job SET bible_version=?, pilot=?, updated_at=? WHERE id=?",
+                       (v, PILOT_PENDING if pilot else "", now, job_id))
+        return v
+
+    def scenes(self, work_id: int) -> list[SceneRec]:
+        """작품의 얼굴과 근거 장면 (먼저 분석한 묶음부터)."""
+        return [SceneRec(r["character"], r["canvas_id"], r["tag"], _tuple(r["face"]), r["job_id"])
+                for r in self._all("SELECT * FROM scene WHERE work_id=? ORDER BY id", (work_id,))]
+
+    def save_bible_edit(self, work_id: int, target: str, data: dict, base: int | None,
+                        revise: set[int], unaffected: dict[int, list[int]]) -> int:
+        """사람이 고친 설정집을 새 버전으로. base: 고치기 시작한 버전 (그새 바뀌었으면 BibleConflict).
+
+        분석을 마친 작업(같은 작품·번역 언어)은 모두 새 버전을 쓴다. revise: 다시 번역할 대사가 있는 작업 —
+        끝난 작업과 시험 번역 확인을 기다리던 작업은 대기열로 돌린다. unaffected: 작업 → 영향 없는 대사(영역 id),
+        새 버전으로 번역한 것으로 친다."""
+        now = time.time()
+        with self._tx() as db:
+            cur = db.execute("SELECT MAX(version) FROM bible WHERE work_id=? AND target_lang=?",
+                             (work_id, target)).fetchone()[0]
+            if cur != base:
+                raise BibleConflict(f"bible is at version {cur}, edit started from {base}")
+            v = (cur or 0) + 1
+            db.execute("INSERT INTO bible(work_id, target_lang, version, data, job_id, note, origin, created_at) "
+                       "VALUES (?,?,?,?,NULL,'','edit',?)",
+                       (work_id, target, v, json.dumps(data, ensure_ascii=False), now))
+            jobs = db.execute("SELECT j.id, j.status, j.pause_reason FROM job j JOIN bundle b ON b.id=j.bundle_id "
+                              "WHERE b.work_id=? AND j.target_lang=? AND j.bible_version IS NOT NULL AND j.status!=?",
+                              (work_id, target, CANCELLED)).fetchall()
+            for j in jobs:
+                db.execute("UPDATE job SET bible_version=?, updated_at=? WHERE id=?", (v, now, j["id"]))
+                if j["id"] in revise and (j["status"] == DONE or (j["status"] == PAUSED and j["pause_reason"] == "pilot")):
+                    db.execute("UPDATE job SET status=?, pause_reason='', updated_at=? WHERE id=?", (QUEUED, now, j["id"]))
+                if rids := unaffected.get(j["id"]):
+                    db.executemany("UPDATE translation SET bible_version=? WHERE job_id=? AND region_id=?",
+                                   [(v, j["id"], rid) for rid in rids])
+        return v
+
+    def stale_lines(self, job_id: int, version: int) -> list[StaleLine]:
+        """version보다 옛 설정집으로 번역한 대사 (번역문이 있는 글자만). 원문 유지·무시한 영역은 뺀다."""
+        rows = self._all(
+            "SELECT t.*, r.tag, r.canvas_id, c.idx, jc.story FROM translation t JOIN region r ON r.id=t.region_id "
+            "JOIN canvas c ON c.id=r.canvas_id JOIN job_canvas jc ON jc.job_id=t.job_id AND jc.canvas_id=c.id "
+            "WHERE t.job_id=? AND (t.bible_version IS NULL OR t.bible_version<?) ORDER BY c.idx, r.tag",
+            (job_id, version))
+        return [StaleLine(r["region_id"], r["canvas_id"], r["idx"] + 1, r["bible_version"], r["story"], _result(r))
+                for r in rows]
+
+    def stale_count(self, job_id: int, version: int | None) -> int:
+        if version is None:
+            return 0
+        return self._one("SELECT COUNT(*) n FROM translation WHERE job_id=? AND (bible_version IS NULL OR "
+                         "bible_version<?)", (job_id, version))["n"]
+
+    def bump_lines(self, job_id: int, region_ids: list[int], version: int) -> None:
+        """설정집이 바뀌었지만 영향이 없는 대사: 새 버전으로 번역한 것으로 친다."""
+        with self._tx() as db:
+            db.executemany("UPDATE translation SET bible_version=? WHERE job_id=? AND region_id=?",
+                           [(version, job_id, rid) for rid in region_ids])
+
+    def save_revision(self, job_id: int, updates: dict[int, tuple[str, str, list[str]]], version: int) -> int:
+        """다시 번역한 대사: 영역 id → (번역문, 메모, 검토 필요 표시). 번역문이 바뀐 페이지는 다시 그리고,
+        다시 내보낸다. 반환: 번역문이 바뀐 대사 수."""
+        changed = 0
+        with self._tx() as db:
+            pages = set()
+            for rid, (text, memo, flags) in updates.items():
+                r = db.execute("SELECT t.text, r.canvas_id FROM translation t JOIN region r ON r.id=t.region_id "
+                               "WHERE t.job_id=? AND t.region_id=?", (job_id, rid)).fetchone()
+                if r is None:
+                    continue
+                fresh = r["text"] != text
+                if fresh:
+                    changed += 1
+                    pages.add(r["canvas_id"])
+                # font_size=0: 새로 배치할 글 (다시 그릴 때 넘치면 더 짧은 번역을 받아도 되는 것은 이것뿐)
+                db.execute("UPDATE translation SET text=?, memo=?, flags=?, bible_version=?, "
+                           "font_size=CASE WHEN ? THEN 0 ELSE font_size END WHERE job_id=? AND region_id=?",
+                           (text, memo, json.dumps(flags), version, fresh, job_id, rid))
+            db.executemany("UPDATE job_canvas SET rendered_at=NULL WHERE job_id=? AND canvas_id=?",
+                           [(job_id, cid) for cid in pages])
+            if pages:
+                db.execute("UPDATE job SET exported_at=NULL, updated_at=? WHERE id=?", (time.time(), job_id))
+        return changed
+
+    def unrender(self, job_id: int, canvas_id: int) -> None:
+        """다 그린 페이지 파일을 잃었을 때: 그 페이지를 다시 그리게 한다."""
+        self._update("UPDATE job_canvas SET rendered_at=NULL WHERE job_id=? AND canvas_id=?", (job_id, canvas_id))
 
     def save_translation(self, job_id: int, canvas_id: int, results: dict[int, RegionResult],
                          missing: list[MissingRegion], bible_version: int | None) -> None:
@@ -633,10 +849,11 @@ class Library:
             for rid, r in results.items():
                 db.execute(
                     "INSERT INTO translation(job_id, region_id, is_text, reading_order, kind, tone, speaker, "
-                    "speaker_confidence, addressee, source_text, text, memo, flags, bible_version) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "speaker_confidence, addressee, source_text, text, memo, flags, bible_version, refs) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (job_id, rid, int(r.is_text), r.reading_order, r.kind, r.tone, r.speaker, r.speaker_confidence,
-                     r.addressee, r.source_text, r.translation, r.memo, json.dumps(r.flags), bible_version))
+                     r.addressee, r.source_text, r.translation, r.memo, json.dumps(r.flags), bible_version,
+                     json.dumps({"mentions": r.mentions, "terms": r.terms}, ensure_ascii=False)))
             for m in missing:
                 db.execute("INSERT INTO missing_region(job_id, canvas_id, location_hint, kind, source_text, "
                            "translation) VALUES (?,?,?,?,?,?)",
@@ -649,21 +866,22 @@ class Library:
                          "WHERE t.job_id=? AND r.canvas_id=?", (job_id, canvas_id))
         out = {}
         for r in rows:
-            res = RegionResult(r["tag"], bool(r["is_text"]), r["reading_order"], r["kind"], r["tone"], r["speaker"],
-                               r["speaker_confidence"], r["addressee"], r["source_text"], r["text"], r["memo"],
-                               json.loads(r["flags"]))
+            res = _result(r)
             out[r["region_id"]] = TranslationRec(r["region_id"], res, r["treatment"], r["clean_method"],
                                                  _tuple(r["ink"]), _tuple(r["stroke"]), r["font_size"],
                                                  _tuple(r["text_bbox"]))
         return out
 
-    def previous_lines(self, job_id: int, before_idx: int) -> list[str]:
-        """앞 페이지 가운데 번역문이 있는 마지막 페이지의 대사 (흐름용). 글자 없는 페이지는 건너뛴다."""
+    def previous_lines(self, job_id: int, before_idx: int, story: str | None = None) -> list[str]:
+        """앞 페이지 가운데 번역문이 있는 마지막 페이지의 대사 (흐름용). 글자 없는 페이지는 건너뛴다.
+        story를 주면 같은 이야기 안에서만 (옴니버스에서 앞 편의 대사가 흐름으로 들어가지 않게)."""
         rows = self._all(
             "SELECT c.idx, t.speaker, t.source_text, t.text FROM translation t "
             "JOIN region r ON r.id=t.region_id JOIN canvas c ON c.id=r.canvas_id "
-            "WHERE t.job_id=? AND c.idx<? AND t.is_text=1 AND t.text!='' ORDER BY c.idx DESC, t.reading_order",
-            (job_id, before_idx))
+            "JOIN job_canvas jc ON jc.job_id=t.job_id AND jc.canvas_id=c.id "
+            "WHERE t.job_id=? AND c.idx<? AND t.is_text=1 AND t.text!='' AND (? IS NULL OR jc.story=?) "
+            "ORDER BY c.idx DESC, t.reading_order",
+            (job_id, before_idx, story, story))
         if not rows:
             return []
         last = rows[0]["idx"]
@@ -703,11 +921,13 @@ class Library:
         return {"calls": r["n"], "wall_s": round(r["s"], 1), "cost_usd_equivalent": round(r["c"], 4)}
 
     def progress(self, job_id: int) -> dict:
+        """페이지 수. pilot_*: 시험 번역할 페이지 가운데."""
         r = self._one(
             "SELECT COUNT(*) total, SUM(c.detected_at IS NOT NULL) detected, SUM(jc.translated_at IS NOT NULL) "
-            "translated, SUM(jc.rendered_at IS NOT NULL) rendered FROM job_canvas jc "
+            "translated, SUM(jc.rendered_at IS NOT NULL) rendered, SUM(jc.pilot) pilot, "
+            "SUM(jc.pilot AND jc.rendered_at IS NOT NULL) pilot_rendered FROM job_canvas jc "
             "JOIN canvas c ON c.id=jc.canvas_id WHERE jc.job_id=?", (job_id,))
-        return {k: r[k] or 0 for k in ("total", "detected", "translated", "rendered")}
+        return {k: r[k] or 0 for k in ("total", "detected", "translated", "rendered", "pilot", "pilot_rendered")}
 
     def review_flags(self, job_id: int) -> dict[int, list[str]]:
         """캔버스 id → 그 페이지의 검토 필요 표시들 (위치 확인 필요 포함). 결과 화면의 페이지 목록용."""
@@ -752,6 +972,12 @@ class Library:
 _JOB_SELECT = "SELECT j.*, b.work_id FROM job j JOIN bundle b ON b.id=j.bundle_id"
 
 
+def _statements(script: str) -> list[str]:
+    """주석(--)을 떼고 ;로 나눈다."""
+    body = "\n".join(line.split("--", 1)[0] for line in script.splitlines())
+    return [x.strip() for x in body.split(";") if x.strip()]
+
+
 def _qs(items) -> str:
     return ",".join("?" * len(items))
 
@@ -759,6 +985,13 @@ def _qs(items) -> str:
 def _bundle(r: sqlite3.Row) -> BundleRec:
     return BundleRec(r["id"], r["work_id"], Path(r["source_path"]), r["kind"], r["format"], r["volume"],
                      r["source_lang"])
+
+
+def _result(r: sqlite3.Row) -> RegionResult:
+    refs = json.loads(r["refs"] or "{}")
+    return RegionResult(r["tag"], bool(r["is_text"]), r["reading_order"], r["kind"], r["tone"], r["speaker"],
+                        r["speaker_confidence"], r["addressee"], r["source_text"], r["text"], r["memo"],
+                        json.loads(r["flags"]), refs.get("mentions", []), refs.get("terms", []))
 
 
 def _canvas(r: sqlite3.Row) -> CanvasRec:
@@ -770,7 +1003,7 @@ def _canvas(r: sqlite3.Row) -> CanvasRec:
 def _job(r: sqlite3.Row) -> Job:
     return Job(r["id"], r["bundle_id"], r["work_id"], JobSpec.from_json(r["spec"]), r["status"], r["pause_reason"],
                r["resume_at"], r["error"], r["bible_version"], Path(r["output_path"]), r["exported_at"] is not None,
-               r["created_at"])
+               r["created_at"], r["pilot"])
 
 
 if os.name == "nt":

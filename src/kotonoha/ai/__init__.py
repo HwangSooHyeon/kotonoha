@@ -1,8 +1,9 @@
 """AI: 작품 분석과 번역 (v1-plan 2.4). 의미를 맡는다 — 설정집, 화자 판단, 원문 교정, 번역, 종류·어조 (ADR-0005).
 
     tr = Translator(ClaudeCodeCLI(), "ja", "ko", display="ko")
-    bible = tr.analyze(pages)
+    raw = tr.analyze(pages, existing_bible)          # 설정집 + 이야기 구간 + 인물이 나온 곳
     result = tr.translate_page(page, bible, previous)
+    revised = tr.revise(lines, bible, edits)         # 설정집을 고친 뒤 영향받은 대사만
 
 숨기는 것: 프롬프트와 스키마, 영역 번호 꼬리표(Set-of-Mark), 빠진 번호 재요청, 일시적 오류 재시도,
 거절된 페이지의 "이미지 없이 대사만" 1회 재요청, 검토 필요 표시.
@@ -34,6 +35,8 @@ RETRY_SLEEPS = (2.0, 8.0)  # 일시적 오류 재시도 간격
 FLAG_SPEAKER = "speaker_check"  # 화자 확인
 FLAG_TEXT_ONLY = "text_only"  # 이미지 없이 대사만 번역됨: 화자와 호칭을 확인하고 직접 고치세요
 FLAG_UNTRANSLATED = "untranslated"  # 번역되지 않음 (거절 또는 응답 누락)
+FLAG_STALE = "bible_stale"  # 설정집을 고친 것이 반영되지 않음 (다시 번역 호출이 거절되거나 응답이 빠짐)
+FLAG_PARTICLE = "particle"  # 이름 뒤 조사가 받침에 맞지 않아 보임
 
 
 @dataclass
@@ -84,6 +87,20 @@ class RegionResult:
     translation: str
     memo: str
     flags: list[str] = field(default_factory=list)
+    mentions: list[str] = field(default_factory=list)  # 이름이 나온 설정집 인물 id
+    terms: list[str] = field(default_factory=list)  # 쓴 설정집 용어 원문
+
+
+@dataclass
+class ReviseItem:
+    """설정집을 고친 뒤 다시 번역할 대사 하나 (이미지 없이: 원문, 지금 번역문, 화자를 보낸다)."""
+
+    id: int
+    page: int
+    speaker: str
+    addressee: str
+    source_text: str
+    translation: str
 
 
 @dataclass
@@ -135,6 +152,10 @@ def mark_regions(img: np.ndarray, regions: list[RegionInput]) -> np.ndarray:
         d.rectangle([tx, ty, tx + tw + 12, ty + th + 10], fill=(255, 0, 255))
         d.text((tx + 6, ty + 2), tag, font=f, fill="white")
     return np.array(im)
+
+
+def ocr_lines(page: PageInput) -> str:
+    return "\n".join(f"#{r.id} {r.ocr_text}" for r in page.regions) or "(no text)"
 
 
 def region_lines(page: PageInput) -> str:
@@ -200,8 +221,9 @@ class Translator:
                 bad_output_retried = True
 
     # ---------- 작품 분석 ----------
-    def analyze(self, pages: list[PageInput]) -> dict:
-        """이미지가 있는 페이지 가운데 견본만 이미지로 보내고, 인식 결과 글자는 전부 보낸다."""
+    def analyze(self, pages: list[PageInput], existing: dict | None = None) -> dict:
+        """이미지가 있는 페이지 가운데 견본만 (영역 번호를 그려서) 이미지로 보내고, 인식 결과 글자는 전부 보낸다.
+        existing: 같은 작품의 기존 설정집 (다음 묶음이면 이어 쓴다). 반환: ANALYSIS_SCHEMA 모양."""
         content: list[Block] = [
             {"type": "text", "text": "Pages in order. Images are a sample; OCR text covers every page."}
         ]
@@ -209,11 +231,10 @@ class Translator:
         for p in pages:
             content.append({"type": "text", "text": f"Page {p.number}:"})
             if p.number in shown:
-                content.append(encode_image(p.image, ANALYSIS_EDGE))
-            ocr = "\n".join(r.ocr_text for r in p.regions) or "(no text)"
-            content.append({"type": "text", "text": "OCR:\n" + ocr})
-        system = prompts.analysis_system(self.source, self.target, self.display)
-        return self._call(system, content, prompts.BIBLE_SCHEMA, self.analysis).output
+                content.append(encode_image(mark_regions(p.image, p.regions), ANALYSIS_EDGE))
+            content.append({"type": "text", "text": "OCR:\n" + ocr_lines(p)})
+        system = prompts.analysis_system(self.source, self.target, self.display, existing)
+        return self._call(system, content, prompts.ANALYSIS_SCHEMA, self.analysis).output
 
     # ---------- 번역 ----------
     def translate_page(self, page: PageInput, bible: dict, previous: list[str] | None = None) -> PageTranslation:
@@ -273,9 +294,10 @@ class Translator:
     def _merge(self, result: PageTranslation, output: dict, page: PageInput, ids: set[int], with_missing=True):
         for raw in output.get("regions", []):
             try:
-                r = RegionResult(**{k: raw[k] for k in prompts._REGION_PROPS})
+                r = RegionResult(**{k: raw[k] for k in prompts._REGION_PROPS if k not in _REFS})
             except (KeyError, TypeError):
                 continue
+            r.mentions, r.terms = (_strs(raw.get(k)) for k in _REFS)
             if r.id not in ids or r.id in result.regions:
                 continue
             r.translation = " ".join(r.translation.split())  # 줄바꿈은 식자가 정한다
@@ -313,6 +335,36 @@ class Translator:
                 result.regions[r.id] = _untranslated(r)
         return result
 
+    # ---------- 설정집을 고친 뒤 ----------
+    def revise(self, items: list[ReviseItem], bible: dict, edits: list[str]) -> dict[int, tuple[str, str]]:
+        """영향받은 대사를 고친 설정집으로 다시 번역한다. 반환: id → (번역문, 메모). 빠진 id는 한 번 더 묻고,
+        그래도 빠지거나 거절되면 결과에 넣지 않는다(부른 쪽이 "설정집 반영 안 됨"으로 표시)."""
+        if not items:
+            return {}
+        system = prompts.revise_system(self.source, self.target, self.display, bible)
+        out: dict[int, tuple[str, str]] = {}
+        todo = list(items)
+        for _ in range(2):
+            lines = "\n".join(
+                f"#{i.id} (page {i.page}) {i.speaker or '?'} → {i.addressee or '?'}\n"
+                f"  source: {json.dumps(i.source_text, ensure_ascii=False)}\n"
+                f"  current: {json.dumps(i.translation, ensure_ascii=False)}"
+                for i in todo
+            )
+            text = "Edits:\n" + "\n".join(f"- {e}" for e in edits) + "\n\nLines:\n" + lines
+            try:
+                c = self._call(system, [{"type": "text", "text": text}], prompts.REVISE_SCHEMA, self.translation)
+            except (Refused, BadOutput):
+                break
+            wanted = {i.id for i in todo}
+            for x in c.output.get("items", []):
+                if x.get("id") in wanted and isinstance(x.get("translation"), str) and x["translation"].strip():
+                    out[x["id"]] = (" ".join(x["translation"].split()), x.get("memo") or "")
+            todo = [i for i in todo if i.id not in out]
+            if not todo:
+                break
+        return out
+
     # ---------- 넘칠 때 ----------
     def shorten(self, items: list[tuple[int, str, int]]) -> dict[int, str]:
         """(id, 번역문, 최대 글자 수) → 더 짧은 번역문. 실패하면 빈 dict."""
@@ -332,6 +384,13 @@ class Translator:
         return {
             x["id"]: " ".join(x["translation"].split()) for x in out.output.get("items", []) if x.get("id") in wanted
         }
+
+
+_REFS = ("mentions", "terms")
+
+
+def _strs(v) -> list[str]:
+    return [x for x in v if isinstance(x, str) and x] if isinstance(v, list) else []
 
 
 def _untranslated(r: RegionInput) -> RegionResult:

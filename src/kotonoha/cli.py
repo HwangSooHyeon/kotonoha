@@ -3,10 +3,11 @@
     kotonoha-cli assets fetch [--fonts-only] [--from DIR]   # 모델·글꼴 받기 (체크섬 확인)
     kotonoha-cli assets status
     kotonoha-cli translate 원고.zip [--out 출력] [--work 작품] [--volume 2] [--preset balanced|quality]
-                           [--analysis opus:high] [--translation sonnet:medium] [--no-wait]
+                           [--analysis opus:high] [--translation sonnet:medium] [--pilot 10] [--no-wait]
     kotonoha-cli run [--no-wait]          # 대기열 처리 (꺼졌던 작업, 한도로 멈춘 작업 이어서)
     kotonoha-cli jobs                     # 작업 목록
-    kotonoha-cli pause|resume|cancel 번호
+    kotonoha-cli pause|resume|cancel|approve 번호   # approve: 시험 번역을 승인하고 나머지를 대기열로
+    kotonoha-cli bible 작품번호            # 설정집 (JSON). 고치기는 앱의 설정집 화면에서
 
 같은 원고로 translate를 다시 실행하면 끝나지 않은 작업을 이어서 한다. 저장소 위치는 --library로 바꾼다.
 """
@@ -21,7 +22,7 @@ from pathlib import Path
 
 from . import assets
 from .ai import PRESETS, ModelChoice
-from .library import CANCELLED, DONE, FAILED, PAUSED, RUNNING, WAITING, JobSpec, Library, RunnerBusy
+from .library import CANCELLED, DONE, FAILED, PAUSED, PILOT_PAGES, RUNNING, WAITING, JobSpec, Library, RunnerBusy
 
 EXIT_FAILED, EXIT_ASSETS, EXIT_AUTH, EXIT_LIMIT = 1, 2, 3, 4
 
@@ -29,7 +30,8 @@ STATUS_KO = {
     "queued": "대기", RUNNING: "진행 중", WAITING: "한도 대기", PAUSED: "일시정지", DONE: "완료",
     FAILED: "실패", CANCELLED: "취소됨",
 }
-STAGE_KO = {"detect": "감지·인식", "analyze": "작품 분석", "translate": "번역", "render": "지우기·식자", "export": "내보내기"}
+STAGE_KO = {"detect": "감지·인식", "analyze": "작품 분석", "translate": "번역", "render": "지우기·식자", "export": "내보내기",
+            "revise": "설정집 반영", "pilot": "시험 번역 확인"}
 
 
 def _progress(a: assets.Asset, done: int, total: int) -> None:
@@ -78,6 +80,7 @@ def cmd_translate(a: argparse.Namespace) -> int:
         a.target, a.display,
         ModelChoice.parse(a.analysis) if a.analysis else analysis,
         ModelChoice.parse(a.translation) if a.translation else translation,
+        max(0, a.pilot),
     )
     lib = Library.open(a.library)
     try:
@@ -117,6 +120,10 @@ class _Printer:
                 print(f"작품 분석 ({m.model}:{m.effort})…")
             elif ev.stage == "export":
                 print(f"내보내기 → {job.output}")
+            elif ev.stage == "revise":
+                print(f"설정집 반영: 다시 번역할 대사 {ev.total}개 가운데 {ev.index}개 ({job.spec.translation.model})")
+            elif ev.stage == "pilot":
+                pass
             else:
                 indent = "" if ev.stage == "translate" else "  "
                 extra = f" ({job.spec.translation.model}:{job.spec.translation.effort})" if ev.stage == "translate" else ""
@@ -134,6 +141,10 @@ class _Printer:
                   "(Ctrl+C로 멈춰도 나중에 `kotonoha-cli run`으로 이어집니다)")
         elif ev.status == WAITING:
             print(f"일시적 오류가 이어져 {_clock(ev.resume_at)}에 다시 시도합니다.")
+        elif ev.status == PAUSED and ev.message == "pilot":
+            p = self.lib.progress(job.id)
+            print(f"작업 #{job.id} 시험 번역 {p['pilot']}쪽이 끝났습니다. 앱의 결과 보기와 설정집 화면에서 확인한 뒤,\n"
+                  f"  `kotonoha-cli approve {job.id}`로 승인하면 나머지를 번역합니다.")
         elif ev.status == PAUSED:
             why = {"auth": "Claude Code 로그인이 필요합니다", "limit": "사용 한도(자동 재개 꺼짐)",
                    "user": "사용자가 멈춤"}.get(ev.message, ev.message)
@@ -210,14 +221,24 @@ def cmd_control(a: argparse.Namespace) -> int:
     except KeyError:
         print(f"작업 #{a.job_id}이 없습니다.", file=sys.stderr)
         return EXIT_FAILED
-    ok = {"pause": lib.pause, "resume": lib.resume, "cancel": lib.cancel}[a.cmd](a.job_id)
+    ok = {"pause": lib.pause, "resume": lib.resume, "cancel": lib.cancel, "approve": lib.approve_pilot}[a.cmd](a.job_id)
     if not ok:
         print(f"작업 #{a.job_id}은 지금 {STATUS_KO.get(was, was)} 상태라 {a.cmd}할 수 없습니다.", file=sys.stderr)
         return EXIT_FAILED
     if was == RUNNING and a.cmd in ("pause", "cancel"):
         print("지금 하던 단계가 끝나면 멈춥니다.")
-    elif a.cmd == "resume":
+    elif a.cmd in ("resume", "approve"):
         print(f"작업 #{a.job_id}을 대기열에 넣었습니다. `kotonoha-cli run`으로 처리합니다.")
+    return 0
+
+
+def cmd_bible(a: argparse.Namespace) -> int:
+    lib = Library.open(a.library)
+    rec = lib.latest_bible(a.work_id, a.target)
+    if rec is None:
+        print(f"작품 #{a.work_id}에는 아직 설정집이 없습니다 (작품 분석이 끝나면 생깁니다).", file=sys.stderr)
+        return EXIT_FAILED
+    print(json.dumps({"version": rec.version, "origin": rec.origin, "data": rec.data}, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -253,6 +274,8 @@ def main(argv: list[str] | None = None) -> int:
     t.add_argument("--preset", default="balanced", choices=sorted(PRESETS))
     t.add_argument("--analysis", help="작품 분석 모델:노력치 (예: opus:high)")
     t.add_argument("--translation", help="번역 모델:노력치 (예: sonnet:medium)")
+    t.add_argument("--pilot", type=int, default=PILOT_PAGES,
+                   help=f"새 이야기마다 먼저 번역하고 멈출 페이지 수 (기본 {PILOT_PAGES}, 0이면 멈추지 않음)")
     t.add_argument("--no-wait", action="store_true", help="사용 한도에 걸리면 기다리지 않고 끝낸다 (나중에 run)")
     t.set_defaults(func=cmd_translate)
 
@@ -261,10 +284,15 @@ def main(argv: list[str] | None = None) -> int:
     r.set_defaults(func=cmd_run)
 
     sub.add_parser("jobs", help="작업 목록").set_defaults(func=cmd_jobs)
-    for name in ("pause", "resume", "cancel"):
+    for name in ("pause", "resume", "cancel", "approve"):
         c = sub.add_parser(name)
         c.add_argument("job_id", type=int)
         c.set_defaults(func=cmd_control)
+
+    bb = sub.add_parser("bible", help="작품의 설정집 (JSON)")
+    bb.add_argument("work_id", type=int)
+    bb.add_argument("--target", default="ko")
+    bb.set_defaults(func=cmd_bible)
 
     a = ap.parse_args(argv)
     return a.func(a)

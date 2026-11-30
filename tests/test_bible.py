@@ -1,0 +1,131 @@
+"""설정집: 옛 모양 읽기, 이어 쓰기, 바뀐 항목과 영향받는 대사, 한국어 조사 검사."""
+
+from kotonoha import bible as B
+from kotonoha.korean import particle_errors
+
+OLD_SHAPE = {  # M2·M3에서 만든 설정집 (이야기·별명 없음)
+    "summary": "s",
+    "characters": [{"id": "haruto", "name_source": "春人", "name_target": "하루토", "description": "d", "visual_cues": ""}],
+    "address_relations": [{"from": "mayu", "to": "haruto", "speech_level": "casual", "form_of_address": "お兄ちゃん",
+                           "target_rendering": "오빠, 반말"}],
+    "terms": [{"source": "魔法", "target": "마법", "note": ""}],
+    "style_notes": "",
+    "line_attribution_cautions": [],
+}
+
+
+def test_old_shape_is_read_and_gaps_are_filled():
+    b = B.normalize(OLD_SHAPE)
+    assert b["stories"] == [] and b["characters"][0]["aliases"] == []
+    assert b["address_relations"][0]["story"] == ""  # 모든 이야기
+    assert B.normalize(None)["characters"] == []
+    dup = B.normalize({"characters": [{"id": "a", "name_source": "x"}, {"id": "a", "name_source": "y"}]})
+    assert [c["id"] for c in dup["characters"]] == ["a", "a2"]  # 겹친 id는 새로 붙인다
+
+
+def test_merge_keeps_renderings_and_recognises_renamed_characters():
+    old = B.normalize(OLD_SHAPE)
+    old["characters"][0]["name_target"] = "하룬"  # 사람이 고친 표기
+    new = B.normalize({
+        "summary": "s2",
+        "characters": [
+            {"id": "haruto_k", "name_source": "春人", "name_target": "하루토", "aliases": ["ハル"], "description": "d2"},
+            {"id": "kai", "name_source": "カイ", "name_target": "카이"},
+        ],
+        "address_relations": [{"from": "haruto_k", "to": "kai", "target_rendering": "반말"}],
+        "terms": [{"source": "魔法", "target": "마술"}, {"source": "剣", "target": "검"}],
+        "stories": [{"id": "s1", "title": "t"}],
+        "style_notes": "새 방침",
+    })
+    m = B.merge(old, new)
+    haruto = B.character(m, "haruto")
+    assert haruto["name_target"] == "하룬" and haruto["aliases"] == ["ハル"] and haruto["description"] == "d2"
+    assert [c["id"] for c in m["characters"]] == ["haruto", "kai"]
+    assert {(r["from"], r["to"]) for r in m["address_relations"]} == {("mayu", "haruto"), ("haruto", "kai")}
+    assert [(t["source"], t["target"]) for t in m["terms"]] == [("魔法", "마법"), ("剣", "검")]
+    assert m["style_notes"] == "새 방침"  # 비어 있던 방침만 채운다 (사람이 쓴 방침은 그대로)
+    assert m["summary"] == "s2" and m["stories"][0]["id"] == "s1"
+
+
+def line(**kw):
+    base = {"speaker": "mayu", "addressee": "haruto", "story": "", "source_text": "", "translation": "",
+            "mentions": [], "terms": []}
+    return B.Line(**(base | kw))
+
+
+def test_a_name_change_affects_only_lines_that_name_the_character():
+    old = B.normalize(OLD_SHAPE)
+    new = B.normalize(OLD_SHAPE)
+    new["characters"][0]["name_target"] = "하룬"
+    changes = B.diff(old, new)
+    assert [(c.kind, c.key, c.before, c.after) for c in changes] == [(B.NAME, "haruto", "하루토", "하룬")]
+    assert B.affected(changes, line(mentions=["haruto"], translation="오빠는?"), old)  # AI가 알려 줌
+    assert B.affected(changes, line(translation="하루토는 어디 있어?"), old)  # 옛 표기가 번역문에
+    assert B.affected(changes, line(source_text="春人くん!", translation="군!"), old)  # 원문에 이름
+    assert not B.affected(changes, line(speaker="haruto", translation="알았어"), old)  # 그 인물이 말할 뿐
+
+
+def test_relation_term_and_policy_changes():
+    old = B.normalize(OLD_SHAPE)
+    new = B.normalize(OLD_SHAPE)
+    new["address_relations"][0]["target_rendering"] = "오라버니, 존댓말"
+    new["terms"][0]["target"] = "마술"
+    new["characters"][0]["description"] = "다른 설명"  # 앞으로 번역할 페이지에만
+    changes = B.diff(old, new)
+    kinds = {c.kind for c in changes}
+    assert kinds == {B.RELATION, B.TERM, B.INFO}
+    rel = [c for c in changes if c.kind == B.RELATION]
+    assert B.affected(rel, line(), old)  # mayu → haruto
+    assert not B.affected(rel, line(speaker="haruto", addressee="mayu"), old)
+    term = [c for c in changes if c.kind == B.TERM]
+    assert B.affected(term, line(source_text="魔法だ"), old) and not B.affected(term, line(source_text="剣だ"), old)
+    style = B.diff(old, {**old, "style_notes": "사투리는 표준어로"})
+    assert B.affected(style, line(speaker="x"), old)  # 방침 메모는 모든 대사
+
+
+def test_for_story_keeps_only_that_storys_relations():
+    b = B.normalize({
+        "stories": [{"id": "s1", "title": "첫 편"}, {"id": "s2", "title": "둘째 편"}],
+        "address_relations": [{"story": "s1", "from": "a", "to": "b"}, {"story": "s2", "from": "a", "to": "b"},
+                              {"story": "", "from": "c", "to": "d"}],
+    })
+    sub = B.for_story(b, "s2")
+    assert [r["story"] for r in sub["address_relations"]] == ["s2", ""]
+    assert sub["current_story"]["title"] == "둘째 편" and "stories" not in sub
+
+
+def test_particles_after_names():
+    names = ["하룬", "하루토", "카일"]
+    assert particle_errors("하룬는 어디 있어?", names) == [("하룬", "는")]
+    assert particle_errors("하룬가 왔어. 하룬를 봤어", names) == [("하룬", "가"), ("하룬", "를")]
+    assert particle_errors("하루토은 바보야", names) == [("하루토", "은")]
+    ok = ["하룬은 어디 있어?", "하룬이가 왔어", "하룬 씨는?", "하룬아!", "하루토야!", "카일로 정했어", "하룬한테 줘",
+          "마하룬는", "하룬"]
+    assert all(particle_errors(t, names) == [] for t in ok)
+
+
+def test_renaming_carries_the_new_name_into_bible_text_with_particles():
+    from kotonoha.korean import rename
+
+    assert rename("마유는 마유가 마유를 마유야! 마유로 아마유", "마유", "마윤") == "마윤은 마윤이 마윤을 마윤아! 마윤으로 아마유"
+    assert rename("하룬은 하룬이가 하룬이 하룬아", "하룬", "하루토") == "하루토는 하루토가 하루토가 하루토야"
+    assert rename("카일로", "카일", "하늘") == "하늘로"  # ㄹ 받침 뒤는 '로'
+
+    old = B.normalize(OLD_SHAPE)
+    old["address_relations"][0]["target_rendering"] = "반말, '하루토'라고 부름"
+    new = B.normalize(old)
+    new["characters"][0]["name_target"] = "하룬"
+    carried = B.carry_renames(new, B.diff(old, new))
+    assert carried["address_relations"][0]["target_rendering"] == "반말, '하룬'이라고 부름"
+    # 이름만 따라 바뀐 호칭 설명은 따로 바뀐 항목이 아니다 (그 사이 대사를 모두 다시 번역하지 않는다)
+    def revising(b):
+        return [c.kind for c in B.diff(old, b) if c.kind in B.REVISING]
+
+    assert revising(carried) == [B.NAME]
+    carried["address_relations"][0]["target_rendering"] += ", 존댓말"
+    assert revising(carried) == [B.NAME, B.RELATION]
+
+
+def test_particle_check_looks_past_quotes():
+    assert particle_errors("'하룬'라고 불러", ["하룬"]) == [("하룬", "라고")]
+    assert particle_errors("「하룬」이라고 불러", ["하룬"]) == []

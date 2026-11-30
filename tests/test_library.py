@@ -130,3 +130,32 @@ def test_done_is_terminal(lib, tmp_path):
     assert not lib.pause(j.id) and not lib.cancel(j.id) and not lib.resume(j.id)
     assert lib.unfinished_job(j.bundle_id, "ko") is None
     assert WAITING not in {x.status for x in lib.jobs()}
+
+
+def test_v1_library_is_upgraded_in_place(tmp_path):
+    """M3까지 만든 저장소(스키마 1)를 열면 그대로 올린다. 옛 작업에는 시험 번역이 없다."""
+    import json
+    import sqlite3
+
+    from kotonoha.library import _SCHEMA, _statements
+
+    root = tmp_path / "lib"
+    root.mkdir()
+    db = sqlite3.connect(root / "library.sqlite3")
+    for stmt in _statements(_SCHEMA):
+        db.execute(stmt)
+    db.execute("INSERT INTO work(id, title, created_at) VALUES (1, 'w', 0)")
+    db.execute("INSERT INTO bundle(id, work_id, source_path, kind, source_lang, created_at) VALUES (1, 1, '/x', 'zip', 'ja', 0)")
+    spec = json.dumps({"target": "ko", "display": "ko", "analysis": "opus:high", "translation": "sonnet:medium"})
+    db.execute("INSERT INTO job(id, bundle_id, target_lang, spec, status, output_path, created_at, updated_at) "
+               "VALUES (1, 1, 'ko', ?, 'done', '/x [ko]', 0, 0)", (spec,))
+    db.execute("PRAGMA user_version=1")
+    db.commit()
+    db.close()
+
+    lib = Library(root)
+    assert lib._one("PRAGMA user_version")[0] == SCHEMA_VERSION
+    job = lib.job(1)
+    assert job.pilot == "" and job.spec.pilot == 0 and job.status == DONE
+    assert lib.scenes(1) == [] and lib.latest_bible(1, "ko") is None
+    lib.close()
