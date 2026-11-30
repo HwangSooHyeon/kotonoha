@@ -1493,3 +1493,322 @@ textarea.field.prose-field {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- 결과 고치기 (M5) ---------- */
+.edit-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 8px;
+  border-radius: 999px;
+  min-height: 46px;
+  flex-wrap: wrap;
+}
+.edit-tools-end {
+  margin-left: auto;
+}
+.zoom-label {
+  min-width: 48px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.zoom-label:hover {
+  background: var(--faint);
+}
+.brush-size {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.brush-size input {
+  width: 96px;
+  accent-color: var(--accent);
+}
+.edit-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.edit-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  overscroll-behavior: contain;
+}
+.edit-frame {
+  margin: auto;
+  border-radius: 4px;
+}
+.edit-frame > img:first-child {
+  width: 100%;
+  height: 100%;
+}
+.brush-layer {
+  position: absolute;
+  pointer-events: none;
+  image-rendering: pixelated;
+}
+.edit-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+.tool-select .edit-overlay {
+  cursor: default;
+}
+.tool-add .edit-overlay {
+  cursor: crosshair;
+}
+.tool-brush .edit-overlay {
+  cursor: none;
+}
+.rg > rect:first-child {
+  fill: transparent;
+  stroke: color-mix(in srgb, var(--accent) 70%, white);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+  stroke-dasharray: none;
+  transition: stroke 0.12s, fill 0.12s;
+}
+.tool-select .rg > rect:first-child {
+  cursor: pointer;
+}
+.rg:hover > rect:first-child {
+  fill: rgba(87, 100, 242, 0.08);
+}
+.rg.flag > rect:first-child {
+  stroke: var(--warn);
+}
+.rg.on > rect:first-child {
+  stroke: var(--accent);
+  stroke-width: 2.5px;
+  fill: rgba(87, 100, 242, 0.1);
+}
+.rg.busy > rect:first-child {
+  stroke-dasharray: 6 4;
+  animation: march 0.6s linear infinite;
+}
+.rg.dim {
+  opacity: 0.35;
+  pointer-events: none;
+}
+.rg-tag {
+  fill: var(--accent);
+}
+.rg.flag .rg-tag {
+  fill: var(--warn);
+}
+.rg text {
+  fill: white;
+  font-weight: 700;
+  pointer-events: none;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+@keyframes march {
+  to {
+    stroke-dashoffset: -10;
+  }
+}
+.area-box {
+  fill: transparent;
+  stroke: var(--accent);
+  stroke-width: 1px;
+  stroke-dasharray: 4 3;
+  vector-effect: non-scaling-stroke;
+  cursor: move;
+}
+.area-ell {
+  fill: rgba(87, 100, 242, 0.06);
+  stroke: var(--accent);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.handle {
+  fill: white;
+  stroke: var(--accent);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+.h-nw,
+.h-se {
+  cursor: nwse-resize;
+}
+.h-ne,
+.h-sw {
+  cursor: nesw-resize;
+}
+.h-n,
+.h-s {
+  cursor: ns-resize;
+}
+.h-e,
+.h-w {
+  cursor: ew-resize;
+}
+.band {
+  fill: rgba(87, 100, 242, 0.12);
+  stroke: var(--accent);
+  stroke-width: 2px;
+  stroke-dasharray: 6 4;
+  vector-effect: non-scaling-stroke;
+}
+.brush-cursor {
+  fill: transparent;
+  stroke: white;
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.9));
+  pointer-events: none;
+}
+.edit-status {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+  animation: fade 0.15s;
+}
+.spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-top-color: var(--accent);
+  animation: spin 0.8s linear infinite;
+  flex: none;
+}
+.busy-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  color: var(--accent);
+  font-weight: 600;
+}
+.review-item.off {
+  opacity: 0.55;
+}
+.edit-blocked {
+  align-self: center;
+  position: static;
+}
+
+/* 속성 패널 */
+.inspector {
+  display: flex;
+  flex-direction: column;
+}
+.insp-head {
+  position: sticky;
+  top: -6px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -6px -6px 0;
+  padding: 10px 8px 8px 14px;
+  background: var(--glass-strong);
+  border-radius: 16px 16px 0 0;
+}
+.insp-title {
+  flex: 1;
+  font-weight: 650;
+}
+.insp-busy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 8px 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.insp-flags {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 8px 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+}
+.insp-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 10px;
+}
+.insp-sec + .insp-sec {
+  border-top: 1px solid var(--line);
+}
+.insp-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.insp-label .muted {
+  font-weight: 500;
+}
+textarea.field.insp-text {
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  resize: none;
+}
+.insp-src {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.insp-key {
+  width: 32px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.insp-num {
+  min-width: 30px;
+  text-align: right;
+  font-size: 12.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.insp-sec input[type="range"] {
+  accent-color: var(--accent);
+}
+.insp-sec select.field {
+  flex: 1;
+}
+.insp-sec .segmented {
+  align-self: flex-start;
+}
+.warn-text {
+  color: var(--warn);
+}
+.review-tr {
+  white-space: pre-line;
+}
