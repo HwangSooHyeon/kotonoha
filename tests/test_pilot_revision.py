@@ -49,7 +49,7 @@ def env(tmp_path):
 
 def run(lib, provider, dets=()):
     dets = list(dets)
-    return Runner(lib, provider, vision=lambda _: FakeVision(dets), fonts=FontBook.korean, inpaint=no_inpaint,
+    return Runner(lib, provider, vision=lambda _: FakeVision(dets), fonts=FontBook.for_target, inpaint=no_inpaint,
                   sleep=lambda s: None).run()
 
 

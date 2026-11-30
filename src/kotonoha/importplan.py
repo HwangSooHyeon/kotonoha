@@ -18,16 +18,14 @@ import re
 import statistics
 import unicodedata
 import xml.etree.ElementTree as ET
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from PIL import Image
-
-from .importing import ARCHIVE_EXTS, IMAGE_EXTS, Bundle, ImportError_, read_bundle
+from .importing import ARCHIVE_EXTS, IMAGE_EXTS, Bundle, ImportError_, image_size, read_bundle
 from .jobs import enqueue
 from .library import DONE, Job, JobSpec, Library
 
-SUPPORTED_FORMATS = {"paged"}  # 웹툰은 M6
+SUPPORTED_FORMATS = {"paged", "webtoon"}
 FORMAT_SAMPLE = 8
 
 
@@ -186,6 +184,18 @@ _VOLUME = [
 _VOLUME_WORD = re.compile(r"[\s(]*(上|中|下|前編|後編)\)?\s*$")
 
 
+_LANG_TAGS = {"ko": ("korean", "한국어", "kor", "kr"), "ja": ("japanese", "日本語", "jpn", "jp", "raw")}
+
+
+def guess_lang(name: str, fmt: str) -> str:
+    """원문 언어: 이름의 [Korean]·[日本語] 같은 꼬리표, 없으면 웹툰은 한국어, 페이지 만화는 일본어."""
+    tags = {t.strip().casefold() for t in re.findall(r"[\[(]([^\])]+)[\])]", name)}
+    for lang, words in _LANG_TAGS.items():
+        if tags & set(words):
+            return lang
+    return "ko" if fmt == "webtoon" else "ja"
+
+
 def parse_name(name: str) -> Meta:
     """파일·폴더 이름에서 작가, 제목, 권수를 읽는다. 못 읽은 것은 비워 둔다."""
     s = unicodedata.normalize("NFKC", name).replace("_", " ").strip()
@@ -222,16 +232,7 @@ def norm_title(s: str) -> str:
 
 # ---------- 형식 추정 ----------
 def _size(bundle: Bundle, rel: PurePosixPath) -> tuple[int, int] | None:
-    try:
-        if bundle.kind == "folder":
-            with Image.open(bundle.source.joinpath(*rel.parts)) as im:
-                return im.size
-        import zipfile
-
-        with zipfile.ZipFile(bundle.source) as z, z.open(str(rel)) as f, Image.open(f) as im:
-            return im.size
-    except (OSError, KeyError, Image.DecompressionBombError):
-        return None
+    return image_size(bundle, rel)
 
 
 def estimate_format(bundle: Bundle) -> str:
@@ -268,7 +269,8 @@ def plan_import(paths: list[Path], lib: Library) -> ImportPlan:
         volume = info.volume if info and info.volume is not None else fn.volume
         pb = PlannedBundle(
             source=str(src), name=src.name, kind=b.kind, pages=len(b.names), chapters=chapter_count(b),
-            format=estimate_format(b), volume=volume, source_lang=(info and info.source_lang) or "ja",
+            format=(fmt := estimate_format(b)), volume=volume,
+            source_lang=(info and info.source_lang) or guess_lang(src.name, fmt),
             origin="comicinfo" if info and info.title else "filename",
         )
         work_id = None
@@ -312,10 +314,12 @@ def _candidates(g: PlannedWork, works) -> list[WorkCandidate]:
     return [WorkCandidate(w.id, w.title, w.author) for _, w in scored[:5]]
 
 
-def commit_import(lib: Library, plan: dict, spec: JobSpec) -> list[Job]:
+def commit_import(lib: Library, plan: dict, spec: JobSpec, targets: list[str] | None = None) -> list[Job]:
     """사용자가 고친 계획(ImportPlan.to_dict 모양)대로 작품·묶음을 만들고 번역 작업을 대기열에 넣는다.
 
     새 작품끼리 제목이 같으면(사용자가 제목을 맞춰 고친 경우) 한 작품으로 묶는다.
+    targets: 번역 언어들 (없으면 spec.target 하나). 언어마다 번역 작업이 하나씩 생기고, 작품 분석은 처음 한 번만
+    한다(나머지는 번역 방침만 채운다). 원문 언어와 같은 번역 언어는 건너뛴다.
     """
     jobs: list[Job] = []
     new_works: dict[str, int] = {}
@@ -333,8 +337,12 @@ def commit_import(lib: Library, plan: dict, spec: JobSpec) -> list[Job]:
             lib.work(int(work_id))  # 없는 작품이면 KeyError
         for b in bundles:
             vol = b.get("volume")
-            job, _ = enqueue(lib, Path(b["source"]), spec, work_id=int(work_id),
-                             volume=float(vol) if vol not in (None, "") else None,
-                             source_lang=b.get("source_lang", "ja"))
-            jobs.append(job)
+            src = b.get("source_lang", "ja")
+            for t in dict.fromkeys(targets or [spec.target]):
+                if t == src:
+                    continue
+                job, _ = enqueue(lib, Path(b["source"]), replace(spec, target=t), work_id=int(work_id),
+                                 volume=float(vol) if vol not in (None, "") else None,
+                                 source_lang=src, format=b.get("format", "paged"))
+                jobs.append(job)
     return jobs

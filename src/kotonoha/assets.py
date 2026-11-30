@@ -12,6 +12,7 @@ import shutil
 import sys
 import tempfile
 import urllib.request
+import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,9 +24,10 @@ HF = "https://huggingface.co"
 class Asset:
     name: str  # 데이터 폴더 안의 상대 경로
     url: str
-    sha256: str
+    sha256: str  # 받아 둘 파일의 체크섬 (zip이면 꺼낸 파일의 것)
     size: int
     license: str
+    member: str = ""  # url이 zip이면 그 안의 파일 경로
 
 
 def _hf(repo: str, commit: str, path: str, name: str, sha256: str, size: int, license: str) -> Asset:
@@ -75,10 +77,57 @@ PRETENDARD_EXTRABOLD = Asset(
     "c35fe941b7568d52a96010561540e47f9d3948dfde66ba25bc1908233e0a40cd", 1568512, "OFL-1.1",
 )
 
+# 한국어 원문 인식 (0단계 검증 5): PP-OCRv5 줄 감지 + 한국어 인식
+_PPOCR = ("ogkalu/ppocr-v5-onnx", "3b76726c3606c4af92f5133b359ed14e0d30a455")
+PPOCR_DET = _hf(
+    *_PPOCR, "ch_PP-OCRv5_mobile_det.onnx", "models/ppocr/ch_PP-OCRv5_mobile_det.onnx",
+    "4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae", 4819576, "Apache-2.0",
+)
+PPOCR_KO_REC = _hf(
+    *_PPOCR, "korean_PP-OCRv5_rec_mobile_infer.onnx", "models/ppocr/korean_PP-OCRv5_rec_mobile_infer.onnx",
+    "cd6e2ea50f6943ca7271eb8c56a877a5a90720b7047fe9c41a2e541a25773c9b", 13488748, "Apache-2.0",
+)
+PPOCR_KO_DICT = _hf(
+    *_PPOCR, "ppocrv5_korean_dict.txt", "models/ppocr/ppocrv5_korean_dict.txt",
+    "a88071c68c01707489baa79ebe0405b7beb5cca229f4fc94cc3ef992328802d7", 47451, "Apache-2.0",
+)
+
+# 일본어 식자: 源暎アンチック (만화용 안틱체, OFL, 예약 글꼴 이름이 있어 고치지 않고 그대로 쓴다)
+_GENEI = "https://okoneya.jp/font/GenEiAntique_v6.0a.zip"
+GENEI_ANTIQUE_N = Asset(
+    "fonts/GenEiAntiqueNv6-M.ttf", _GENEI, "a04b166a260e67635bff99512355a14de459620df6451d1ee72b4d072370df55",
+    5097622, "OFL-1.1", member="GenEiAntique_v6.0a/GenEiAntiqueNv6-M.ttf",
+)  # 세로쓰기 (가나 고정폭)
+GENEI_ANTIQUE_P = Asset(
+    "fonts/GenEiAntiquePv6-M.ttf", _GENEI, "2e81165094a477202e3da1f5780eb42b2028fa3be761dc7ba665146785c1a75b",
+    5096098, "OFL-1.1", member="GenEiAntique_v6.0a/GenEiAntiquePv6-M.ttf",
+)  # 가로쓰기 (웹툰)
+# 영어 식자: Comic Neue (OFL). Wild Words와 같은 무료 글꼴은 없다 (research/2026-11-28-typesetting-fonts.md)
+_GF = "https://raw.githubusercontent.com/google/fonts/5026800714d07231937d92eb4cceabf06e05d74e/ofl/comicneue"
+COMIC_NEUE_REGULAR = Asset(
+    "fonts/ComicNeue-Regular.ttf", f"{_GF}/ComicNeue-Regular.ttf",
+    "a0ee5a37c8b27c4db0700137d928598b1e23b0089e1546a8961909176b779360", 57248, "OFL-1.1",
+)
+COMIC_NEUE_BOLD = Asset(
+    "fonts/ComicNeue-Bold.ttf", f"{_GF}/ComicNeue-Bold.ttf",
+    "3e7e5fccfd7e0788f317b43312151c1bd5cf058c9697a8d83eac3939050bd61e", 55716, "OFL-1.1",
+)
+
 # 원문 언어 → 그 파이프라인에 필요한 파일
 FOR_JA = [DETECTOR, BABERU_VISION, BABERU_PREFILL, BABERU_STEP, BABERU_VOCAB, TEXT_MASK, LAMA]
+FOR_KO = [DETECTOR, PPOCR_DET, PPOCR_KO_REC, PPOCR_KO_DICT, TEXT_MASK, LAMA]
+SOURCE = {"ja": FOR_JA, "ko": FOR_KO}
+# 번역 언어 → 식자에 필요한 글꼴
 FOR_KO_TYPESETTING = [PRETENDARD_SEMIBOLD, PRETENDARD_EXTRABOLD]
-ALL = FOR_JA + FOR_KO_TYPESETTING
+FOR_JA_TYPESETTING = [GENEI_ANTIQUE_N, GENEI_ANTIQUE_P]
+FOR_EN_TYPESETTING = [COMIC_NEUE_REGULAR, COMIC_NEUE_BOLD]
+TYPESETTING = {"ko": FOR_KO_TYPESETTING, "ja": FOR_JA_TYPESETTING, "en": FOR_EN_TYPESETTING}
+ALL = list(dict.fromkeys(FOR_JA + FOR_KO + FOR_KO_TYPESETTING + FOR_JA_TYPESETTING + FOR_EN_TYPESETTING))
+
+
+def needed(source: str, target: str) -> list[Asset]:
+    """그 원문·번역 언어로 번역하는 데 필요한 파일."""
+    return list(dict.fromkeys(SOURCE.get(source, []) + TYPESETTING.get(target, [])))
 
 
 def data_dir() -> Path:
@@ -133,17 +182,27 @@ def fetch(
                 if local and local.exists():
                     with local.open("rb") as src:
                         shutil.copyfileobj(src, out)
+                elif a.member:  # zip 안의 파일: zip을 받아 그 파일만 꺼낸다
+                    with tempfile.TemporaryFile() as z:
+                        _download(a, z, progress)
+                        z.seek(0)
+                        with zipfile.ZipFile(z) as zf, zf.open(a.member) as src:
+                            shutil.copyfileobj(src, out)
                 else:
-                    req = urllib.request.Request(a.url, headers={"User-Agent": "Kotonoha"})
-                    with urllib.request.urlopen(req, timeout=60) as r:
-                        done = 0
-                        while chunk := r.read(1 << 20):
-                            out.write(chunk)
-                            done += len(chunk)
-                            if progress:
-                                progress(a, done, a.size)
+                    _download(a, out, progress)
             if (got := _sha256(tmp)) != a.sha256:
                 raise ChecksumMismatch(f"{a.name}: expected {a.sha256}, got {got}")
             tmp.replace(dest)
         finally:
             tmp.unlink(missing_ok=True)
+
+
+def _download(a: Asset, out, progress: Callable[[Asset, int, int], None] | None) -> None:
+    req = urllib.request.Request(a.url, headers={"User-Agent": "Kotonoha"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        done = 0
+        while chunk := r.read(1 << 20):
+            out.write(chunk)
+            done += len(chunk)
+            if progress:
+                progress(a, done, a.size)

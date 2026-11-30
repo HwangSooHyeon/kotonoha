@@ -2,13 +2,16 @@
 
     b = normalize(raw)                 # 빠진 칸을 채우고 id를 붙인다 (M2·M3에서 만든 옛 모양도 읽는다)
     b = merge(old, analysed)           # 다음 묶음의 작품 분석 결과를 기존 설정집에 보탠다
+    b = source_only(other)             # 다른 번역 언어의 설정집에서 원작 정보만 (번역 방침은 비운다)
+    b = localize(b, loc)               # 번역 방침을 채운다 (비어 있는 칸만)
     changes = diff(old, new)           # 사람이 고친 것 → 바뀐 항목들
     affected(changes, line, old)       # 이 대사가 바뀐 항목에 기대어 번역됐나 → 그 대사만 다시 번역
     for_story(b, story)                # 번역 호출에 넣을 부분 (그 이야기의 호칭 관계만)
 
 숨기는 것:
 - 문서 모양. 원작 정보(원문 이름, 말의 높낮이, 용어 원문)와 번역 방침(이름 표기, 호칭 옮기는 방식, 용어 번역,
-  번역 방침 메모)이 한 문서에 함께 있다. 번역 언어가 늘면(M6) 원작 정보를 다른 언어의 설정집에서 옮겨 쓴다.
+  번역 방침 메모)이 한 문서에 함께 있다. 같은 묶음을 다른 언어로도 옮기면 작품 분석을 다시 하지 않고, 먼저 분석한
+  언어의 설정집에서 원작 정보를 옮겨 와 번역 방침만 채운다(M6).
 - 이어 쓰기 규칙: 기존 항목의 id와 번역 방침은 그대로 둔다(사람이 고친 표기가 다음 권 분석에 덮이지 않게).
 - 대사가 어느 항목에 기대었는지: AI가 번역하며 알려 준 것(이름이 나온 인물, 쓴 용어)과 글자 대조를 함께 본다.
   이름은 받침에 따라 조사가 바뀌므로(하루토는 → 하룬은) 글자만 바꿔치기하지 않고 그 대사를 다시 번역한다.
@@ -141,6 +144,43 @@ def names(b: dict) -> list[str]:
 
 
 # ---------- 이어 쓰기 ----------
+POLICY = {"characters": "name_target", "address_relations": "target_rendering", "terms": "target"}
+
+
+def source_only(b: dict) -> dict:
+    """원작 정보만 남긴 사본: 번역 방침(이름 표기, 호칭 옮기는 방식, 용어 번역, 번역 방침 메모)을 비운다.
+    설명·줄거리는 화면 언어 글이라 번역 언어와 상관없이 그대로 쓴다."""
+    out = copy.deepcopy(b)
+    for key, field_ in POLICY.items():
+        for item in out[key]:
+            item[field_] = ""
+    out["style_notes"] = ""
+    return out
+
+
+def localize(b: dict, loc: dict) -> dict:
+    """비어 있는 번역 방침 칸을 loc(LOCALIZE_SCHEMA 모양)으로 채운다. 이미 있는 것은 그대로 둔다."""
+    out = copy.deepcopy(b)
+    if not isinstance(loc, dict):
+        return out
+    names = {_s(c.get("id")): _s(c.get("name_target")) for c in loc.get("characters") or [] if isinstance(c, dict)}
+    for c in out["characters"]:
+        c["name_target"] = c["name_target"] or names.get(c["id"], "")
+    rels = {rel_key({"story": _s(r.get("story")), "from": _s(r.get("from")), "to": _s(r.get("to"))}):
+            _s(r.get("target_rendering")) for r in loc.get("address_relations") or [] if isinstance(r, dict)}
+    for r in out["address_relations"]:
+        r["target_rendering"] = r["target_rendering"] or rels.get(rel_key(r), "")
+    terms = {_s(t.get("source")): _s(t.get("target")) for t in loc.get("terms") or [] if isinstance(t, dict)}
+    for t in out["terms"]:
+        t["target"] = t["target"] or terms.get(t["source"], "")
+    out["style_notes"] = out["style_notes"] or _s(loc.get("style_notes"))
+    return out
+
+
+def needs_localizing(b: dict) -> bool:
+    return (not b["style_notes"] or any(not item[f] for key, f in POLICY.items() for item in b[key]))
+
+
 def merge(old: dict, new: dict) -> dict:
     """다음 묶음의 분석 결과(new)를 기존 설정집(old)에 보탠다. 둘 다 normalize한 것.
 

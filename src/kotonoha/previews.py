@@ -63,6 +63,21 @@ def brush_png(mask) -> bytes:
     return buf.getvalue()
 
 
+def _strip_crop(b, parts, box: tuple[int, int, int, int]) -> bytes:
+    """웹툰 스트립에서 상자가 걸친 조각들만 읽어 이어 붙이고 자른다."""
+    x0, y0, x1, y1 = box
+    out = Image.new("RGB", (max(1, x1 - x0), max(1, y1 - y0)), "white")
+    top = 0
+    for rel, _, h in parts:
+        if top < y1 and top + h > y0:
+            im = Image.open(io.BytesIO(read_member(b.source, b.kind, rel))).convert("RGB")
+            out.paste(im.crop((x0, max(0, y0 - top), x1, min(h, y1 - top))), (0, max(0, top - y0)))
+        top += h
+    buf = io.BytesIO()
+    out.save(buf, "PNG")
+    return buf.getvalue()
+
+
 def _mtime(p: Path) -> int:
     try:
         return os.stat(p).st_mtime_ns
@@ -86,27 +101,34 @@ class Previews:
         os.replace(tmp, path)
         return data
 
-    def original(self, canvas_id: int, width: int, crop: tuple[int, int, int, int] | None = None) -> bytes:
-        """crop: 원본 픽셀 상자 (설정집 화면의 얼굴과 장면)."""
+    def original(self, canvas_id: int, width: int, crop: tuple[int, int, int, int] | None = None,
+                 part: int | None = None) -> bytes:
+        """crop: 캔버스 픽셀 상자 (설정집 화면의 얼굴과 장면). part: 웹툰 스트립의 조각 번호(0부터).
+        스트립에서 둘 다 없으면 첫 조각 (목록의 작은 그림)."""
         c = self.lib.canvas(canvas_id)
         b = self.lib.bundle(c.bundle_id)
-        stamp = _mtime(b.source if b.kind != "folder" else b.source.joinpath(*c.rel_path.parts))
+        rel = c.files[part or 0]
+        stamp = _mtime(b.source if b.kind != "folder" else b.source.joinpath(*rel.parts))
         if crop is None:
-            key = f"o:{b.source}:{c.rel_path}:{stamp}:{width}"
-            return self._cached(key, lambda: read_member(b.source, b.kind, c.rel_path))
+            key = f"o:{b.source}:{rel}:{stamp}:{width}"
+            return self._cached(key, lambda: read_member(b.source, b.kind, rel))
         key = f"oc:{b.source}:{c.rel_path}:{stamp}:{','.join(map(str, crop))}:{width}"
-        return self._cached(key, lambda: _crop(read_member(b.source, b.kind, c.rel_path), crop))
+        if not c.parts:
+            return self._cached(key, lambda: _crop(read_member(b.source, b.kind, rel), crop))
+        return self._cached(key, lambda: _strip_crop(b, c.parts, crop))
 
-    def translated(self, job_id: int, canvas_id: int, width: int) -> bytes | None:
+    def translated(self, job_id: int, canvas_id: int, width: int, part: int | None = None) -> bytes | None:
         """다 그린 페이지. 바꿀 것이 없던 페이지는 원본. 고쳐서 다시 그리는 중이면 지난번 것.
+        part: 웹툰 스트립의 조각 번호 (그 조각을 고치지 않았으면 원본 조각).
         아직 한 번도 그리지 않았거나 번역본을 찾을 수 없으면 None."""
         job = self.lib.job(job_id)
         jc = next((p for p in self.lib.job_canvases(job_id) if p.canvas.id == canvas_id), None)
         if jc is None or not (jc.rendered or jc.version > 0):
             return None
-        if not jc.staged:
-            return self.original(canvas_id, width)
-        rel = PurePosixPath(jc.staged[0])
+        want = str(jc.canvas.files[part or 0])
+        if want not in jc.staged:
+            return self.original(canvas_id, width, part=part)
+        rel = PurePosixPath(want)
         staged = self.lib.staging_dir(job_id).joinpath(*rel.parts)
         if staged.exists():  # 작업 중: 내보내기 전
             return self._cached(f"s:{staged}:{_mtime(staged)}:{width}", staged.read_bytes)

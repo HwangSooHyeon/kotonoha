@@ -3,15 +3,17 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   cropUrl,
+  LANG_LABEL,
   useBible,
   useWork,
   type BibleData,
   type Character,
   type EditSummary,
+  type Lang,
   type Scene,
   type StorySpan,
 } from "./api";
-import { Button, Icon } from "./components";
+import { Button, Icon, Segmented } from "./components";
 import { changeSummary, volumeLabel } from "./format";
 
 type OpenScene = (jobId: number, canvasId: number) => void;
@@ -86,10 +88,30 @@ function spanLabel(s: StorySpan): string {
   return `${volumeLabel(s.volume, s.bundle)} ${pages}${s.pilot ? ` · 시험 번역 ${s.pilot}쪽` : ""}`;
 }
 
-export function BibleView({ workId, onOpenPage }: { workId: number; onOpenPage: OpenScene }) {
+/** 설정집은 (작품, 번역 언어)마다 하나: 번역 언어가 여럿이면 고른다 */
+export function BibleScreen({ workId, target, onOpenPage }: { workId: number; target?: Lang; onOpenPage: OpenScene }) {
+  const { data: work } = useWork(workId);
+  const targets = work?.targets?.length ? work.targets : (["ko"] as Lang[]);
+  const [cur, setCur] = useState<Lang>(target && targets.includes(target) ? target : targets[0]);
+  useEffect(() => {
+    if (!targets.includes(cur)) setCur(targets[0]);
+  }, [targets, cur]);
+  return (
+    <>
+      {targets.length > 1 && (
+        <div className="bible-targets">
+          <Segmented value={cur} options={targets.map((t) => ({ value: t, label: `${LANG_LABEL[t]} 설정집` }))} onChange={setCur} />
+        </div>
+      )}
+      <BibleView key={cur} workId={workId} target={cur} onOpenPage={onOpenPage} />
+    </>
+  );
+}
+
+export function BibleView({ workId, target, onOpenPage }: { workId: number; target: Lang; onOpenPage: OpenScene }) {
   const qc = useQueryClient();
   const { data: work } = useWork(workId);
-  const { data: bible, refetch } = useBible(workId);
+  const { data: bible, refetch } = useBible(workId, target);
   const [draft, setDraft] = useState<BibleData | null>(null);
   const [base, setBase] = useState<number | null>(null);
   const [preview, setPreview] = useState<EditSummary | null>(null);
@@ -118,17 +140,17 @@ export function BibleView({ workId, onOpenPage }: { workId: number; onOpenPage: 
     const n = ++seq.current;
     const t = window.setTimeout(async () => {
       try {
-        const r = await api<EditSummary>(`/works/${workId}/bible/preview`, { json: { data: draft, base } });
+        const r = await api<EditSummary>(`/works/${workId}/bible/preview`, { json: { data: draft, base, target } });
         if (n === seq.current) setPreview(r);
       } catch (e) {
         if (n === seq.current && String(e).startsWith("Error: 409")) setConflict(true);
       }
     }, 350);
     return () => window.clearTimeout(t);
-  }, [draft, dirty, base, workId]);
+  }, [draft, dirty, base, workId, target]);
 
   const apply = useMutation({
-    mutationFn: () => api<EditSummary & { version: number }>(`/works/${workId}/bible`, { json: { data: draft, base } }),
+    mutationFn: () => api<EditSummary & { version: number }>(`/works/${workId}/bible`, { json: { data: draft, base, target } }),
     onSuccess: (r) => {
       if (draft) setApplied({ summary: r, data: draft });
       setBase(r.version);

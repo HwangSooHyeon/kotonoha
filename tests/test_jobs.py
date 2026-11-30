@@ -50,7 +50,7 @@ def env(tmp_path):
 
 def runner(lib, provider, dets, clock=None, events=None, **kw) -> Runner:
     clock = clock or Clock()
-    r = Runner(lib, provider, vision=lambda _: FakeVision(dets), fonts=FontBook.korean, inpaint=no_inpaint,
+    r = Runner(lib, provider, vision=lambda _: FakeVision(dets), fonts=FontBook.for_target, inpaint=no_inpaint,
                clock=clock, sleep=clock.sleep, **kw)
     if events is not None:
         r.events.subscribe(events.append)

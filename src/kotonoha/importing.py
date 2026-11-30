@@ -11,6 +11,8 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from PIL import Image
+
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".avif"}
 ARCHIVE_EXTS = {".zip", ".cbz"}
 
@@ -70,6 +72,40 @@ class Bundle:
                 all_names = [safe_rel_path(i.filename) for i in z.infolist() if not i.is_dir()]
         keep = set(self.names)
         return sorted((n for n in all_names if n not in keep and not _is_hidden(n)), key=lambda n: natural_key(str(n)))
+
+
+def image_size(bundle: Bundle, rel: PurePosixPath) -> tuple[int, int] | None:
+    """머리만 읽어서 (폭, 높이). 읽을 수 없으면 None."""
+    try:
+        if bundle.kind == "folder":
+            with Image.open(bundle.source.joinpath(*rel.parts)) as im:
+                return im.size
+        with zipfile.ZipFile(bundle.source) as z, z.open(str(rel)) as f, Image.open(f) as im:
+            return im.size
+    except (OSError, KeyError, Image.DecompressionBombError):
+        return None
+
+
+STRIP_MAX = 30_000  # 스트립 하나의 최대 높이(px). 넘으면 조각 경계에서 나눈다 (메모리)
+
+
+def strips(bundle: Bundle) -> list[list[tuple[PurePosixPath, int, int]]]:
+    """웹툰: 조각을 화(폴더)마다 이어 붙일 스트립으로 묶는다. 반환: 스트립마다 [(경로, 폭, 높이)].
+    화가 STRIP_MAX보다 길면 조각 경계에서 나눈다 (그 경계에 걸친 말풍선은 둘로 나뉜다)."""
+    out: list[list[tuple[PurePosixPath, int, int]]] = []
+    cur: list[tuple[PurePosixPath, int, int]] = []
+    height, chapter = 0, None
+    for n in bundle.names:
+        w, h = image_size(bundle, n) or (0, 0)
+        if cur and (n.parent != chapter or height + h > STRIP_MAX):
+            out.append(cur)
+            cur, height = [], 0
+        cur.append((n, w, h))
+        height += h
+        chapter = n.parent
+    if cur:
+        out.append(cur)
+    return out
 
 
 def read_bundle(source: Path) -> Bundle:

@@ -2,8 +2,8 @@
 // 오른쪽 속성 패널. 지우기·식자는 엔진이 다시 하고(ADR-0007), 화면은 고친 값을 보내고 다시 그린 이미지를 받는다.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from "react";
-import { api, brushUrl, imageUrl, translatedUrl, type Box, type Character, type PageDetail, type PageItem, type Region } from "./api";
-import { Button, Icon, Segmented, useFit } from "./components";
+import { api, brushUrl, originalUrl, translatedUrl, type Box, type Character, type PageDetail, type PageItem, type Region } from "./api";
+import { Button, Icon, PageImage, Segmented, useFit } from "./components";
 import { FLAG_LABEL, KIND_LABEL, REGION_STATE, TREATMENT_LABEL } from "./format";
 
 export type Tool = "select" | "add" | "brush";
@@ -102,7 +102,8 @@ export function EditStage({
   edit: Edit;
 }) {
   const [W, H] = detail.size ?? page.size ?? [1000, 1414];
-  const { ref: stage, fit } = useFit(W / H, 1, 0);
+  const parts = detail.parts ?? page.parts;
+  const { ref: stage, fit } = useFit(W / H, 1, 0, !!parts, 760); // 웹툰은 폭에 맞추고 세로로 스크롤
   const svg = useRef<SVGSVGElement>(null);
   const [drag, setDragState] = useState<Drag | null>(null);
   const dragRef = useRef<Drag | null>(null); // 포인터 이벤트가 렌더보다 빨리 이어져도 마지막 위치를 놓치지 않게
@@ -195,10 +196,11 @@ export function EditStage({
     return () => el.removeEventListener("wheel", onWheel);
   }, [zoom, setZoom, stage]);
 
-  const src =
+  const res = parts ? 1600 : 2400;
+  const src = (part?: number) =>
     showOriginal || !page.version
-      ? imageUrl(`/canvases/${page.canvas_id}/image`, 2400)
-      : translatedUrl(jobId, page.canvas_id, detail.version, 2400);
+      ? originalUrl(page.canvas_id, res, part)
+      : translatedUrl(jobId, page.canvas_id, detail.version, res, part);
   const shownArea = (x: Region) => (drag?.kind === "box" && drag.tag === x.id ? drag.cur : x.area);
   const redrawing = page.translated && !detail.rendered;
 
@@ -207,7 +209,7 @@ export function EditStage({
       <div className={`edit-scroll tool-${tool}`} ref={stage}>
         {fit && (
           <div className="framed edit-frame" style={{ width: frameW, height: fit.h * zoom }}>
-            <img src={src} alt="" draggable={false} />
+            <PageImage src={src} parts={parts} />
             {detail.brush && tool === "brush" && !showOriginal && (
               <img
                 className="brush-layer"

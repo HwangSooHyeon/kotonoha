@@ -34,10 +34,10 @@ from PIL import Image
 
 from .ai import MissingRegion, ModelChoice, RegionResult
 from .ai.provider import Completion
-from .importing import read_bundle
+from .importing import read_bundle, strips
 from .vision import Box, DetectedRegion, GlyphMask
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # 번역 작업 상태
 QUEUED = "queued"  # 대기열에서 차례를 기다림
@@ -211,6 +211,9 @@ ALTER TABLE job_canvas ADD COLUMN clean_key TEXT;                        -- 지�
 ALTER TABLE job_canvas ADD COLUMN rendered_v INTEGER NOT NULL DEFAULT 0; -- 그릴 때마다 1씩 (화면의 이미지 새로 고침)
 UPDATE job_canvas SET rendered_v=1 WHERE rendered_at IS NOT NULL;
 """,
+    3: """
+ALTER TABLE canvas ADD COLUMN parts TEXT;                                -- 웹툰 스트립: [[경로, 폭, 높이], ...] (위에서 아래로)
+""",
 }
 
 
@@ -271,10 +274,16 @@ class CanvasRec:
     id: int
     bundle_id: int
     idx: int
-    rel_path: PurePosixPath
+    rel_path: PurePosixPath  # 웹툰 스트립이면 첫 조각
     sha256: str | None
     size: tuple[int, int] | None  # (w, h)
     detected: bool
+    parts: tuple[tuple[PurePosixPath, int, int], ...] | None = None  # 웹툰 스트립의 조각 (경로, 폭, 높이)
+
+    @property
+    def files(self) -> list[PurePosixPath]:
+        """이 캔버스를 이루는 원본 이미지들."""
+        return [p for p, _, _ in self.parts] if self.parts else [self.rel_path]
 
 
 @dataclass(frozen=True)
@@ -478,13 +487,14 @@ class Library:
 
     # ---------- 작품과 묶음 ----------
     def add_bundle(self, source: Path, work_title: str | None = None, volume: float | None = None,
-                   source_lang: str = "ja", work_id: int | None = None) -> BundleRec:
+                   source_lang: str = "ja", work_id: int | None = None, format: str = "paged") -> BundleRec:
         """같은 경로의 묶음이 이미 있으면 그것을 돌려준다. work_id를 주면 그 작품에, 아니면 work_title과
-        같은 제목의 작품에(없으면 새로) 넣는다."""
+        같은 제목의 작품에(없으면 새로) 넣는다. format=webtoon이면 조각들을 화마다 스트립 캔버스로 묶는다."""
         if existing := self.find_bundle(source):
             return existing
         src = Path(source).resolve()
         b = read_bundle(src)
+        groups = strips(b) if format == "webtoon" else None
         title = work_title or (src.name if b.kind == "folder" else src.stem)
         now = time.time()
         with self._tx() as db:
@@ -493,10 +503,16 @@ class Library:
                 work_id = w["id"] if w else db.execute(
                     "INSERT INTO work(title, created_at) VALUES (?, ?)", (title, now)).lastrowid
             bid = db.execute(
-                "INSERT INTO bundle(work_id, source_path, kind, volume, source_lang, created_at) VALUES (?,?,?,?,?,?)",
-                (work_id, str(src), b.kind, volume, source_lang, now)).lastrowid
-            db.executemany("INSERT INTO canvas(bundle_id, idx, rel_path) VALUES (?,?,?)",
-                           [(bid, i, str(n)) for i, n in enumerate(b.names)])
+                "INSERT INTO bundle(work_id, source_path, kind, format, volume, source_lang, created_at) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (work_id, str(src), b.kind, format, volume, source_lang, now)).lastrowid
+            if groups is None:
+                db.executemany("INSERT INTO canvas(bundle_id, idx, rel_path) VALUES (?,?,?)",
+                               [(bid, i, str(n)) for i, n in enumerate(b.names)])
+            else:
+                db.executemany("INSERT INTO canvas(bundle_id, idx, rel_path, parts) VALUES (?,?,?,?)",
+                               [(bid, i, str(g[0][0]), json.dumps([[str(n), w, h] for n, w, h in g]))
+                                for i, g in enumerate(groups)])
         return self.bundle(bid)
 
     def find_bundle(self, source: Path) -> BundleRec | None:
@@ -852,6 +868,13 @@ class Library:
                        (v, PILOT_PENDING if pilot else "", now, job_id))
         return v
 
+    def sibling_analysis(self, job_id: int) -> int | None:
+        """같은 묶음을 다른 번역 언어로 분석한 작업 (취소하지 않은 것 가운데 먼저 만든 것)."""
+        j = self.job(job_id)
+        r = self._one("SELECT id FROM job WHERE bundle_id=? AND target_lang!=? AND bible_version IS NOT NULL "
+                      "AND status!=? ORDER BY id LIMIT 1", (j.bundle_id, j.spec.target, CANCELLED))
+        return r["id"] if r else None
+
     def scenes(self, work_id: int) -> list[SceneRec]:
         """작품의 얼굴과 근거 장면 (먼저 분석한 묶음부터)."""
         return [SceneRec(r["character"], r["canvas_id"], r["tag"], _tuple(r["face"]), r["job_id"])
@@ -1004,8 +1027,7 @@ class Library:
                     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (job_id, rid, int(r.is_text), r.reading_order, r.kind, r.tone, speaker, r.speaker_confidence,
                      addressee, r.source_text, r.translation, r.memo, json.dumps(r.flags), bible_version,
-                     json.dumps({"mentions": r.mentions, "terms": r.terms}, ensure_ascii=False),
-                     json.dumps({k: v for k, v in edit.items() if k != "text"}, ensure_ascii=False)))
+                     _refs(r), json.dumps({k: v for k, v in edit.items() if k != "text"}, ensure_ascii=False)))
             db.execute("UPDATE job_canvas SET rendered_at=NULL WHERE job_id=? AND canvas_id=?", (job_id, canvas_id))
             db.execute("UPDATE job SET exported_at=NULL, updated_at=? WHERE id=?", (time.time(), job_id))
 
@@ -1044,13 +1066,42 @@ class Library:
                     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (job_id, rid, int(r.is_text), r.reading_order, r.kind, r.tone, r.speaker, r.speaker_confidence,
                      r.addressee, r.source_text, r.translation, r.memo, json.dumps(r.flags), bible_version,
-                     json.dumps({"mentions": r.mentions, "terms": r.terms}, ensure_ascii=False)))
+                     _refs(r)))
             for m in missing:
                 db.execute("INSERT INTO missing_region(job_id, canvas_id, location_hint, kind, source_text, "
                            "translation) VALUES (?,?,?,?,?,?)",
                            (job_id, canvas_id, m.location_hint, m.kind, m.source_text, m.translation))
             db.execute("UPDATE job_canvas SET translated_at=? WHERE job_id=? AND canvas_id=?",
                        (time.time(), job_id, canvas_id))
+
+    def save_unit(self, job_id: int, canvas_id: int, results: dict[int, RegionResult], missing: list[MissingRegion],
+                  bible_version: int | None, done: bool) -> None:
+        """웹툰 스트립의 창 하나를 번역한 결과. done이면 스트립 전체를 번역한 것으로 친다."""
+        with self._tx() as db:
+            for rid, r in results.items():
+                db.execute("DELETE FROM translation WHERE job_id=? AND region_id=?", (job_id, rid))
+                db.execute(
+                    "INSERT INTO translation(job_id, region_id, is_text, reading_order, kind, tone, speaker, "
+                    "speaker_confidence, addressee, source_text, text, memo, flags, bible_version, refs) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (job_id, rid, int(r.is_text), r.reading_order, r.kind, r.tone, r.speaker, r.speaker_confidence,
+                     r.addressee, r.source_text, r.translation, r.memo, json.dumps(r.flags), bible_version, _refs(r)))
+            for m in missing:
+                db.execute("INSERT INTO missing_region(job_id, canvas_id, location_hint, kind, source_text, "
+                           "translation) VALUES (?,?,?,?,?,?)",
+                           (job_id, canvas_id, m.location_hint, m.kind, m.source_text, m.translation))
+            if done:
+                db.execute("UPDATE job_canvas SET translated_at=? WHERE job_id=? AND canvas_id=?",
+                           (time.time(), job_id, canvas_id))
+
+    def lines_above(self, job_id: int, canvas_id: int, y: float, n: int = 8) -> list[str]:
+        """웹툰 스트립에서 이 높이보다 위에 있는 마지막 대사 n개 (흐름용)."""
+        rows = self._all("SELECT r.box, t.speaker, t.source_text, t.text, t.reading_order FROM translation t "
+                         "JOIN region r ON r.id=t.region_id WHERE t.job_id=? AND r.canvas_id=? AND t.is_text=1 "
+                         "AND t.text!=''", (job_id, canvas_id))
+        above = sorted((json.loads(r["box"])[1], r["reading_order"], r) for r in rows
+                       if (json.loads(r["box"])[1] + json.loads(r["box"])[3]) / 2 < y)
+        return [f"{r['speaker'] or '?'}: {r['source_text']} → {r['text']}" for _, _, r in above[-n:]]
 
     def translations(self, job_id: int, canvas_id: int) -> dict[int, TranslationRec]:
         rows = self._all("SELECT t.*, r.tag FROM translation t JOIN region r ON r.id=t.region_id "
@@ -1173,11 +1224,20 @@ def _bundle(r: sqlite3.Row) -> BundleRec:
                      r["source_lang"])
 
 
+def _refs(r: RegionResult) -> str:
+    """대사가 기댄 설정집 항목(인물, 용어)과 일본어 문절."""
+    refs = {"mentions": r.mentions, "terms": r.terms}
+    if r.segments:
+        refs["segments"] = r.segments
+    return json.dumps(refs, ensure_ascii=False)
+
+
 def _result(r: sqlite3.Row) -> RegionResult:
     refs = json.loads(r["refs"] or "{}")
     return RegionResult(r["tag"], bool(r["is_text"]), r["reading_order"], r["kind"], r["tone"], r["speaker"],
                         r["speaker_confidence"], r["addressee"], r["source_text"], r["text"], r["memo"],
-                        json.loads(r["flags"]), refs.get("mentions", []), refs.get("terms", []))
+                        json.loads(r["flags"]), refs.get("mentions", []), refs.get("terms", []),
+                        refs.get("segments", []))
 
 
 def _translation(r: sqlite3.Row) -> TranslationRec:
@@ -1194,8 +1254,9 @@ def _region(r: sqlite3.Row) -> RegionRec:
 
 def _canvas(r: sqlite3.Row) -> CanvasRec:
     size = (r["width"], r["height"]) if r["width"] is not None else None
+    parts = tuple((PurePosixPath(p), w, h) for p, w, h in json.loads(r["parts"])) if r["parts"] else None
     return CanvasRec(r["id"], r["bundle_id"], r["idx"], PurePosixPath(r["rel_path"]), r["sha256"], size,
-                     r["detected_at"] is not None)
+                     r["detected_at"] is not None, parts)
 
 
 def _job(r: sqlite3.Row) -> Job:

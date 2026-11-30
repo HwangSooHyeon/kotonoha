@@ -1812,3 +1812,86 @@ textarea.field.insp-text {
 .review-tr {
   white-space: pre-line;
 }
+
+/* ---------- 웹툰과 번역 언어 (M6) ---------- */
+.strip-img {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+.framed .strip-img img {
+  flex: none;
+  object-fit: fill;
+  background: var(--paper);
+}
+.stage.strip {
+  overflow-y: auto;
+  overflow-x: hidden;
+  align-items: flex-start;
+  padding: 0 12px 24px;
+  overscroll-behavior: contain;
+}
+.stage.strip .framed,
+.stage.strip .slider-frame {
+  flex: none;
+}
+.plan-selects {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.plan-selects select.field {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+.targets {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.target-chip {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.target-chip.on {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--accent-text);
+}
+.lang-tag {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.bundle-jobs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bundle-job {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.bundle-job .bundle-progress {
+  flex: 1;
+  min-width: 0;
+}
+.bible-targets {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 12px;
+}

@@ -1,9 +1,11 @@
 """캔버스: 페이지 만화와 웹툰의 차이를 숨기는 이음매 (v1-plan 2.2).
 
 아래쪽 모듈(시각 처리, 지우기, 식자)은 캔버스 좌표로만 일한다.
-M1은 페이지 만화만: 원본 이미지 1장 = 캔버스 1개. 웹툰 스트립 캔버스는 M6에서 같은 인터페이스로 붙인다.
+- 페이지 만화: 원본 이미지 1장 = 캔버스 1개
+- 웹툰: 화마다 조각들을 위에서 아래로 이어 붙인 스트립 1개 (폭이 다른 조각은 오른쪽을 흰색으로 채운다)
 
-불변 조건: write_back 결과는 원본 이미지와 개수, 경로(파일명), 크기, 형식이 같다.
+불변 조건: write_back 결과는 원본 이미지와 경로(파일명), 크기, 형식이 같다. 스트립은 바뀐 조각만 돌려준다
+(바뀌지 않은 조각은 내보낼 때 원본을 바이트 그대로 복사한다).
 """
 
 from __future__ import annotations
@@ -33,47 +35,91 @@ class OutputImage:
 
 
 class Canvas:
-    def __init__(self, source: SourceImage, data: bytes | None = None):
-        """data: 이미 읽어 둔 원본 바이트 (원본이 바뀌지 않았는지 확인하려고 먼저 읽은 경우)."""
-        self.sources = [source]
-        self._data = data
-        self._original: Image.Image | None = None
+    def __init__(self, source: SourceImage | list[SourceImage], data: bytes | list[bytes] | None = None):
+        """source: 원본 이미지 하나 또는 스트립의 조각들(위에서 아래로).
+        data: 이미 읽어 둔 원본 바이트 (원본이 바뀌지 않았는지 확인하려고 먼저 읽은 경우)."""
+        self.sources = source if isinstance(source, list) else [source]
+        datas = data if isinstance(data, list) else [data] * len(self.sources)
+        self._data: list[bytes | None] = list(datas)
+        self._originals: list[Image.Image] | None = None
 
     @property
     def name(self) -> str:
         return str(self.sources[0].rel_path)
 
+    @property
+    def is_strip(self) -> bool:
+        return len(self.sources) > 1
+
+    def _open_all(self) -> list[Image.Image]:
+        if self._originals is None:
+            out = []
+            for src, data in zip(self.sources, self._data, strict=True):
+                im = Image.open(io.BytesIO(data if data is not None else src.read_bytes()))
+                im.load()
+                out.append(im)
+            self._originals = out
+        return self._originals
+
     def _open(self) -> Image.Image:
-        if self._original is None:
-            data = self._data if self._data is not None else self.sources[0].read_bytes()
-            self._original = Image.open(io.BytesIO(data))
-            self._original.load()
-        return self._original
+        return self._open_all()[0]
+
+    def bounds(self) -> list[int]:
+        """조각 경계 y (0, 첫 조각 끝, …, 전체 높이)."""
+        ys = [0]
+        for im in self._open_all():
+            ys.append(ys[-1] + im.size[1])
+        return ys
 
     def image(self) -> np.ndarray:
         """RGB uint8 (H, W, 3). 읽을 때마다 새 배열이라 고쳐도 원본에 영향이 없다."""
-        return np.array(self._open().convert("RGB"))
+        ims = self._open_all()
+        if len(ims) == 1:
+            return np.array(ims[0].convert("RGB"))
+        w = max(im.size[0] for im in ims)
+        out = np.full((sum(im.size[1] for im in ims), w, 3), 255, np.uint8)
+        y = 0
+        for im in ims:
+            out[y : y + im.size[1], : im.size[0]] = np.array(im.convert("RGB"))
+            y += im.size[1]
+        return out
 
     @property
     def size(self) -> tuple[int, int]:
-        return self._open().size
+        ims = self._open_all()
+        return max(im.size[0] for im in ims), sum(im.size[1] for im in ims)
 
     def windows(self, max_h: int | None = None) -> list[Window]:
         return [Window(0, self.size[1])]
 
     def write_back(self, edited: np.ndarray) -> list[OutputImage]:
-        """고친 캔버스를 원본과 같은 경로, 크기, 형식으로 인코딩한다."""
-        orig = self._open()
-        if edited.shape[:2] != (orig.size[1], orig.size[0]):
-            raise ValueError(f"size changed: {edited.shape[:2]} vs {orig.size[::-1]}")
-        out = Image.fromarray(edited, "RGB")
-        has_alpha = orig.mode in ("LA", "RGBA") or (orig.mode == "P" and "transparency" in orig.info)
-        if has_alpha:  # 투명도는 원본 그대로 둔다
-            out = out.convert("RGBA")
-            out.putalpha(orig.convert("RGBA").getchannel("A"))
-        if orig.mode in ("L", "LA"):
-            out = out.convert(orig.mode)
-        return [OutputImage(self.sources[0].rel_path, _encode_like(out, orig))]
+        """고친 캔버스를 원본과 같은 경로, 크기, 형식으로 인코딩한다. 스트립은 조각 경계에서 다시 자르고,
+        픽셀이 바뀐 조각만 돌려준다."""
+        ims = self._open_all()
+        w, h = self.size
+        if edited.shape[:2] != (h, w):
+            raise ValueError(f"size changed: {edited.shape[:2]} vs {(h, w)}")
+        if len(ims) == 1:
+            return [OutputImage(self.sources[0].rel_path, _encode_piece(edited, ims[0]))]
+        out = []
+        ys = self.bounds()
+        for src, im, y0, y1 in zip(self.sources, ims, ys, ys[1:], strict=False):
+            piece = edited[y0:y1, : im.size[0]]
+            if np.array_equal(piece, np.array(im.convert("RGB"))):
+                continue
+            out.append(OutputImage(src.rel_path, _encode_piece(np.ascontiguousarray(piece), im)))
+        return out
+
+
+def _encode_piece(edited: np.ndarray, orig: Image.Image) -> bytes:
+    out = Image.fromarray(edited, "RGB")
+    has_alpha = orig.mode in ("LA", "RGBA") or (orig.mode == "P" and "transparency" in orig.info)
+    if has_alpha:  # 투명도는 원본 그대로 둔다
+        out = out.convert("RGBA")
+        out.putalpha(orig.convert("RGBA").getchannel("A"))
+    if orig.mode in ("L", "LA"):
+        out = out.convert(orig.mode)
+    return _encode_like(out, orig)
 
 
 def _encode_like(img: Image.Image, orig: Image.Image) -> bytes:

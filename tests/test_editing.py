@@ -45,7 +45,7 @@ def done(tmp_path):
     lib = Library(tmp_path / "lib")
     job, _ = enqueue(lib, root, JobSpec(pilot=0))
     vision = EditVision(dets)
-    Runner(lib, FakeProvider(BIBLE, P1, P3), vision=lambda _: vision, fonts=FontBook.korean, inpaint=no_inpaint,
+    Runner(lib, FakeProvider(BIBLE, P1, P3), vision=lambda _: vision, fonts=FontBook.for_target, inpaint=no_inpaint,
            sleep=lambda s: None).run()
     assert lib.job(job.id).status == DONE
     yield lib, lib.job(job.id), root
@@ -55,7 +55,7 @@ def done(tmp_path):
 def editor(lib, *responses, can_run=True):
     vision = EditVision()
     fake = FakeProvider(*responses)
-    runner = Runner(lib, fake, vision=lambda _: vision, fonts=FontBook.korean, inpaint=no_inpaint, sleep=lambda s: None)
+    runner = Runner(lib, fake, vision=lambda _: vision, fonts=FontBook.for_target, inpaint=no_inpaint, sleep=lambda s: None)
     return EditWorker(runner, can_run=lambda: can_run), fake, vision
 
 
@@ -266,7 +266,7 @@ def test_edits_wait_in_the_queue_when_they_cannot_run_here(done):
     assert lib.job(job.id).status == QUEUED
     vision = EditVision()
     fake = FakeProvider({"regions": [region(2)], "missing_regions": []})
-    Runner(lib, fake, vision=lambda _: vision, fonts=FontBook.korean, inpaint=no_inpaint, sleep=lambda s: None).run()
+    Runner(lib, fake, vision=lambda _: vision, fonts=FontBook.for_target, inpaint=no_inpaint, sleep=lambda s: None).run()
     j = lib.job(job.id)
     assert j.status == DONE and j.exported and line(lib, job, c1, 2).font_size > 0
 

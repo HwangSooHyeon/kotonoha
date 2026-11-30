@@ -9,7 +9,8 @@ def pytest_configure(config):
 
 
 def pytest_collection_modifyitems(config, items):
-    need = {"models": assets.FOR_JA, "fonts": assets.FOR_KO_TYPESETTING}
+    fonts = [f for fs in assets.TYPESETTING.values() for f in fs]
+    need = {"models": assets.FOR_JA, "fonts": fonts}
     for marker, files in need.items():
         if assets.missing(files):
             skip = pytest.mark.skip(reason=f"{marker} not downloaded (kotonoha-cli assets fetch)")
