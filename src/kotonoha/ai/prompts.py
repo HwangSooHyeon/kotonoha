@@ -137,6 +137,12 @@ _REGION_PROPS = {
         "description": "ids of bible characters whose name or nickname appears in this line (source or translation)",
     },
     "terms": {"type": "array", "items": {"type": "string"}, "description": "bible term sources this line uses"},
+    "segments": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "Japanese translations only: the translation split into bunsetsu (the phrases where a line may "
+        "break); joined together they must equal the translation exactly. [] for other languages",
+    },
 }
 
 TRANSLATE_SCHEMA = {
@@ -194,14 +200,23 @@ SHORTEN_SCHEMA = {
 }
 
 # 번역 관례 (product-decisions "작품 구조와 번역 맥락")
+_EN = ("Write natural, idiomatic spoken English as in current official English releases (American spelling). "
+       "Spell honorifics and forms of address out in natural English (e.g. a name alone, 'sis', 'sir') unless the "
+       "bible says to keep them; keep names in their usual romanization. Render sound effects as short English "
+       "onomatopoeia.")
 CONVENTIONS = {
     ("ja", "ko"): "Render names by their original Japanese pronunciation in Hangul and honorifics with natural "
     "Korean forms of address (e.g. 선배, 오빠, 씨), following current official Korean releases. Use standard "
     "Korean spelling and grammar (e.g. 네가, not 너가) unless the bible says a character speaks non-standard Korean.",
-    ("ja", "en"): "Spell honorifics out naturally in English unless the bible says to keep them.",
-    ("ko", "en"): "Spell honorifics out naturally in English unless the bible says to keep them.",
-    ("ko", "ja"): "Write Korean names in katakana.",
+    ("ja", "en"): _EN,
+    ("ko", "en"): _EN,
+    ("ko", "ja"): "Write Korean names in katakana by their Korean pronunciation (e.g. 지훈 → ジフン) unless the bible "
+    "localises them. Render Korean forms of address with natural Japanese ones (누나 → 姉さん/お姉ちゃん, 오빠 → "
+    "お兄ちゃん/兄さん, 선배 → 先輩) and keep each speaker's politeness (존댓말 → です/ます, 반말 → casual). "
+    "Give segments (bunsetsu) for every Japanese translation.",
 }
+JA_SEGMENTS = ("For Japanese translations also give segments: the translation split into bunsetsu, the natural phrase "
+               "units where a line or column may break, which joined together equal the translation exactly.")
 
 
 def analysis_system(src: str, tgt: str, display: str, existing: dict | None = None) -> str:
@@ -249,6 +264,7 @@ For every listed region id:
 - list the bible characters named in the line and the bible terms it uses (mentions, terms)
 Also list visible text that has no tag (missing_regions). Write memos in {LANG[display]}.
 {CONVENTIONS.get((src, tgt), "")}
+{JA_SEGMENTS if tgt == "ja" else ""}
 {_story_line(bible)}
 Series bible:
 {json.dumps(bible, ensure_ascii=False)}"""

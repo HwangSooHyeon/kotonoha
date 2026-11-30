@@ -155,10 +155,14 @@ class PageOutcome:
         return m
 
 
-def capacity(ellipse, size: int) -> int:
+# 같은 넓이에 들어가는 글자 수 (한글·가나 = 1). 영어 글자는 폭이 좁다
+CHARS_PER_CELL = {"en": 1.9}
+
+
+def capacity(ellipse, size: int, target: str = "ko") -> int:
     """타원에 이 크기로 대략 몇 글자 들어가는가 (AI에게 길이 기준으로 알려 준다)."""
     _, _, rx, ry = ellipse
-    return max(2, int(math.pi * rx * ry * 0.55 / (size * size * 1.18)))
+    return max(2, int(math.pi * rx * ry * 0.55 / (size * size * 1.18) * CHARS_PER_CELL.get(target, 1.0)))
 
 
 def hint_size(image_shape) -> int:
@@ -168,13 +172,16 @@ def hint_size(image_shape) -> int:
     return round(math.sqrt(max_size * min_size))
 
 
-_HANGUL = re.compile(r"[가-힣]")
+_SCRIPT = {"ko": re.compile(r"[가-힣]"), "ja": re.compile(r"[ぁ-ゖァ-ヺ]"), "en": re.compile(r"[A-Za-z]")}
+_SHARE = {"ko": 0.5, "ja": 0.3, "en": 0.8}  # 일본어는 한자가 섞여서 가나 비율이 낮다
 
 
 def already_target(text: str, target: str) -> bool:
-    """이미 번역 언어로 쓰인 글자는 무시한다 (product-decisions "텍스트 처리"). 지금은 한국어만 판별."""
+    """이미 번역 언어로 쓰인 글자는 무시한다 (product-decisions "텍스트 처리")."""
     letters = [c for c in text if c.isalpha()]
-    return target == "ko" and bool(letters) and sum(bool(_HANGUL.match(c)) for c in letters) / len(letters) > 0.5
+    if not letters or target not in _SCRIPT:
+        return False
+    return sum(bool(_SCRIPT[target].match(c)) for c in letters) / len(letters) > _SHARE[target]
 
 
 @dataclass
@@ -193,7 +200,7 @@ class JobPipeline:
         job_id: int,
         provider: Provider,
         vision: Callable[[str], object],
-        fonts: Callable[[], FontBook],
+        fonts: Callable[[str, bool], FontBook],
         inpaint: Inpaint | None = None,
         note: Note = print,
     ):
@@ -424,7 +431,7 @@ class JobPipeline:
         regs = [r for r in self.lib.regions(c.id) if not r.pending]
         bible = B.normalize(self.lib.bible(job))
         result = self.tr.translate_page(
-            PageInput(c.idx + 1, img, self._inputs(regs, img)), B.for_story(bible, p.story),
+            PageInput(c.idx + 1, img, self._inputs(regs, img, job.spec.target)), B.for_story(bible, p.story),
             self.lib.previous_lines(self.job_id, c.idx, p.story),
         )
         self._check_particles(job, bible, result.regions.values())
@@ -433,10 +440,10 @@ class JobPipeline:
                                   result.missing, job.bible_version)
 
     @staticmethod
-    def _inputs(regs: list[RegionRec], img: np.ndarray) -> list[RegionInput]:
+    def _inputs(regs: list[RegionRec], img: np.ndarray, target: str) -> list[RegionInput]:
         size = hint_size(img.shape)
-        return [RegionInput(r.tag, r.box, r.kind_hint, r.ocr_text, capacity(anchor_ellipse(r.box, r.bubble_box), size))
-                for r in regs]
+        return [RegionInput(r.tag, r.box, r.kind_hint, r.ocr_text,
+                            capacity(anchor_ellipse(r.box, r.bubble_box), size, target)) for r in regs]
 
     @staticmethod
     def _check_particles(job: Job, bible: dict, results) -> None:
@@ -459,7 +466,7 @@ class JobPipeline:
                    for r in regs if r.tag not in only and (t := trs.get(r.id)) and t.result.translation]
         bible = B.normalize(self.lib.bible(job))
         result = self.tr.translate_page(
-            PageInput(c.idx + 1, img, self._inputs(regs, img)), B.for_story(bible, p.story),
+            PageInput(c.idx + 1, img, self._inputs(regs, img, job.spec.target)), B.for_story(bible, p.story),
             self.lib.previous_lines(self.job_id, c.idx, p.story), only=only, context=context,
         )
         self._check_particles(job, bible, result.regions.values())
@@ -570,9 +577,10 @@ class JobPipeline:
         key = clean_key(replaced, b)
         jc = self.lib.job_canvas(self.job_id, c.id)
         reuse = self._reuse(jc, img, [trs[r.id] for r in replaced]) if jc.clean_key == key else None
+        vertical = self.vertical(job.spec.target)
         outcome, reports = render_page(
-            canvas, img, [self.lib.detected(r) for r in regs], page, results, job.spec.target, self.fonts, self.tr,
-            self.inpaint, styles, brush, reuse,
+            canvas, img, [self.lib.detected(r) for r in regs], page, results, job.spec.target,
+            lambda: self.fonts(job.spec.target, vertical), self.tr, self.inpaint, styles, brush, reuse, vertical,
         )
         staged = []
         if outcome.cleaned is not None:
@@ -594,6 +602,10 @@ class JobPipeline:
             for rep in reports
         }
         self.lib.save_render(self.job_id, c.id, staged, self._patch(outcome), updates, key)
+
+    def vertical(self, target: str) -> bool:
+        """일본어로 옮기는 페이지 만화는 세로쓰기, 웹툰은 가로쓰기 (product-decisions "식자")."""
+        return target == "ja" and self.rec.format != "webtoon"
 
     def _reuse(self, jc: JobCanvas, img: np.ndarray, rows: list[TranslationRec]) -> CleanResult | None:
         """지울 영역과 붓이 지난번과 같으면 지난번 지운 결과(조각)를 다시 쓴다 — 지우기(LaMa)를 다시 하지 않고
@@ -729,6 +741,7 @@ def render_page(
     styles: dict[int, RegionStyle] | None = None,
     brush: Brush | None = None,
     reuse: CleanResult | None = None,
+    vertical: bool = False,
 ) -> tuple[PageOutcome, list[RegionReport]]:
     """지우기 → 식자(넘치면 짧게 다시) → 주석. img는 바꾸지 않는다.
 
@@ -767,18 +780,19 @@ def render_page(
             role = st.role or ("shout" if res.tone == "shout" else "dialogue")
             placements.append(Placement(ri.id, res.translation, placement("replace", det.box, det.bubble_box, st.box,
                                                                           img.shape),
-                                        rc.ink, rc.stroke, role, st.size or st.pinned or None, page_size=not st.size))
+                                        rc.ink, rc.stroke, role, st.size or st.pinned or None, page_size=not st.size,
+                                        lang=target, units=res.segments or None, vertical=vertical))
         first = typeset(image, placements, book, (max_size, min_size))
         typesets.append(first)
         image = first.image
         if first.overflow:
             # 넘치면: 더 짧은 번역을 받아 다시 → 그래도 넘치면 테두리를 둘러 넘치게 그리고 검토 필요 표시
             over = [p for p in placements if p.region_id in first.overflow]
-            shorter = tr.shorten([(p.region_id, p.text, capacity(p.ellipse, min_size)) for p in over
+            shorter = tr.shorten([(p.region_id, p.text, capacity(p.ellipse, min_size, target)) for p in over
                                   if styles.get(p.region_id, plain).may_shorten])
             for p in over:
                 if p.region_id in shorter:
-                    p.text = shorter[p.region_id]
+                    p.text, p.units = shorter[p.region_id], None
                     reports[p.region_id].translation = p.text
             again = typeset(image, over, book, (max_size, min_size), force=True)
             typesets.append(again)
@@ -795,7 +809,7 @@ def render_page(
             st = styles.get(ri.id, plain)
             notes.append(Placement(ri.id, res.translation, placement("annotate", det.box, None, st.box, img.shape),
                                    (0, 0, 0), (255, 255, 255), st.role or "annotation", st.size or st.pinned or None,
-                                   page_size=not st.size))
+                                   page_size=not st.size, lang=target, units=res.segments or None))
         ann = typeset(image, notes, book, (round(min_size * 1.2), min_size), force=True)
         typesets.append(ann)
         image = ann.image

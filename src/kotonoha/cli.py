@@ -46,7 +46,8 @@ def _clock(t: float | None) -> str:
 
 
 def cmd_assets(a: argparse.Namespace) -> int:
-    wanted = assets.FOR_KO_TYPESETTING if a.fonts_only else assets.ALL
+    fonts = list(dict.fromkeys(f for fs in assets.TYPESETTING.values() for f in fs))
+    wanted = fonts if a.fonts_only else assets.ALL
     if a.action == "status":
         miss = assets.missing(wanted)
         print(f"데이터 폴더: {assets.data_dir()}")
@@ -62,8 +63,8 @@ def cmd_assets(a: argparse.Namespace) -> int:
     return 0
 
 
-def _need_assets() -> bool:
-    if miss := assets.missing(assets.FOR_JA + assets.FOR_KO_TYPESETTING):
+def _need_assets(source: str = "ja", target: str = "ko") -> bool:
+    if miss := assets.missing(assets.needed(source, target)):
         print(f"모델·글꼴 파일이 없습니다 ({len(miss)}개). 먼저 `kotonoha-cli assets fetch`를 실행하세요.", file=sys.stderr)
         return True
     return False
@@ -73,7 +74,7 @@ def cmd_translate(a: argparse.Namespace) -> int:
     from .importing import ImportError_
     from .jobs import enqueue
 
-    if _need_assets():
+    if _need_assets(a.source, a.target):
         return EXIT_ASSETS
     analysis, translation = PRESETS[a.preset]
     spec = JobSpec(
@@ -268,8 +269,8 @@ def main(argv: list[str] | None = None) -> int:
     t.add_argument("--out", type=Path)
     t.add_argument("--work", help="작품 제목 (같은 제목의 작품에 묶음을 더한다. 기본: 원고 이름)")
     t.add_argument("--volume", type=float, help="권수 (같은 작품은 이 순서로 번역)")
-    t.add_argument("--source", default="ja", choices=["ja"])  # 한국어 원문은 M6
-    t.add_argument("--target", default="ko", choices=["ko"])  # 일본어·영어 식자는 M6
+    t.add_argument("--source", default="ja", choices=["ja", "ko"])
+    t.add_argument("--target", default="ko", choices=["ko", "ja", "en"])
     t.add_argument("--display", default="ko", choices=["ko", "en", "ja"])
     t.add_argument("--preset", default="balanced", choices=sorted(PRESETS))
     t.add_argument("--analysis", help="작품 분석 모델:노력치 (예: opus:high)")

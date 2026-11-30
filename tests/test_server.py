@@ -73,7 +73,7 @@ def test_import_then_translate_then_browse_results(api, tmp_path):
     assert w["title"] == "내 작품" and w["bundles"][0]["job"]["status"] == QUEUED and w["cover"]
 
     # 작업 실행기 대신 여기서 끝까지 돌린다
-    Runner(lib, FakeProvider(BIBLE, PAGE1, PAGE3), vision=lambda _: FakeVision(dets), fonts=FontBook.korean,
+    Runner(lib, FakeProvider(BIBLE, PAGE1, PAGE3), vision=lambda _: FakeVision(dets), fonts=FontBook.for_target,
            inpaint=no_inpaint).run()
     j = client.get(f"/api/jobs/{job_id}", headers=H).json()
     assert j["status"] == DONE and j["fraction"] == 1.0 and j["stage"] == "done" and j["output_exists"]
@@ -133,7 +133,7 @@ def test_pilot_then_bible_screen_then_edit(api, tmp_path):
     (job_id,) = client.post("/api/import/commit", json={"plan": plan}, headers=H).json()["jobs"]
     assert lib.job(job_id).spec.pilot == 10
     lib._update("UPDATE job SET spec=json_set(spec, '$.pilot', 1) WHERE id=?", (job_id,))  # 3쪽 묶음에서 시험 번역 1쪽
-    Runner(lib, FakeProvider(ANALYSIS, P1), vision=lambda _: FakeVision(dets), fonts=FontBook.korean,
+    Runner(lib, FakeProvider(ANALYSIS, P1), vision=lambda _: FakeVision(dets), fonts=FontBook.for_target,
            inpaint=no_inpaint).run()
 
     j = client.get(f"/api/jobs/{job_id}", headers=H).json()
@@ -165,7 +165,7 @@ def test_pilot_then_bible_screen_then_edit(api, tmp_path):
     assert lib.job(job_id).status == QUEUED  # 시험분의 그 대사를 다시 번역하러
 
     Runner(lib, FakeProvider({"items": [{"id": 1, "translation": "하룬은 어디 있어?", "memo": ""}]}),
-           fonts=FontBook.korean, inpaint=no_inpaint).run()
+           fonts=FontBook.for_target, inpaint=no_inpaint).run()
     assert client.get(f"/api/jobs/{job_id}", headers=H).json()["stage"] == "pilot"
     assert client.post(f"/api/jobs/{job_id}/approve", headers=H).json()["status"] == QUEUED
     assert client.post(f"/api/jobs/{job_id}/approve", headers=H).status_code == 409
@@ -185,7 +185,7 @@ def test_edit_api_adds_a_region_edits_and_paints(api, tmp_path):
     (job_id,) = client.post("/api/import/commit", json={"plan": plan, "pilot": False}, headers=H).json()["jobs"]
     vision = EditVision(dets)
     fake = FakeProvider(BIBLE, P1, P3, {"regions": [region(2, translation="새 말풍선")], "missing_regions": []})
-    runner = Runner(lib, fake, vision=lambda _: vision, fonts=FontBook.korean, inpaint=no_inpaint)
+    runner = Runner(lib, fake, vision=lambda _: vision, fonts=FontBook.for_target, inpaint=no_inpaint)
     runner.run()
 
     class Editor:  # 편집 일꾼 대신: 깨운 작업을 기록하고, 테스트가 직접 끝까지 돌린다

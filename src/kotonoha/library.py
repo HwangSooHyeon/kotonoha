@@ -1004,8 +1004,7 @@ class Library:
                     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (job_id, rid, int(r.is_text), r.reading_order, r.kind, r.tone, speaker, r.speaker_confidence,
                      addressee, r.source_text, r.translation, r.memo, json.dumps(r.flags), bible_version,
-                     json.dumps({"mentions": r.mentions, "terms": r.terms}, ensure_ascii=False),
-                     json.dumps({k: v for k, v in edit.items() if k != "text"}, ensure_ascii=False)))
+                     _refs(r), json.dumps({k: v for k, v in edit.items() if k != "text"}, ensure_ascii=False)))
             db.execute("UPDATE job_canvas SET rendered_at=NULL WHERE job_id=? AND canvas_id=?", (job_id, canvas_id))
             db.execute("UPDATE job SET exported_at=NULL, updated_at=? WHERE id=?", (time.time(), job_id))
 
@@ -1044,7 +1043,7 @@ class Library:
                     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (job_id, rid, int(r.is_text), r.reading_order, r.kind, r.tone, r.speaker, r.speaker_confidence,
                      r.addressee, r.source_text, r.translation, r.memo, json.dumps(r.flags), bible_version,
-                     json.dumps({"mentions": r.mentions, "terms": r.terms}, ensure_ascii=False)))
+                     _refs(r)))
             for m in missing:
                 db.execute("INSERT INTO missing_region(job_id, canvas_id, location_hint, kind, source_text, "
                            "translation) VALUES (?,?,?,?,?,?)",
@@ -1173,11 +1172,20 @@ def _bundle(r: sqlite3.Row) -> BundleRec:
                      r["source_lang"])
 
 
+def _refs(r: RegionResult) -> str:
+    """대사가 기댄 설정집 항목(인물, 용어)과 일본어 문절."""
+    refs = {"mentions": r.mentions, "terms": r.terms}
+    if r.segments:
+        refs["segments"] = r.segments
+    return json.dumps(refs, ensure_ascii=False)
+
+
 def _result(r: sqlite3.Row) -> RegionResult:
     refs = json.loads(r["refs"] or "{}")
     return RegionResult(r["tag"], bool(r["is_text"]), r["reading_order"], r["kind"], r["tone"], r["speaker"],
                         r["speaker_confidence"], r["addressee"], r["source_text"], r["text"], r["memo"],
-                        json.loads(r["flags"]), refs.get("mentions", []), refs.get("terms", []))
+                        json.loads(r["flags"]), refs.get("mentions", []), refs.get("terms", []),
+                        refs.get("segments", []))
 
 
 def _translation(r: sqlite3.Row) -> TranslationRec:

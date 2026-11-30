@@ -142,7 +142,7 @@ class Runner:
         provider: Provider,
         *,
         vision: Callable[[str], object] | None = None,
-        fonts: Callable[[], FontBook] | None = None,
+        fonts: Callable[[str, bool], FontBook] | None = None,
         inpaint: Inpaint | None = None,
         events: EventBus | None = None,
         auto_resume: bool = True,
@@ -156,9 +156,9 @@ class Runner:
         self.auto_resume = auto_resume
         self.clock = clock
         self._vision_factory = vision or _default_vision
-        self._fonts_factory = fonts or FontBook.korean
+        self._fonts_factory = fonts or FontBook.for_target
         self._visions: dict[str, object] = {}
-        self._fonts: FontBook | None = None
+        self._fonts: dict[tuple[str, bool], FontBook] = {}
         self.inpaint = inpaint or lazy_lama()
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -232,11 +232,12 @@ class Runner:
                 self._visions[lang] = self._vision_factory(lang)
             return self._visions[lang]
 
-    def _fonts_book(self) -> FontBook:
+    def _fonts_book(self, target: str = "ko", vertical: bool = False) -> FontBook:
         with self._models:
-            if self._fonts is None:
-                self._fonts = self._fonts_factory()
-            return self._fonts
+            key = (target, vertical)
+            if key not in self._fonts:
+                self._fonts[key] = self._fonts_factory(target, vertical)
+            return self._fonts[key]
 
     def pipeline(self, job_id: int, note: Callable[[str], None]) -> JobPipeline:
         return JobPipeline(self.lib, job_id, self.provider, self._vision, self._fonts_book, self.inpaint, note)

@@ -91,6 +91,7 @@ class RegionResult:
     flags: list[str] = field(default_factory=list)
     mentions: list[str] = field(default_factory=list)  # 이름이 나온 설정집 인물 id
     terms: list[str] = field(default_factory=list)  # 쓴 설정집 용어 원문
+    segments: list[str] = field(default_factory=list)  # 일본어 번역문의 문절 (줄·열을 바꿔도 되는 자리)
 
 
 @dataclass
@@ -315,7 +316,7 @@ class Translator:
                 r = RegionResult(**{k: raw[k] for k in prompts._REGION_PROPS if k not in _REFS})
             except (KeyError, TypeError):
                 continue
-            r.mentions, r.terms = (_strs(raw.get(k)) for k in _REFS)
+            r.mentions, r.terms, r.segments = (_strs(raw.get(k)) for k in _REFS)
             if r.id not in ids or r.id in result.regions:
                 continue
             r.translation = " ".join(r.translation.split())  # 줄바꿈은 식자가 정한다
@@ -404,7 +405,7 @@ class Translator:
         }
 
 
-_REFS = ("mentions", "terms")
+_REFS = ("mentions", "terms", "segments")
 
 
 def _strs(v) -> list[str]:

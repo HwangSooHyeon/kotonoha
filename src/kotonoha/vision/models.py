@@ -3,6 +3,7 @@
 - Detector: comic-text-and-bubble-detector (RT-DETR-v2, Apache-2.0). 클래스 0 bubble / 1 text_bubble / 2 text_free
 - Baberu: 일본어 인식 (Apache-2.0). 디코드 루프는 공식 onnx_infer.py를 옮겼다.
 - GlyphSegmenter: comic-text-mask (MIT, UNet/ResNet-18). 텍스트 영역 crop → 픽셀별 글자 확률
+- KoreanOCR: PaddleOCR PP-OCRv5 (Apache-2.0). 줄 감지(DB) + 한국어 인식(CTC) (0단계 검증 5)
 """
 
 from __future__ import annotations
@@ -118,3 +119,59 @@ class GlyphSegmenter:
         prob = self.s.run(None, {"image": canvas.transpose(2, 0, 1)[None]})[0][0, 0]
         m = (prob[:rh, :rw] > 0.5).astype(np.uint8)
         return cv2.resize(m, (cw, ch), interpolation=cv2.INTER_NEAREST).astype(bool)
+
+
+class KoreanOCR:
+    """한국어 글자 인식. 텍스트 영역 crop을 줄로 나눠(PP-OCRv5 감지) 줄마다 읽고(CTC) 이어 붙인다."""
+
+    LINE_H = 48
+
+    def __init__(self):
+        self.det = _session(assets.PPOCR_DET)
+        self.rec = _session(assets.PPOCR_KO_REC)
+        words = assets.path(assets.PPOCR_KO_DICT).read_text(encoding="utf-8").splitlines()
+        self.chars = ["", *words, " "]  # 0 = CTC 빈칸
+
+    def lines(self, crop: np.ndarray) -> list[tuple[int, int, int, int]]:
+        """줄 상자 (y0, x0, y1, x1). 위에서 아래로."""
+        h, w = crop.shape[:2]
+        sc = min(1.0, 960 / max(h, w))
+        nh, nw = max(32, round(h * sc / 32) * 32), max(32, round(w * sc / 32) * 32)
+        x = cv2.resize(crop, (nw, nh)).astype(np.float32) / 255
+        x = (x - _MEAN) / _STD
+        prob = self.det.run(None, {"x": x.transpose(2, 0, 1)[None].astype(np.float32)})[0][0, 0]
+        cnts, _ = cv2.findContours((prob > 0.3).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        out = []
+        for c in cnts:
+            bx, by, bw, bh = cv2.boundingRect(c)
+            if bw * bh < 30 or prob[by : by + bh, bx : bx + bw].mean() < 0.5:
+                continue
+            pad = int(bh * 0.6)  # DB의 unclip을 대신해 넉넉히
+            out.append((max(0, int((by - pad) * h / nh)), max(0, int((bx - pad) * w / nw)),
+                        min(h, int((by + bh + pad) * h / nh)), min(w, int((bx + bw + pad) * w / nw))))
+        return sorted(out)
+
+    def read_line(self, img: np.ndarray) -> str:
+        h, w = img.shape[:2]
+        if h < 2 or w < 2:
+            return ""
+        nw = max(8, int(np.ceil(self.LINE_H * w / h)))
+        x = cv2.resize(img, (nw, self.LINE_H)).astype(np.float32) / 255
+        x = (x - 0.5) / 0.5
+        p = self.rec.run(None, {"x": x.transpose(2, 0, 1)[None].astype(np.float32)})[0][0]
+        return ctc_decode(p.argmax(axis=1), self.chars)
+
+    def __call__(self, crop: np.ndarray) -> str:
+        texts = [self.read_line(crop[y0:y1, x0:x1]) for y0, x0, y1, x1 in self.lines(crop)]
+        return " ".join(t.strip() for t in texts if t.strip())
+
+
+def ctc_decode(idx, chars: list[str]) -> str:
+    """CTC: 같은 글자가 이어지면 하나로, 빈칸(0)은 버린다."""
+    out, prev = [], -1
+    for i in idx:
+        i = int(i)
+        if i != prev and i != 0 and i < len(chars):
+            out.append(chars[i])
+        prev = i
+    return "".join(out)

@@ -24,7 +24,7 @@ def main() -> None:
     lib = Library(lib_dir)
     enqueue(lib, bundle, JobSpec())
     provider = FakeProvider(BIBLE, PAGE1, lambda: os._exit(KILLED))
-    Runner(lib, provider, vision=lambda _: FakeVision(dets), fonts=FontBook.korean, inpaint=no_inpaint).run()
+    Runner(lib, provider, vision=lambda _: FakeVision(dets), fonts=FontBook.for_target, inpaint=no_inpaint).run()
     sys.exit("should have been killed")
 
 

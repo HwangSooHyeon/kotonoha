@@ -64,12 +64,12 @@ def _center(b: Box) -> tuple[float, float]:
     return (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
 
 
-def reading_order(regions: list[DetectedRegion], height: int, rtl: bool) -> list[DetectedRegion]:
+def reading_order(regions: list[DetectedRegion], height: int, rtl: bool, width: int | None = None) -> list[DetectedRegion]:
     """대략적인 읽는 순서: 위→아래 띠, 띠 안에서는 오른쪽→왼쪽(일본 만화) 또는 왼쪽→오른쪽.
 
     칸 구조를 모르므로 틀릴 수 있다. 최종 순서는 AI가 정한다(reading_order). 여기서는 번호를 안정적으로 매기는 용도다.
     """
-    band = max(1.0, height / 6)
+    band = max(1.0, height / 6 if width is None or height <= width * TALL else width * 0.5)  # 스트립은 폭 기준 띠
 
     def key(r: DetectedRegion):
         cx, cy = _center(r.box)
@@ -78,7 +78,8 @@ def reading_order(regions: list[DetectedRegion], height: int, rtl: bool) -> list
     return sorted(regions, key=key)
 
 
-def select_text_regions(dets: list[tuple[int, float, Box]], height: int, rtl: bool) -> list[DetectedRegion]:
+def select_text_regions(dets: list[tuple[int, float, Box]], height: int, rtl: bool,
+                        width: int | None = None) -> list[DetectedRegion]:
     """감지 결과 → 텍스트 영역: 점수 기준, 중복 제거, 담은 말풍선 연결, 읽는 순서."""
     from .models import Detector
 
@@ -101,7 +102,7 @@ def select_text_regions(dets: list[tuple[int, float, Box]], height: int, rtl: bo
         cx, cy = _center(r.box)
         hosts = [b for b in bubbles if b[0] <= cx <= b[2] and b[1] <= cy <= b[3]]
         r.bubble_box = min(hosts, key=_area) if hosts else None
-    return reading_order(kept, height, rtl)
+    return reading_order(kept, height, rtl, width)
 
 
 def pad_box(box: Box, w: int, h: int, ratio: float, extra: float = 0) -> tuple[int, int, int, int]:
@@ -110,17 +111,62 @@ def pad_box(box: Box, w: int, h: int, ratio: float, extra: float = 0) -> tuple[i
     return (int(max(0, x0 - dx)), int(max(0, y0 - dy)), int(min(w, x1 + dx)), int(min(h, y1 + dy)))
 
 
+# 긴 이미지(웹툰 스트립)는 겹치는 창으로 나눠 감지한다 (0단계 검증 5): 창 높이 = 폭 × 1.4, 겹침 420px
+TILE_RATIO = 1.4
+TILE_OVERLAP = 420
+TALL = 2.0  # 높이가 폭의 이 배수를 넘으면 창으로 나눈다
+
+
+def tiles(width: int, height: int) -> list[tuple[int, int]]:
+    """겹치는 창 (y0, y1). 마지막 창은 아래 끝에 붙인다."""
+    th = int(width * TILE_RATIO)
+    if height <= th:
+        return [(0, height)]
+    step = max(1, th - TILE_OVERLAP)
+    ys = list(range(0, height - th + 1, step))
+    if ys[-1] + th < height:
+        ys.append(height - th)
+    return [(y, y + th) for y in ys]
+
+
+def detect_tiled(detector, img: np.ndarray, min_score: float) -> list[tuple[int, float, Box]]:
+    """창마다 감지해서 합친다. 창 경계에 잘린 상자는 버린다 (겹침 덕분에 다른 창에서 온전히 잡힌다).
+    같은 대상을 여러 창에서 잡으면 점수가 높은 것 하나만 남긴다."""
+    h, w = img.shape[:2]
+    if h <= w * TALL:
+        return detector(img, min_score)
+    found = []
+    for y0, y1 in tiles(w, h):
+        for lab, s, (x0, a, x1, b) in detector(img[y0:y1], min_score):
+            if (a <= 3 and y0 > 0) or (b >= (y1 - y0) - 3 and y1 < h):
+                continue
+            found.append((lab, s, (x0, a + y0, x1, b + y0)))
+    keep: list[tuple[int, float, Box]] = []
+    for d in sorted(found, key=lambda d: -d[1]):
+        if not any(k[0] == d[0] and (_iou(k[2], d[2]) > 0.5 or overlap_of_smaller(k[2], d[2]) > 0.85) for k in keep):
+            keep.append(d)
+    return keep
+
+
+def _iou(a: Box, b: Box) -> float:
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = _area(a) + _area(b) - inter
+    return inter / union if union > 0 else 0.0
+
+
 class Vision:
-    """모델을 한 번만 올리고 여러 캔버스에 쓴다."""
+    """모델을 한 번만 올리고 여러 캔버스에 쓴다. 원문 언어: ja (Baberu) | ko (PP-OCRv5)."""
 
     def __init__(self, source_lang: str):
-        from .models import Baberu, Detector, GlyphSegmenter
+        from .models import Baberu, Detector, GlyphSegmenter, KoreanOCR
 
-        if source_lang != "ja":
-            raise NotImplementedError("Korean source (PP-OCRv5) arrives in M6")
+        if source_lang not in ("ja", "ko"):
+            raise NotImplementedError(f"source language {source_lang}")
         self.source_lang = source_lang
         self.detector = Detector()
-        self.recognizer = Baberu()
+        self.recognizer = Baberu() if source_lang == "ja" else KoreanOCR()
         self.segmenter = GlyphSegmenter()
 
     def read_region(self, img: np.ndarray, area: Box) -> DetectedRegion:
@@ -140,7 +186,8 @@ class Vision:
 
     def find_text(self, img: np.ndarray) -> list[DetectedRegion]:
         h, w = img.shape[:2]
-        regions = select_text_regions(self.detector(img, DETECTOR_FLOOR), h, rtl=self.source_lang == "ja")
+        dets = detect_tiled(self.detector, img, DETECTOR_FLOOR)
+        regions = select_text_regions(dets, h, rtl=self.source_lang == "ja" and h <= w * TALL, width=w)
         for r in regions:
             x0, y0, x1, y1 = pad_box(r.box, w, h, 0.06)
             r.ocr_text = self.recognizer(img[y0:y1, x0:x1])
