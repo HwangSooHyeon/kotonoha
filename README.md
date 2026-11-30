@@ -12,7 +12,7 @@
 ## 문서
 
 - [제품 결정 요약](docs/product-decisions.md), [v1 개발 계획](docs/v1-plan.md), [용어집](GLOSSARY.md), [ADR](docs/adr/)
-- 검증 기록: [0단계](docs/research/2026-11-29-phase0-results.md), [M1](docs/research/2026-11-30-m1-results.md), [M2](docs/research/2026-11-30-m2-results.md), [M3](docs/research/2026-11-30-m3-results.md), [M4](docs/research/2026-11-30-m4-results.md), [M5](docs/research/2026-11-30-m5-results.md), [M6](docs/research/2026-11-30-m6-results.md)
+- 검증 기록: [0단계](docs/research/2026-11-29-phase0-results.md), [M1](docs/research/2026-11-30-m1-results.md), [M2](docs/research/2026-11-30-m2-results.md), [M3](docs/research/2026-11-30-m3-results.md), [M4](docs/research/2026-11-30-m4-results.md), [M5](docs/research/2026-11-30-m5-results.md), [M6](docs/research/2026-11-30-m6-results.md), [M7](docs/research/2026-11-30-m7-results.md)
 
 ## 개발
 
@@ -35,16 +35,18 @@ uv run kotonoha --self-test-drop 원고.zip  # 창에 놓은 것처럼 해서 �
 앱 (페이지 만화 일→한):
 
 ```sh
-uv run kotonoha-cli assets fetch   # 처음 한 번: 모델·글꼴 받기 (앱 안에서 받기는 M8)
-npm --prefix ui run build && uv run kotonoha          # 창에 zip·CBZ·폴더를 끌어다 놓으면 가져오기 미리보기
+npm --prefix ui run build && uv run kotonoha          # 처음 실행하면 시작하기 화면, 그다음 창에 zip·CBZ·폴더를 끌어다 놓으면 가져오기 미리보기
 uv run kotonoha 원고.zip                               # 열면서 바로 가져오기 미리보기
 ```
+
+처음 실행하면 시작하기 화면에서 터미널 없이 준비한다: 모델·글꼴 받기(약 700MB) → Claude 연결(Claude Code가 없으면 동의를 받고 공식 설치 프로그램으로 설치하고 브라우저로 로그인, 또는 API 키) → 보내는 데이터 안내 → 기본 모델 조합(요금제를 보고 추천). 나중에는 도구 막대의 연결 단추로 연다.
 
 서재(작품 목록) → 가져오기 미리보기(작품별·권수 순서, 고칠 수 있음) → 작업 진행 → 결과 보기(원문과 번역 나란히·겹쳐 보기, 검토 필요 표시)로 이어진다. 작품 저장소는 명령줄과 같은 곳을 쓴다.
 
 - 새 작품은 이야기마다 앞 10쪽만 먼저 번역하고 멈춘다(시험 번역). 결과 보기와 설정집 화면에서 확인한 뒤 계속 번역을 누르면 나머지를 번역한다.
 - 설정집 화면에서는 등장인물(얼굴과 근거 장면), 호칭과 말투, 용어, 번역 방침 메모를 보고 고친다. 적용하면 고친 항목이 들어간 대사만 다시 번역하고 그 페이지만 다시 그린다.
 - 가져오기 미리보기에서 형식(페이지 만화 | 웹툰), 원문 언어(일본어 | 한국어), 번역 언어(한국어·영어·일본어, 여럿 가능)를 고른다. 번역 언어를 여럿 골라도 작품 분석은 한 번만 한다. 웹툰은 화마다 조각을 이어 붙여 처리하고 원래 조각으로 내보낸다.
+- 가져오기 미리보기에서 모델 조합(품질 우선, 균형, 절약, 직접)을 고른다. 조합 비교를 누르면 글자가 많은 샘플 3쪽을 조합마다 번역해서 결과, 걸린 시간, 상대 사용량, 묶음 전체 예상치를 나란히 보여 준다.
 - 결과 보기의 편집에서 번역문(줄바꿈), 처리 방식, 화자, 글자 크기·글꼴·상자를 고친다. 놓친 말풍선은 둘러 그려 넣고, 남은 글자는 마스크 붓으로 지운다. 고친 영역만 다시 번역하고 그 페이지만 다시 그린다.
 
 명령줄 번역 (화면 없음):
@@ -60,7 +62,7 @@ uv run kotonoha-cli approve 번호           # 시험 번역을 승인하고 나
 uv run kotonoha-cli bible 작품번호          # 설정집 (JSON)
 ```
 
-- Claude Code에 로그인되어 있어야 한다.
+- 앱에서 고른 연결을 따른다: Claude Code 로그인, 또는 키체인에 저장한 API 키.
 - 진행 상황은 Claude 호출이 하나 끝날 때마다 작품 저장소(앱 데이터 폴더의 `library`, `--library`로 바꿈)에 남는다. 중간에 꺼져도 같은 `translate`나 `run`을 다시 실행하면 이어서 한다.
 - 사용 한도에 걸리면 풀리는 시각까지 기다렸다가 자동으로 이어서 한다(`--no-wait`면 기다리지 않고 끝냄).
 - 새 이야기는 앞 10쪽(`--pilot`)을 번역하고 멈춘다. `approve`로 승인하면 나머지를 번역한다.

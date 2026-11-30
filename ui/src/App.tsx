@@ -7,6 +7,7 @@ import { Banner, Button, Icon } from "./components";
 import { volumeLabel } from "./format";
 import { ImportSheet, PathSheet } from "./ImportSheet";
 import { Library } from "./Library";
+import { Setup } from "./Setup";
 import { Viewer } from "./Viewer";
 import { WorkView } from "./WorkView";
 
@@ -14,7 +15,8 @@ type View =
   | { kind: "library" }
   | { kind: "work"; id: number }
   | { kind: "bible"; workId: number; target?: Lang }
-  | { kind: "viewer"; jobId: number; workId: number; canvas?: number };
+  | { kind: "viewer"; jobId: number; workId: number; canvas?: number }
+  | { kind: "setup"; first: boolean };
 
 declare global {
   interface Window {
@@ -62,9 +64,10 @@ function useDragOverlay(onBrowserDrop: () => void) {
 }
 
 function Title({ view }: { view: View }) {
-  const workId = view.kind === "work" ? view.id : view.kind === "library" ? -1 : view.workId;
+  const workId = view.kind === "work" ? view.id : view.kind === "library" || view.kind === "setup" ? -1 : view.workId;
   const { data: work } = useWork(workId);
   const { data: jobs } = useJobs();
+  if (view.kind === "setup") return <span className="crumb">{view.first ? "시작하기" : "연결과 모델"}</span>;
   if (view.kind === "library" || !work) return <span className="wordmark">言の葉 Kotonoha</span>;
   const job = view.kind === "viewer" ? jobs?.find((j) => j.id === view.jobId) : undefined;
   return (
@@ -76,35 +79,50 @@ function Title({ view }: { view: View }) {
   );
 }
 
-function StatusBanners() {
+function StatusBanners({ onSetup }: { onSetup: () => void }) {
   const { data: s } = useStatus();
   const { data: jobs } = useJobs();
   const qc = useQueryClient();
   if (!s) return null;
   const authJob = jobs?.find((j) => j.status === "paused" && j.pause_reason === "auth");
+  const setup = (label: string) => (
+    <Button size="sm" onClick={onSetup}>
+      {label}
+    </Button>
+  );
   return (
     <>
       {s.assets_missing.length > 0 && (
-        <Banner tone="warn">
-          모델·글꼴 파일이 없어요 ({s.assets_missing.length}개). 지금은 터미널에서 <code>uv run kotonoha-cli assets fetch</code>로
-          받아 주세요. 앱 안에서 받기는 곧 붙여요.
+        <Banner tone="warn" action={setup("받기")}>
+          번역에 필요한 모델·글꼴 파일이 아직 없어요 ({s.assets_missing.length}개).
         </Banner>
       )}
-      {!s.claude && (
-        <Banner tone="warn">Claude Code를 찾을 수 없어요. 번역에는 Claude Code 로그인(구독)이 필요해요.</Banner>
+      {!s.ready && !authJob && (
+        <Banner tone="warn" action={setup("연결")}>
+          {s.connection === "api_key" ? "API 키를 아직 넣지 않았어요." : "Claude Code에 연결되지 않았어요."} 번역하려면 Claude를 연결하세요.
+        </Banner>
+      )}
+      {s.ready && s.login_expiring && (
+        <Banner tone="info" action={setup("다시 로그인")}>
+          Claude Code 로그인이 곧 만료돼요. 번역이 멈추지 않게 미리 다시 로그인하세요.
+        </Banner>
       )}
       {(s.runner === "auth" || authJob) && (
         <Banner
           tone="err"
           action={
-            authJob && (
-              <Button size="sm" icon="retry" onClick={() => jobAction(authJob.id, "resume").then(() => qc.invalidateQueries())}>
-                다시 시도
-              </Button>
-            )
+            <div className="row gap-sm">
+              {setup("로그인")}
+              {authJob && (
+                <Button size="sm" icon="retry" onClick={() => jobAction(authJob.id, "resume").then(() => qc.invalidateQueries())}>
+                  다시 시도
+                </Button>
+              )}
+            </div>
           }
         >
-          Claude Code 로그인이 필요해요. 터미널에서 <code>claude</code>를 실행해 로그인한 뒤 다시 시도하세요.
+          {s.connection === "api_key" ? "API 키를 쓸 수 없어요. 키를 확인하세요." : "Claude Code 로그인이 필요해요."} 로그인하면 멈춘 작업을
+          이어서 해요.
         </Banner>
       )}
       {s.runner === "busy" && (
@@ -120,6 +138,12 @@ export default function App() {
   const [view, setView] = useState<View>({ kind: "library" });
   const [importPaths, setImportPaths] = useState<string[] | null>(null);
   const [pasting, setPasting] = useState(false);
+  // 첫 실행: 모델·연결·안내가 준비되지 않았으면 시작하기 화면 (나중에 하기를 누르면 이번에는 다시 띄우지 않는다)
+  const [setupDismissed, setSetupDismissed] = useState(false);
+  const needsSetup = !!status && (status.assets_missing.length > 0 || !status.ready || !status.notice_seen);
+  useEffect(() => {
+    if (needsSetup && !setupDismissed && view.kind === "library") setView({ kind: "setup", first: true });
+  }, [needsSetup, setupDismissed, view.kind]);
 
   const openImport = useCallback((paths: string[]) => {
     if (paths.length) setImportPaths(paths);
@@ -132,8 +156,8 @@ export default function App() {
     openImport(r.paths);
   };
   const viewJob = (job: Job) => setView({ kind: "viewer", jobId: job.id, workId: job.work_id });
-  const back = (): View =>
-    view.kind === "viewer" || view.kind === "bible" ? { kind: "work", id: view.workId } : { kind: "library" };
+  const back = (): View => (view.kind === "viewer" || view.kind === "bible" ? { kind: "work", id: view.workId } : { kind: "library" });
+  const openSetup = () => setView({ kind: "setup", first: false });
   // 파일 고르기 대화상자는 앱 창(pywebview)에 뜬다. 같은 엔진에 붙은 브라우저(개발용)에서는 경로 입력으로.
   const canPick = (status?.can_pick ?? false) && !!window.pywebview;
 
@@ -141,18 +165,12 @@ export default function App() {
     <main className="app" data-engine={health.data ? "ok" : health.error ? "error" : "pending"}>
       <header className="glass toolbar">
         <div className="row gap-sm grow min0">
-          {view.kind !== "library" && (
-            <Button
-              size="sm"
-              icon="back"
-              onClick={() => setView(back())}
-              title="뒤로"
-            />
-          )}
+          {view.kind !== "library" && <Button size="sm" icon="back" onClick={() => setView(back())} title="뒤로" />}
           <Title view={view} />
         </div>
         <div className="row gap-sm">
           {health.error && <span className="err small">● 엔진에 연결할 수 없어요</span>}
+          <Button size="sm" icon="link" kind={view.kind === "setup" ? "primary" : "glass"} onClick={openSetup} title="연결과 모델" />
           <ActivityButton onView={viewJob} onOpenWork={(id) => setView({ kind: "work", id })} />
           {canPick ? (
             <ImportMenu onPick={pick} />
@@ -165,13 +183,20 @@ export default function App() {
       </header>
 
       <div className={view.kind === "viewer" ? "content content-full" : "content"}>
-        {view.kind !== "viewer" && <StatusBanners />}
+        {view.kind !== "viewer" && view.kind !== "setup" && <StatusBanners onSetup={openSetup} />}
+        {view.kind === "setup" && (
+          <Setup
+            first={view.first}
+            onDone={() => {
+              setSetupDismissed(true);
+              setView({ kind: "library" });
+            }}
+          />
+        )}
         {view.kind === "library" && (
           <Library onOpen={(id) => setView({ kind: "work", id })} onPick={pick} canPick={canPick} onPaste={() => setPasting(true)} />
         )}
-        {view.kind === "work" && (
-          <WorkView workId={view.id} onView={viewJob} onBible={() => setView({ kind: "bible", workId: view.id })} />
-        )}
+        {view.kind === "work" && <WorkView workId={view.id} onView={viewJob} onBible={() => setView({ kind: "bible", workId: view.id })} />}
         {view.kind === "bible" && (
           <BibleScreen
             workId={view.workId}

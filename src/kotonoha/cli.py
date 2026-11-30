@@ -2,7 +2,7 @@
 
     kotonoha-cli assets fetch [--fonts-only] [--from DIR]   # 모델·글꼴 받기 (체크섬 확인)
     kotonoha-cli assets status
-    kotonoha-cli translate 원고.zip [--out 출력] [--work 작품] [--volume 2] [--preset balanced|quality]
+    kotonoha-cli translate 원고.zip [--out 출력] [--work 작품] [--volume 2] [--preset balanced|quality|economy]
                            [--analysis opus:high] [--translation sonnet:medium] [--pilot 10] [--no-wait]
     kotonoha-cli run [--no-wait]          # 대기열 처리 (꺼졌던 작업, 한도로 멈춘 작업 이어서)
     kotonoha-cli jobs                     # 작업 목록
@@ -10,6 +10,7 @@
     kotonoha-cli bible 작품번호            # 설정집 (JSON). 고치기는 앱의 설정집 화면에서
 
 같은 원고로 translate를 다시 실행하면 끝나지 않은 작업을 이어서 한다. 저장소 위치는 --library로 바꾼다.
+Claude 연결은 앱에서 고른 것을 따른다 (Claude Code 로그인, 또는 키체인에 저장한 API 키).
 """
 
 from __future__ import annotations
@@ -180,10 +181,10 @@ class _Printer:
 
 
 def _run(lib: Library, no_wait: bool) -> int:
-    from .ai.claude_cli import ClaudeCodeCLI
+    from .connect import KeyStore, Settings, make_provider
     from .jobs import Runner
 
-    runner = Runner(lib, ClaudeCodeCLI())
+    runner = Runner(lib, make_provider(Settings.load, KeyStore())())
     printer = _Printer(lib)
     runner.events.subscribe(printer)
     try:

@@ -60,8 +60,10 @@ class ClaudeAPI:
         """키가 쓸 수 있는지 (요금이 들지 않는 모델 조회로). 안 되면 AuthRequired."""
         try:
             self.client.models.retrieve(MODELS["sonnet"])
-        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as e:
-            raise AuthRequired(f"API 키를 쓸 수 없습니다: {e.message}") from e
+        except anthropic.AuthenticationError as e:
+            raise AuthRequired("API 키가 올바르지 않습니다 (401). 키를 다시 확인하세요.") from e
+        except anthropic.PermissionDeniedError as e:
+            raise AuthRequired("이 키로는 모델을 쓸 수 없습니다 (403). 키의 권한을 확인하세요.") from e
         except anthropic.APIConnectionError as e:
             raise Transient(f"연결할 수 없습니다: {e}") from e
 

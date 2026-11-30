@@ -44,6 +44,7 @@ jobs:
           Get-Content selftest.json
           if ($p.ExitCode -ne 0) { exit 1 }
           if (-not (Select-String -Path selftest.json -Pattern '"frozen": true' -Quiet)) { Write-Error "not frozen"; exit 1 }
+          if (-not (Select-String -Path selftest.json -Pattern 'WinVaultKeyring' -Quiet)) { Write-Error "no Windows keyring backend"; exit 1 }
       - name: self-test UI (bundled exe opens a window and shows engine health)
         shell: pwsh
         timeout-minutes: 5

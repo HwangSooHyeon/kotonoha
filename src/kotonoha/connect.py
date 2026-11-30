@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import threading
@@ -221,7 +222,9 @@ class Installer(Task):
 
     def __init__(self, on_change: Callable[[], None] = lambda: None, command: list[str] | None = None):
         super().__init__(on_change)
-        self.command = command or INSTALL_COMMAND
+        # KOTONOHA_CLAUDE_INSTALLER: 개발·시험용 설치 명령 (실제 설치본을 건드리지 않고 화면 흐름을 시험)
+        env = os.environ.get("KOTONOHA_CLAUDE_INSTALLER")
+        self.command = command or (shlex.split(env) if env else INSTALL_COMMAND)
 
     def start(self) -> None:
         self._start(self.command)
@@ -398,11 +401,16 @@ class Connection:
         self.settings = Settings.load()
         self.switch = ProviderSwitch(make_provider(lambda: self.settings, self.keys))
         self.on_change = on_change
-        self.installer = installer or Installer(lambda: on_change("install"))
-        self.installer.on_change = lambda: on_change("install")
+        self.installer = installer or Installer()
+        self.installer.on_change = self._install_changed
         self.login = Login(lambda: self._login_changed())
         self.download = AssetDownload(lambda: on_change("assets"), assets_from)
         self._status_cache: tuple[float, dict] | None = None
+
+    def _install_changed(self) -> None:
+        if self.installer.state == "done":
+            self._status_cache = None  # 방금 설치했다: 상태를 다시 읽게
+        self.on_change("install")
 
     def _login_changed(self) -> None:
         if self.login.state == "done":

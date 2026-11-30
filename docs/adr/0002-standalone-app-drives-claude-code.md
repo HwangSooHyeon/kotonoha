@@ -8,5 +8,8 @@
 
 ## Consequences
 
-- 사용자 PC에 Claude Code가 설치되어 있고 로그인되어 있어야 한다. 앱은 `claude auth status`로 확인하고, 안 되어 있으면 안내만 한다. 설치와 로그인을 대신하지 않는다([ADR-0001](./0001-claude-via-end-user-claude-code-login.md)).
+- 사용자 PC에 Claude Code가 설치되어 있고 로그인되어 있어야 한다. 앱은 `claude auth status`로 확인한다(요금제와 로그인 만료일만 읽고 계정 정보는 읽지 않는다).
+- 설치와 로그인은 터미널 없이 앱 화면에서 시작한다(M7, 2026-11-30 변경. 처음에는 "안내만 하고 대신하지 않는다"였다).
+  - 설치: 사용자가 동의 칸을 체크하고 누를 때만, Anthropic 공식 설치 프로그램(`curl -fsSL https://claude.ai/install.sh | bash`, Windows는 `irm https://claude.ai/install.ps1 | iex`)을 그대로 실행한다. 관리자 권한이 필요 없고 `~/.local/bin`에 설치된다.
+  - 로그인: Claude Code 자체 흐름인 `claude auth login`을 실행하고, 출력에 나온 로그인 주소를 화면에 보여 준다. 브라우저에 코드가 나오면 사용자가 붙여 넣은 코드를 그 프로세스의 입력으로 넘길 뿐이다. 앱은 로그인을 구현하지 않고 자격 증명을 읽거나 저장하지 않는다([ADR-0001](./0001-claude-via-end-user-claude-code-login.md)).
 - 사용자 개인 설정(CLAUDE.md, 훅, MCP, 플러그인)이 호출마다 끼어들지 않도록 격리 플래그로 호출한다. `--bare`는 구독 로그인을 읽지 않으므로 쓰지 않는다.

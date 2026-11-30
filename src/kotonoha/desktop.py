@@ -66,6 +66,25 @@ class Engine:
         self.thread.join(timeout=5)
 
 
+def connection_deps() -> dict:
+    """묶은 앱에 연결에 필요한 것이 들어갔는지 (자체 시험): API SDK, 운영체제 키체인 백엔드."""
+    out: dict = {}
+    try:
+        import anthropic
+
+        out["anthropic"] = anthropic.__version__
+    except Exception as e:  # noqa: BLE001 — 시험 결과로 보고한다
+        out["anthropic"] = f"error: {type(e).__name__}: {e}"
+    try:
+        import keyring
+
+        k = keyring.get_keyring()
+        out["keyring"] = f"{type(k).__module__}.{type(k).__name__}"
+    except Exception as e:  # noqa: BLE001
+        out["keyring"] = f"error: {type(e).__name__}: {e}"
+    return out
+
+
 def make_state(self_test: bool, library: Path | None = None) -> AppState:
     """서재와 작업 실행기. 자체 시험은 임시 저장소에서 실행기 없이."""
     import tempfile
@@ -303,7 +322,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             info = health(port, token)
             ui_ok = (ui_dir / "index.html").exists()
-            report({"health": info, "ui_bundled": ui_ok}, a.self_test_out)
+            report({"health": info, "ui_bundled": ui_ok, "connect": connection_deps()}, a.self_test_out)
             return 0 if ui_ok or a.dev else 1
         finally:
             engine.stop()

@@ -40,6 +40,11 @@ export type Health = { name: string; version: string; python: string; platform: 
 export type Status = {
   assets_missing: string[];
   claude: boolean;
+  /** 번역을 시작할 수 있게 연결됨 (Claude Code 로그인 또는 API 키) */
+  ready: boolean;
+  connection: "claude_code" | "api_key";
+  login_expiring: boolean;
+  notice_seen: boolean;
   runner: "running" | "busy" | "auth" | "error" | "stopped" | "none";
   library: string;
   can_pick: boolean;
@@ -269,11 +274,77 @@ export type EditSummary = { base: number | null; changes: BibleChange[]; lines: 
 
 export const cropUrl = (s: Scene, w: number) => imageUrl(`/canvases/${s.canvas_id}/image`, w) + `&crop=${s.crop.join(",")}`;
 
+// ---------- 연결 (M7) ----------
+export type TaskState = { state: "idle" | "running" | "waiting" | "done" | "failed" | "cancelled"; output: string; error: string };
+export type PresetInfo = { id: string; label: string; help: string; analysis: string; translation: string };
+export type Combo = { analysis: string; translation: string };
+export type Connect = {
+  connection: "claude_code" | "api_key";
+  preset: string;
+  recommended: string;
+  custom: Combo | null;
+  notice_seen: boolean;
+  ready: boolean;
+  claude: {
+    installed: boolean;
+    version?: string;
+    logged_in: boolean;
+    subscription?: string;
+    plan?: string;
+    expires_at?: number;
+    expiring?: boolean;
+  };
+  api_key: { saved: boolean; hint: string };
+  presets: PresetInfo[];
+  install: TaskState;
+  login: TaskState & { url: string };
+  assets: {
+    state: "idle" | "running" | "done" | "failed";
+    error: string;
+    missing: string[];
+    missing_bytes: number;
+    done_bytes: number;
+    total_bytes: number;
+    current: string;
+  };
+};
+
+export type CompareCombo = Combo & {
+  state: "waiting" | "running" | "done" | "failed";
+  error: string;
+  calls: number;
+  wall_s: number;
+  cost_usd: number;
+  relative: number | null;
+  estimate: { cost_usd: number; wall_s: number; calls: number } | null;
+  lines: { page: string; source: string; translation: string; speaker: string; flags: string[] }[];
+};
+export type CompareState = {
+  state: "preparing" | "running" | "done" | "failed" | "cancelled";
+  error: string;
+  source: string;
+  total_pages: number;
+  sample: string[];
+  combos: CompareCombo[];
+  progress: { stage?: string; index?: number; total?: number };
+};
+export const compareImageUrl = (k: number, page: number, w: number, stamp: string) =>
+  imageUrl("/compare/image", w) + `&k=${k}&page=${page}&s=${encodeURIComponent(stamp)}`;
+
+export const MODEL_LABEL: Record<string, string> = { opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" };
+export const EFFORT_LABEL: Record<string, string> = { low: "낮음", medium: "보통", high: "높음" };
+export const comboLabel = (spec: string) => {
+  const [m, e] = spec.split(":");
+  return `${MODEL_LABEL[m] ?? m} · ${EFFORT_LABEL[e] ?? e}`;
+};
+
 // ---------- 질의 ----------
 export const useHealth = () => useQuery({ queryKey: ["health"], queryFn: () => api<Health>("/health"), retry: 2 });
 export const useStatus = () => useQuery({ queryKey: ["status"], queryFn: () => api<Status>("/status") });
 export const useWorks = () => useQuery({ queryKey: ["works"], queryFn: () => api<Work[]>("/works") });
 export const useWork = (id: number) => useQuery({ queryKey: ["work", id], queryFn: () => api<Work>(`/works/${id}`), enabled: id > 0 });
+export const useConnect = () => useQuery({ queryKey: ["connect"], queryFn: () => api<Connect>("/connect"), retry: false });
+export const useCompare = () => useQuery({ queryKey: ["compare"], queryFn: () => api<CompareState | null>("/compare") });
 export const useJobs = () => useQuery({ queryKey: ["jobs"], queryFn: () => api<Job[]>("/jobs") });
 export const useBible = (workId: number, target: string = "ko") =>
   useQuery({
@@ -366,6 +437,8 @@ export function useEngineEvents({ onDrop }: Handlers) {
       on("library", () => touch(["works"], ["work"], ["jobs"]));
       on("bible", ({ work_id }: { work_id: number }) => touch(["bible", work_id], ["page"]));
       on("runner", () => touch(["status"]));
+      on("connect", () => touch(["connect"], ["status"]));
+      on("compare", () => touch(["compare"]));
       on("drop", ({ paths }: { paths: string[] }) => dropRef.current(paths));
     };
     connect();
