@@ -1,6 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { imageUrl, translatedUrl, useBible, usePage, usePages, type Job, type Missing, type PageItem, type Region } from "./api";
-import { Button, Icon, Segmented, useFit } from "./components";
+import {
+  originalUrl,
+  translatedUrl,
+  useBible,
+  usePage,
+  usePages,
+  type Job,
+  type Lang,
+  type Missing,
+  type PageItem,
+  type Part,
+  type Region,
+} from "./api";
+import { Button, Icon, PageImage, Segmented, useFit } from "./components";
 import { EditStage, EditTools, Inspector, useEdit, type BrushMode, type Tool } from "./Editor";
 import { FLAG_LABEL, KIND_LABEL, needsPilotReview, REGION_STATE, volumeLabel } from "./format";
 import { useJobAction } from "./WorkView";
@@ -20,13 +32,16 @@ function stored<T extends string>(key: string, fallback: T): T {
   }
 }
 
-const original = (p: PageItem, w: number) => imageUrl(`/canvases/${p.canvas_id}/image`, w);
-const translated = (job: number, p: PageItem, w: number) => translatedUrl(job, p.canvas_id, p.version, w);
+const original = (p: PageItem, w: number) => (part?: number) => originalUrl(p.canvas_id, w, part);
+const translated = (job: number, p: PageItem, w: number) => (part?: number) =>
+  translatedUrl(job, p.canvas_id, p.version, w, part);
 const shown = (p: PageItem) => p.rendered || p.redrawing;
+const STRIP_MAX_W = 760; // 웹툰은 폭에 맞춰 세로로 스크롤한다 (너무 넓으면 읽기 어렵다)
 
 /** 이미지와 그 위의 영역 상자. 틀의 크기가 이미지 비율과 같으므로 상자를 %로 놓으면 맞는다. */
-function Framed({ src, size, regions, hover, label, fit }: {
-  src: string;
+function Framed({ src, parts, size, regions, hover, label, fit }: {
+  src: (part?: number) => string;
+  parts: Part[] | null;
   size: [number, number];
   regions: Region[];
   hover: number | null;
@@ -37,7 +52,7 @@ function Framed({ src, size, regions, hover, label, fit }: {
   const box = regions.find((r) => r.id === hover);
   return (
     <div className="framed" style={fit ? { width: fit.w, height: fit.h } : undefined}>
-      <img src={src} alt="" draggable={false} />
+      <PageImage src={src} parts={parts} />
       {box && (
         <div
           className="region-box"
@@ -58,20 +73,22 @@ function Compare({ job, page, regions, hover, mode }: { job: Job; page: PageItem
   const jobId = job.id;
   const size = page.size ?? [1000, 1414];
   const side = mode === "side" && shown(page);
-  const { ref: stage, fit } = useFit(size[0] / size[1], side ? 2 : 1);
+  const strip = !!page.parts;
+  const { ref: stage, fit } = useFit(size[0] / size[1], side ? 2 : 1, 12, strip, STRIP_MAX_W);
   const [pos, setPos] = useState(50);
   const frame = useRef<HTMLDivElement>(null);
   const drag = useCallback((e: React.PointerEvent) => {
     const r = frame.current?.getBoundingClientRect();
     if (r) setPos(Math.min(100, Math.max(0, ((e.clientX - r.left) / r.width) * 100)));
   }, []);
-  const common = { size, regions, hover };
+  const common = { size, regions, hover, parts: page.parts };
+  const res = strip ? 1200 : 1400; // 웹툰 조각은 폭 기준
 
   let body;
   if (!shown(page)) {
     body = (
       <div className="pending-page">
-        <Framed src={original(page, 1400)} {...common} fit={fit} label="원문" />
+        <Framed src={original(page, res)} {...common} fit={fit} label="원문" />
         <div className="pending-note glass">
           {job.pilot === "pending" && !page.pilot
             ? "시험 번역 범위 밖이에요. 계속 번역하면 이 페이지도 번역해요."
@@ -82,12 +99,12 @@ function Compare({ job, page, regions, hover, mode }: { job: Job; page: PageItem
   } else if (side) {
     body = (
       <>
-        <Framed src={original(page, 1400)} {...common} fit={fit} label="원문" />
-        <Framed src={translated(jobId, page, 1400)} {...common} fit={fit} label="번역" />
+        <Framed src={original(page, res)} {...common} fit={fit} label="원문" />
+        <Framed src={translated(jobId, page, res)} {...common} fit={fit} label="번역" />
       </>
     );
   } else if (mode === "translated") {
-    body = <Framed src={translated(jobId, page, 2000)} {...common} fit={fit} />;
+    body = <Framed src={translated(jobId, page, strip ? 1200 : 2000)} {...common} fit={fit} />;
   } else {
     body = (
       <div
@@ -100,9 +117,9 @@ function Compare({ job, page, regions, hover, mode }: { job: Job; page: PageItem
         }}
         onPointerMove={(e) => e.buttons && drag(e)}
       >
-        <Framed src={original(page, 2000)} {...common} />
+        <Framed src={original(page, strip ? 1200 : 2000)} {...common} />
         <div className="slider-top" style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }}>
-          <Framed src={translated(jobId, page, 2000)} {...common} />
+          <Framed src={translated(jobId, page, strip ? 1200 : 2000)} {...common} />
         </div>
         <div className="slider-handle" style={{ left: `${pos}%` }}>
           <span className="slider-knob">
@@ -115,7 +132,7 @@ function Compare({ job, page, regions, hover, mode }: { job: Job; page: PageItem
     );
   }
   return (
-    <div className="stage" ref={stage}>
+    <div className={`stage${strip ? " strip" : ""}`} ref={stage}>
       {fit && body}
     </div>
   );
@@ -211,9 +228,9 @@ function ReviewPanel({ regions, missing, hover, setHover, pinned, setPinned, nam
   );
 }
 
-export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCanvas?: number; onBible: () => void }) {
+export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCanvas?: number; onBible: (target: Lang) => void }) {
   const { data } = usePages(jobId);
-  const { data: bible } = useBible(data?.job.work_id ?? -1);
+  const { data: bible } = useBible(data?.job.work_id ?? -1, data?.job.target ?? "ko");
   const act = useJobAction();
   const characters = bible?.data?.characters ?? [];
   const names = useMemo(
@@ -309,7 +326,7 @@ export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCa
           const i = pages.indexOf(p);
           return (
             <button key={p.canvas_id} type="button" data-rail={i} className={`rail-item${i === index ? " on" : ""}`} onClick={() => setIndex(i)}>
-              <img src={shown(p) ? translated(jobId, p, 200) : original(p, 200)} alt="" loading="lazy" className={shown(p) ? "" : "dim"} />
+              <img src={(shown(p) ? translated(jobId, p, 200) : original(p, 200))(p.parts ? 0 : undefined)} alt="" loading="lazy" className={shown(p) ? "" : "dim"} />
               <span className="rail-num">{i + 1}</span>
               {p.flags.length > 0 && <span className="rail-flag" title={`검토 필요 ${p.flags.length}`} />}
             </button>
@@ -332,7 +349,7 @@ export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCa
           <div className="row gap-sm">
             {needsPilotReview(job) && (
               <>
-                <Button size="sm" icon="book" onClick={onBible}>
+                <Button size="sm" icon="book" onClick={() => onBible(job.target as Lang)}>
                   설정집
                 </Button>
                 <Button size="sm" kind="primary" icon="play" onClick={() => act.mutate({ id: job.id, action: "approve" })} disabled={act.isPending}>

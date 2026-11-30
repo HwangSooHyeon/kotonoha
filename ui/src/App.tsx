@@ -1,8 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityButton } from "./Activity";
-import { BibleView } from "./Bible";
-import { api, jobAction, useEngineEvents, useHealth, useJobs, useStatus, useWork, type Job } from "./api";
+import { BibleScreen } from "./Bible";
+import { api, jobAction, useEngineEvents, useHealth, useJobs, useStatus, useWork, type Job, type Lang } from "./api";
 import { Banner, Button, Icon } from "./components";
 import { volumeLabel } from "./format";
 import { ImportSheet, PathSheet } from "./ImportSheet";
@@ -13,7 +13,7 @@ import { WorkView } from "./WorkView";
 type View =
   | { kind: "library" }
   | { kind: "work"; id: number }
-  | { kind: "bible"; workId: number }
+  | { kind: "bible"; workId: number; target?: Lang }
   | { kind: "viewer"; jobId: number; workId: number; canvas?: number };
 
 declare global {
@@ -173,8 +173,9 @@ export default function App() {
           <WorkView workId={view.id} onView={viewJob} onBible={() => setView({ kind: "bible", workId: view.id })} />
         )}
         {view.kind === "bible" && (
-          <BibleView
+          <BibleScreen
             workId={view.workId}
+            target={view.target}
             onOpenPage={(jobId, canvas) => setView({ kind: "viewer", jobId, workId: view.workId, canvas })}
           />
         )}
@@ -183,7 +184,7 @@ export default function App() {
             key={`${view.jobId}:${view.canvas ?? ""}`}
             jobId={view.jobId}
             startCanvas={view.canvas}
-            onBible={() => setView({ kind: "bible", workId: view.workId })}
+            onBible={(target) => setView({ kind: "bible", workId: view.workId, target })}
           />
         )}
       </div>

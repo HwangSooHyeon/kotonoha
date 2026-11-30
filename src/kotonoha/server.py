@@ -151,12 +151,15 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
 
     lib: Library = st.lib
     previews = Previews(lib)
+    TARGETS = ("ko", "en", "ja")  # 번역 언어 (product-decisions "언어")
 
-    def spec_for(preset: str, pilot: bool = True) -> JobSpec:
+    def spec_for(preset: str, pilot: bool = True, target: str = "ko") -> JobSpec:
         if preset not in PRESETS:
             raise HTTPException(400, f"unknown preset {preset}")
+        if target not in TARGETS:
+            raise HTTPException(400, f"unknown target {target}")
         analysis, translation = PRESETS[preset]
-        return JobSpec("ko", "ko", analysis, translation, PILOT_PAGES if pilot else 0)  # 번역 언어 선택은 M6
+        return JobSpec(target, "ko", analysis, translation, PILOT_PAGES if pilot else 0)  # 화면 언어 고르기는 M8
 
     def jpeg(data: bytes | None) -> Response:
         if data is None:
@@ -186,7 +189,8 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             stage, frac = "done", 1.0
         return {
             "id": j.id, "bundle_id": j.bundle_id, "work_id": j.work_id, "work_title": lib.work(j.work_id).title,
-            "bundle_name": b.source.name, "volume": b.volume, "status": j.status, "pause_reason": j.pause_reason,
+            "bundle_name": b.source.name, "volume": b.volume, "format": b.format, "source_lang": b.source_lang,
+            "status": j.status, "pause_reason": j.pause_reason,
             "resume_at": j.resume_at, "error": j.error, "target": j.spec.target, "output": str(j.output),
             "output_exists": j.output.exists(), "exported": j.exported, "progress": p, "stage": stage,
             "fraction": round(frac if j.status != DONE else 1.0, 3), "pilot": j.pilot,
@@ -205,18 +209,21 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         if with_bundles:
             items = []
             for b in bundles:
-                j = lib.latest_job(b.id)
+                jobs = [j for t in TARGETS if (j := lib.latest_job(b.id, t))]  # 번역 언어마다 마지막 작업
                 cs = lib.canvases(b.id)
+                pages = sum(len(c.files) for c in cs)
                 items.append({"id": b.id, "name": b.source.name, "volume": b.volume, "source": str(b.source),
-                              "source_exists": b.source.exists(), "pages": len(cs), "cover": cs[0].id if cs else None,
-                              "job": job_json(j) if j else None})
+                              "source_exists": b.source.exists(), "pages": pages, "cover": cs[0].id if cs else None,
+                              "format": b.format, "source_lang": b.source_lang,
+                              "job": job_json(jobs[0]) if jobs else None, "jobs": [job_json(j) for j in jobs]})
             out["bundles"] = items
+            out["targets"] = [t for t in TARGETS if any(j["target"] == t for i in items for j in i["jobs"])]
         return out
 
     # ---------- 상태 ----------
     @app.get("/api/status", dependencies=auth)
     def status() -> dict:
-        missing = assets.missing(assets.FOR_JA + assets.FOR_KO_TYPESETTING)
+        missing = assets.missing(assets.ALL)
         return {
             "assets_missing": [a.name for a in missing],
             "claude": find_claude() is not None,
@@ -252,20 +259,24 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
 
     @app.post("/api/import/commit", dependencies=auth)
     def import_commit(plan: Annotated[dict, Body()], preset: Annotated[str, Body()] = "balanced",
-                      pilot: Annotated[bool, Body()] = True) -> dict:
-        jobs = commit_import(lib, plan, spec_for(preset, pilot))
+                      pilot: Annotated[bool, Body()] = True,
+                      targets: Annotated[list[str] | None, Body()] = None) -> dict:
+        for t in targets or []:
+            spec_for(preset, pilot, t)  # 모르는 언어면 400
+        jobs = commit_import(lib, plan, spec_for(preset, pilot), targets or ["ko"])
         st.hub.publish("library", {})
         st.poke()
         return {"jobs": [j.id for j in jobs], "works": list(dict.fromkeys(j.work_id for j in jobs))}
 
     @app.post("/api/bundles/{bundle_id}/translate", dependencies=auth)
-    def translate_bundle(bundle_id: int, preset: Annotated[str, Body(embed=True)] = "balanced") -> dict:
+    def translate_bundle(bundle_id: int, preset: Annotated[str, Body()] = "balanced",
+                         target: Annotated[str, Body()] = "ko") -> dict:
         """서재에 있는 묶음을 (다시) 번역한다. 끝나지 않은 작업이 있으면 그것을 이어서 한다."""
         try:
             b = lib.bundle(bundle_id)
         except KeyError as e:
             raise HTTPException(404, str(e)) from e
-        job, _ = enqueue(lib, b.source, spec_for(preset), source_lang=b.source_lang)
+        job, _ = enqueue(lib, b.source, spec_for(preset, True, target), source_lang=b.source_lang, format=b.format)
         st.hub.publish("library", {})
         st.poke()
         return job_json(job)
@@ -283,7 +294,7 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             raise HTTPException(404, str(e)) from e
 
     @app.get("/api/canvases/{canvas_id}/image", dependencies=auth)
-    def canvas_image(canvas_id: int, w: int = 480, crop: str = "") -> Response:
+    def canvas_image(canvas_id: int, w: int = 480, crop: str = "", part: int | None = None) -> Response:
         """crop: "x0,y0,x1,y1" (원본 픽셀) — 설정집 화면의 얼굴과 근거 장면."""
         box = None
         if crop:
@@ -294,8 +305,8 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             except ValueError as e:
                 raise HTTPException(400, f"bad crop {crop}") from e
         try:
-            return jpeg(previews.original(canvas_id, w, box))
-        except (KeyError, OSError) as e:
+            return jpeg(previews.original(canvas_id, w, box, part))
+        except (KeyError, OSError, IndexError) as e:
             raise HTTPException(404, str(e)) from e
 
     # ---------- 설정집 ----------
@@ -424,11 +435,15 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         out = []
         for p in lib.job_canvases(job_id):
             c = p.canvas
-            out.append({"canvas_id": c.id, "idx": c.idx, "name": str(c.rel_path), "size": c.size,
+            out.append({"canvas_id": c.id, "idx": c.idx, "name": str(c.rel_path), "size": c.size, "parts": parts_json(c),
                         "translated": p.translated, "rendered": p.rendered, "changed": bool(p.staged) or p.patch is not None,
                         "flags": flags.get(c.id, []), "story": p.story, "pilot": p.pilot, "version": p.version,
                         "redrawing": p.translated and not p.rendered and p.version > 0})
         return {"job": job_json(j), "pages": out}
+
+    def parts_json(c) -> list[dict] | None:
+        """웹툰 스트립의 조각들 (화면이 위에서 아래로 이어 붙여 보인다). 페이지 만화는 None."""
+        return [{"name": str(p), "w": w, "h": h} for p, w, h in c.parts] if c.parts else None
 
     def page_json(job_id: int, canvas_id: int) -> dict:
         job = _job(job_id)
@@ -447,6 +462,9 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             style = RegionStyle.of(t) if t else RegionStyle()
             treatment = treatment_of(res, job.spec.target, style.treatment) if res else ""
             ell = placement(treatment, r.box, r.bubble_box, style.box, shape) if res and shape else None
+            if treatment == "annotate" and not style.box and t and t.text_bbox:  # 그린 자리 (빈 쪽을 골랐다)
+                x0, y0, x1, y1 = t.text_bbox
+                ell = ((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2 + 6, (y1 - y0) / 2 + 6)
             state = ("reading" if r.pending else "translating" if r.id in need
                      else "retranslating" if t and t.redo else "")
             regions.append({
@@ -465,7 +483,7 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         if b:
             h, w = lib.brush_mask(b).shape
             brush = {"x": b.x, "y": b.y, "w": w, "h": h, "key": b.file}
-        return {"canvas_id": canvas_id, "name": str(c.rel_path), "size": c.size, "regions": regions,
+        return {"canvas_id": canvas_id, "name": str(c.rel_path), "size": c.size, "parts": parts_json(c), "regions": regions,
                 "missing": lib.missing_regions(job_id, canvas_id), "version": jc.version, "rendered": jc.rendered,
                 "translated": jc.translated, "brush": brush, "sizes": E.page_sizes(c.size), "roles": list(E.ROLES)}
 
@@ -474,9 +492,12 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         return page_json(job_id, canvas_id)
 
     @app.get("/api/jobs/{job_id}/pages/{canvas_id}/image", dependencies=auth)
-    def page_image(job_id: int, canvas_id: int, w: int = 1600) -> Response:
+    def page_image(job_id: int, canvas_id: int, w: int = 1600, part: int | None = None) -> Response:
         _job(job_id)
-        return jpeg(previews.translated(job_id, canvas_id, w))
+        try:
+            return jpeg(previews.translated(job_id, canvas_id, w, part))
+        except IndexError as e:
+            raise HTTPException(404, str(e)) from e
 
     # ---------- 결과 고치기 (편집 1~3단계) ----------
     def edit(job_id: int, canvas_id: int, fn) -> dict:

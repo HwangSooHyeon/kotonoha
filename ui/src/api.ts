@@ -46,6 +46,9 @@ export type Status = {
   presets: string[];
 };
 
+export type Lang = "ko" | "en" | "ja";
+export const LANG_LABEL: Record<Lang, string> = { ko: "한국어", en: "영어", ja: "일본어" };
+
 export type JobStatus = "queued" | "running" | "waiting" | "paused" | "done" | "failed" | "cancelled";
 export type Stage = "detect" | "analyze" | "translate" | "revise" | "pilot" | "export" | "done";
 
@@ -56,6 +59,8 @@ export type Job = {
   work_title: string;
   bundle_name: string;
   volume: number | null;
+  format: "paged" | "webtoon";
+  source_lang: Lang;
   status: JobStatus;
   pause_reason: string;
   resume_at: number | null;
@@ -83,7 +88,12 @@ export type BundleItem = {
   source_exists: boolean;
   pages: number;
   cover: number | null;
+  format: "paged" | "webtoon";
+  source_lang: Lang;
+  /** 마지막 작업 (번역 언어 상관없이) */
   job: Job | null;
+  /** 번역 언어마다 마지막 작업 */
+  jobs: Job[];
 };
 
 export type Work = {
@@ -93,6 +103,8 @@ export type Work = {
   cover: number | null;
   bundle_count: number;
   bundles: BundleItem[];
+  /** 번역 작업이 있는 번역 언어들 (설정집은 번역 언어마다 하나) */
+  targets: Lang[];
 };
 
 export type PlannedBundle = {
@@ -103,7 +115,7 @@ export type PlannedBundle = {
   chapters: number;
   format: "paged" | "webtoon";
   volume: number | null;
-  source_lang: string;
+  source_lang: Lang;
   origin: string;
   existing_bundle_id: number | null;
   existing_status: JobStatus | null;
@@ -120,11 +132,15 @@ export type PlannedWork = {
 
 export type ImportPlan = { works: PlannedWork[]; skipped: { path: string; reason: string }[] };
 
+/** 웹툰 스트립의 조각 (위에서 아래로) */
+export type Part = { name: string; w: number; h: number };
+
 export type PageItem = {
   canvas_id: number;
   idx: number;
   name: string;
   size: [number, number] | null;
+  parts: Part[] | null;
   translated: boolean;
   rendered: boolean;
   changed: boolean;
@@ -184,6 +200,7 @@ export type PageDetail = {
   canvas_id: number;
   name: string;
   size: [number, number] | null;
+  parts: Part[] | null;
   regions: Region[];
   missing: Missing[];
   version: number;
@@ -258,8 +275,12 @@ export const useStatus = () => useQuery({ queryKey: ["status"], queryFn: () => a
 export const useWorks = () => useQuery({ queryKey: ["works"], queryFn: () => api<Work[]>("/works") });
 export const useWork = (id: number) => useQuery({ queryKey: ["work", id], queryFn: () => api<Work>(`/works/${id}`), enabled: id > 0 });
 export const useJobs = () => useQuery({ queryKey: ["jobs"], queryFn: () => api<Job[]>("/jobs") });
-export const useBible = (workId: number) =>
-  useQuery({ queryKey: ["bible", workId], queryFn: () => api<Bible>(`/works/${workId}/bible`), enabled: workId > 0 });
+export const useBible = (workId: number, target: string = "ko") =>
+  useQuery({
+    queryKey: ["bible", workId, target],
+    queryFn: () => api<Bible>(`/works/${workId}/bible?target=${target}`),
+    enabled: workId > 0,
+  });
 export const usePages = (jobId: number) =>
   useQuery({ queryKey: ["pages", jobId], queryFn: () => api<{ job: Job; pages: PageItem[] }>(`/jobs/${jobId}/pages`) });
 export const usePage = (jobId: number, canvasId: number | undefined) =>
@@ -271,9 +292,11 @@ export const usePage = (jobId: number, canvasId: number | undefined) =>
 
 export type JobActionName = "pause" | "resume" | "cancel" | "reveal" | "approve";
 
-/** 번역본 이미지: version이 바뀌면(다시 그림) 새로 받는다 */
-export const translatedUrl = (job: number, canvas: number, version: number, w: number) =>
-  imageUrl(`/jobs/${job}/pages/${canvas}/image`, w) + `&v=${version}`;
+/** 번역본 이미지: version이 바뀌면(다시 그림) 새로 받는다. part: 웹툰 조각 번호 */
+export const translatedUrl = (job: number, canvas: number, version: number, w: number, part?: number) =>
+  imageUrl(`/jobs/${job}/pages/${canvas}/image`, w) + `&v=${version}` + (part !== undefined ? `&part=${part}` : "");
+export const originalUrl = (canvas: number, w: number, part?: number) =>
+  imageUrl(`/canvases/${canvas}/image`, w) + (part !== undefined ? `&part=${part}` : "");
 export const brushUrl = (canvas: number, key: string) => imageUrl(`/canvases/${canvas}/brush`, 0) + `&v=${key}`;
 
 export async function jobAction(id: number, action: JobActionName): Promise<Job> {

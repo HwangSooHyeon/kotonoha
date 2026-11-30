@@ -833,12 +833,37 @@ def clean_key(replaced: list[RegionRec], brush: BrushRec | None) -> str:
     return hashlib.sha1(json.dumps(data).encode()).hexdigest()
 
 
-def note_ellipse(box: Box, image_shape) -> Ellipse:
-    """주석 자리: 원문 아래 (TODO(M6): 빈 쪽 고르기)."""
+def note_ellipse(box: Box, image_shape, image: np.ndarray | None = None, avoid: list[Box] = ()) -> Ellipse:
+    """주석 자리 (product-decisions "식자": 원문 옆 빈 쪽에 작은 글씨와 흰 테두리로).
+    원문 아래·위·오른쪽·왼쪽 가운데, 페이지 안에 들어가고 다른 글자와 겹치지 않으며 바탕이 가장 고른 쪽.
+    이미지를 주지 않으면 아래."""
     min_size = default_sizes(image_shape)[1]
-    x0, _, x1, y1 = box
-    w = max(x1 - x0, min_size * 6)
-    return ((x0 + x1) / 2, y1 + min_size, w / 2, min_size * 1.6)
+    x0, y0, x1, y1 = box
+    rx, ry = max(x1 - x0, min_size * 6) / 2, min_size * 1.6
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    cands = [(cx, y1 + min_size), (cx, y0 - min_size), (x1 + rx + min_size * 0.5, cy), (x0 - rx - min_size * 0.5, cy)]
+    if image is None:
+        return (*cands[0], rx, ry)
+    h, w = image.shape[:2]
+    best = None
+    for k, (ex, ey) in enumerate(cands):
+        b = (ex - rx, ey - ry, ex + rx, ey + ry)
+        if b[0] < 0 or b[1] < 0 or b[2] > w or b[3] > h:
+            continue
+        hit = sum(_overlap(b, a) for a in avoid)
+        patch = image[int(b[1]) : int(b[3]), int(b[0]) : int(b[2])]
+        busy = float(patch.std()) if patch.size else 255.0
+        score = hit * 1000 + busy + k * 2  # 비슷하면 아래 → 위 → 오른쪽 → 왼쪽
+        if best is None or score < best[0]:
+            best = (score, ex, ey)
+    return (best[1], best[2], rx, ry) if best else (*cands[0], rx, ry)
+
+
+def _overlap(a: Box, b: Box) -> float:
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    area = max(1.0, (a[2] - a[0]) * (a[3] - a[1]))
+    return ix * iy / area
 
 
 def placement(treatment: str, box: Box, bubble_box: Box | None, chosen: Box | None, image_shape) -> Ellipse | None:
@@ -935,9 +960,12 @@ def render_page(
         # 효과음·배경 글자 주석: 원문은 두고, 옆에 작은 글씨와 흰 테두리로
         book = fonts()
         notes = []
+        avoid = [d.box for d in regions] + [p.bbox for t in typesets for p in t.placed]
         for ri, det, res in annotate:
             st = styles.get(ri.id, plain)
-            notes.append(Placement(ri.id, res.translation, placement("annotate", det.box, None, st.box, img.shape),
+            ell = placement("annotate", det.box, None, st.box, img.shape) if st.box else note_ellipse(
+                det.box, img.shape, image, [b for b in avoid if b != det.box])
+            notes.append(Placement(ri.id, res.translation, ell,
                                    (0, 0, 0), (255, 255, 255), st.role or "annotation", st.size or st.pinned or None,
                                    page_size=not st.size, lang=target, units=res.segments or None))
         ann = typeset(image, notes, book, (round(min_size * 1.2), min_size), force=True)

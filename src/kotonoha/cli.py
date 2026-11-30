@@ -84,8 +84,19 @@ def cmd_translate(a: argparse.Namespace) -> int:
         max(0, a.pilot),
     )
     lib = Library.open(a.library)
+    fmt = a.format
+    if fmt == "auto":
+        from .importing import read_bundle
+        from .importplan import estimate_format
+
+        try:
+            fmt = estimate_format(read_bundle(a.input))
+        except ImportError_ as e:
+            print(e, file=sys.stderr)
+            return EXIT_FAILED
     try:
-        job, new = enqueue(lib, a.input, spec, out=a.out, work_title=a.work, volume=a.volume, source_lang=a.source)
+        job, new = enqueue(lib, a.input, spec, out=a.out, work_title=a.work, volume=a.volume, source_lang=a.source,
+                           format=fmt)
     except (ImportError_, ValueError) as e:
         print(e, file=sys.stderr)
         return EXIT_FAILED
@@ -271,6 +282,8 @@ def main(argv: list[str] | None = None) -> int:
     t.add_argument("--volume", type=float, help="권수 (같은 작품은 이 순서로 번역)")
     t.add_argument("--source", default="ja", choices=["ja", "ko"])
     t.add_argument("--target", default="ko", choices=["ko", "ja", "en"])
+    t.add_argument("--format", default="auto", choices=["auto", "paged", "webtoon"],
+                   help="페이지 만화 | 웹툰 (조각을 화마다 이어 붙인다). auto: 이미지 크기로 추정")
     t.add_argument("--display", default="ko", choices=["ko", "en", "ja"])
     t.add_argument("--preset", default="balanced", choices=sorted(PRESETS))
     t.add_argument("--analysis", help="작품 분석 모델:노력치 (예: opus:high)")

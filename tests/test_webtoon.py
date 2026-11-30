@@ -156,3 +156,49 @@ def test_second_target_reuses_the_analysis_and_only_fills_its_policy(toon):
     assert B.character(B.normalize(lib.bible(lib.job(ja.id))), "nuna")["name_target"] == "姉"
     assert [p.story for p in lib.job_canvases(en.id)] == [p.story for p in lib.job_canvases(ja.id)]
     assert (lib.job(en.id).output / "ep1/001.png").exists()
+
+
+def test_api_serves_webtoon_pieces_and_takes_target_languages(toon):
+    from fastapi.testclient import TestClient
+
+    from kotonoha.server import AppState, create_app
+
+    root, dets, lib = toon
+    st = AppState(lib)
+    client = TestClient(create_app("t", state=st))
+    h = {"X-Kotonoha-Token": "t"}
+    plan = client.post("/api/import/plan", json={"paths": [str(root)]}, headers=h).json()
+    assert client.post("/api/import/commit", json={"plan": plan, "targets": ["xx"]}, headers=h).status_code == 400
+    r = client.post("/api/import/commit", json={"plan": plan, "pilot": False, "targets": ["ja"]}, headers=h).json()
+    (job_id,) = r["jobs"]
+    vision = FakeVision(dets)
+    Runner(lib, FakeProvider(ANALYSIS, *(unit_reply(t, "やめて", ["やめて"]) for t in (1, 2, 3))),
+           vision=lambda lang: vision, fonts=FontBook.for_target, inpaint=no_inpaint, sleep=lambda s: None).run()
+
+    (page,) = client.get(f"/api/jobs/{job_id}/pages", headers=h).json()["pages"]
+    assert [p["h"] for p in page["parts"]] == [TOON_PIECE] * 4 and page["size"] == [600, TOON_PIECE * 4]
+    detail = client.get(f"/api/jobs/{job_id}/pages/{page['canvas_id']}", headers=h).json()
+    assert len(detail["parts"]) == 4 and len(detail["regions"]) == 3
+    q = {"w": 300, "token": "t"}
+    orig = [client.get(f"/api/canvases/{page['canvas_id']}/image", params={**q, "part": k}) for k in range(4)]
+    tr = [client.get(f"/api/jobs/{job_id}/pages/{page['canvas_id']}/image", params={**q, "part": k}) for k in range(4)]
+    assert all(x.status_code == 200 for x in orig + tr)
+    assert tr[3].content == orig[3].content and tr[0].content != orig[0].content  # 4번 조각은 고치지 않았다
+    crop = client.get(f"/api/canvases/{page['canvas_id']}/image", params={**q, "crop": "100,1400,500,1800"})
+    assert crop.status_code == 200  # 조각 경계에 걸친 자리
+    w = client.get("/api/works", headers=h).json()[0]["bundles"][0]
+    assert w["format"] == "webtoon" and [j["target"] for j in w["jobs"]] == ["ja"]
+
+
+def test_sound_effect_notes_go_to_the_calmest_free_side():
+    from kotonoha.pipeline import note_ellipse
+
+    rng = np.random.default_rng(0)
+    img = np.full((800, 600, 3), 255, np.uint8)
+    img[420:800] = rng.integers(0, 255, (380, 600, 3), dtype=np.uint8)  # 아래쪽은 그림이 복잡하다
+    sfx = (250.0, 380.0, 350.0, 410.0)
+    cx, cy, _, _ = note_ellipse(sfx, img.shape, img)
+    assert cy < 380  # 위로
+    cx, cy, _, _ = note_ellipse(sfx, img.shape, img, avoid=[(200.0, 300.0, 400.0, 379.0)])  # 위에는 다른 글자
+    assert cx > 350 or cx < 250  # 옆으로
+    assert note_ellipse(sfx, img.shape)[1] > 410  # 이미지가 없으면 아래

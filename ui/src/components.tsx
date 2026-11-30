@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Job, JobStatus } from "./api";
+import type { Job, JobStatus, Part } from "./api";
 import { statusLabel } from "./format";
 
 // ---------- 아이콘 (선 굵기 1.8, 24 격자) ----------
@@ -249,22 +249,45 @@ export function Banner({ tone, children, action }: { tone: "warn" | "info" | "er
   );
 }
 
-/** 틀(ref) 안에 비율을 지켜 n장을 나란히 넣을 때 한 장의 크기 (px) */
-export function useFit(ratio: number, n: number, gap = 12) {
+/** 페이지 그림이 틀을 가득 채운다: 한 장, 또는 웹툰 조각들을 위에서 아래로 이어 붙인 것 */
+export function PageImage({ src, parts }: { src: (part?: number) => string; parts: Part[] | null }) {
+  if (!parts) return <img src={src()} alt="" draggable={false} />;
+  const W = Math.max(...parts.map((p) => p.w));
+  const H = parts.reduce((n, p) => n + p.h, 0);
+  return (
+    <div className="strip-img">
+      {parts.map((p, k) => (
+        <img
+          key={k}
+          src={src(k)}
+          alt=""
+          draggable={false}
+          loading="lazy"
+          style={{ width: `${(p.w / W) * 100}%`, height: `${(p.h / H) * 100}%` }}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** 틀(ref) 안에 비율을 지켜 n장을 나란히 넣을 때 한 장의 크기 (px).
+ * width: 폭에만 맞춘다 (웹툰: 세로로 스크롤). maxW: 한 장의 최대 폭 */
+export function useFit(ratio: number, n: number, gap = 12, width = false, maxW = Infinity) {
   const ref = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState<{ w: number; h: number } | null>(null);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     const measure = () => {
-      const { width, height } = el.getBoundingClientRect();
-      const w = Math.max(0, Math.min((width - gap * (n - 1)) / n, height * ratio));
+      const { width: cw, height } = el.getBoundingClientRect();
+      const across = (cw - gap * (n - 1) - (width ? 24 : 0)) / n;
+      const w = Math.max(0, Math.min(across, width ? maxW : height * ratio));
       setFit({ w, h: w / ratio });
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [ratio, n, gap]);
+  }, [ratio, n, gap, width, maxW]);
   return { ref, fit };
 }

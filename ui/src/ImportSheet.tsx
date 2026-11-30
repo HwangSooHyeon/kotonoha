@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { api, imageUrl, type ImportPlan, type PlannedBundle, type PlannedWork } from "./api";
+import { api, imageUrl, LANG_LABEL, type ImportPlan, type Lang, type PlannedBundle, type PlannedWork } from "./api";
 import { Button, Icon, Segmented, Sheet } from "./components";
 import { STATUS_LABEL } from "./format";
 
@@ -10,17 +10,14 @@ const PRESETS = [
 ] as const;
 type Preset = (typeof PRESETS)[number]["value"];
 
+const SOURCES: Lang[] = ["ja", "ko"];
+const TARGETS: Lang[] = ["ko", "en", "ja"];
+
 function BundleLine({ b, onChange }: { b: PlannedBundle; onChange: (b: PlannedBundle) => void }) {
-  const unsupported = b.format !== "paged";
   return (
     <div className={`plan-bundle${b.include ? "" : " off"}`}>
       <label className="check">
-        <input
-          type="checkbox"
-          checked={b.include}
-          disabled={unsupported}
-          onChange={(e) => onChange({ ...b, include: e.target.checked })}
-        />
+        <input type="checkbox" checked={b.include} onChange={(e) => onChange({ ...b, include: e.target.checked })} />
       </label>
       <div className="plan-thumb">
         <img src={imageUrl("/import/cover", 120) + `&source=${encodeURIComponent(b.source)}`} alt="" loading="lazy" />
@@ -32,10 +29,32 @@ function BundleLine({ b, onChange }: { b: PlannedBundle; onChange: (b: PlannedBu
         <div className="row gap-sm small muted wrap">
           <span>{b.pages}쪽</span>
           {b.chapters > 0 && <span>· 화 {b.chapters}개</span>}
-          <span className={`tag${unsupported ? " tag-warn" : ""}`}>{b.format === "paged" ? "페이지 만화" : "웹툰 · 곧 지원"}</span>
           {b.existing_status && <span className="tag">이미 서재에 · {STATUS_LABEL[b.existing_status]}</span>}
           {b.origin === "comicinfo" && <span className="tag">ComicInfo</span>}
         </div>
+      </div>
+      <div className="plan-selects">
+        <select
+          className="field"
+          value={b.format}
+          onChange={(e) => onChange({ ...b, format: e.target.value as PlannedBundle["format"] })}
+          title="형식 (웹툰은 화마다 조각을 이어 붙여 처리하고, 원래 조각으로 내보내요)"
+        >
+          <option value="paged">페이지 만화</option>
+          <option value="webtoon">웹툰</option>
+        </select>
+        <select
+          className="field"
+          value={b.source_lang}
+          onChange={(e) => onChange({ ...b, source_lang: e.target.value as Lang })}
+          title="원문 언어"
+        >
+          {SOURCES.map((l) => (
+            <option key={l} value={l}>
+              {LANG_LABEL[l]} 원문
+            </option>
+          ))}
+        </select>
       </div>
       <label className="volume-field" title="권수 (같은 작품은 이 순서로 번역해요)">
         <input
@@ -103,19 +122,24 @@ export function ImportSheet({ paths, onClose, onDone }: { paths: string[]; onClo
   const [plan, setPlan] = useState<ImportPlan | null>(null);
   const [preset, setPreset] = useState<Preset>("balanced");
   const [pilot, setPilot] = useState(true);
+  const [targets, setTargets] = useState<Lang[]>(["ko"]);
+  const toggle = (l: Lang) => setTargets(targets.includes(l) ? targets.filter((x) => x !== l) : [...targets, l]);
   useEffect(() => {
     if (planQ.data) setPlan(planQ.data);
   }, [planQ.data]);
 
   const commit = useMutation({
-    mutationFn: () => api<{ jobs: number[]; works: number[] }>("/import/commit", { json: { plan, preset, pilot } }),
+    mutationFn: () => api<{ jobs: number[]; works: number[] }>("/import/commit", { json: { plan, preset, pilot, targets } }),
     onSuccess: (r) => {
       qc.invalidateQueries();
       onDone(r.works);
     },
   });
 
-  const count = plan?.works.reduce((n, w) => n + w.bundles.filter((b) => b.include).length, 0) ?? 0;
+  const included = plan?.works.flatMap((w) => w.bundles.filter((b) => b.include)) ?? [];
+  const count = included.length;
+  // 원문과 같은 번역 언어는 건너뛴다: 번역 작업 = 묶음 × (원문이 아닌 번역 언어)
+  const jobs = included.reduce((n, b) => n + targets.filter((t) => t !== b.source_lang).length, 0);
   const bundles = plan?.works.reduce((n, w) => n + w.bundles.length, 0) ?? 0;
 
   return (
@@ -155,16 +179,25 @@ export function ImportSheet({ paths, onClose, onDone }: { paths: string[]; onClo
         <div className="preset">
           <Segmented value={preset} options={PRESETS.map((p) => ({ value: p.value, label: p.label }))} onChange={setPreset} />
           <div className="muted small">{PRESETS.find((p) => p.value === preset)?.help}</div>
+          <div className="targets">
+            <span className="small muted">번역 언어</span>
+            {TARGETS.map((l) => (
+              <button key={l} type="button" className={`target-chip${targets.includes(l) ? " on" : ""}`} onClick={() => toggle(l)}>
+                {LANG_LABEL[l]}
+              </button>
+            ))}
+            {targets.length > 1 && <span className="small muted">작품 분석은 한 번만 해요</span>}
+          </div>
           <label className="check-line small">
             <input type="checkbox" checked={pilot} onChange={(e) => setPilot(e.target.checked)} />
-            <span>새 이야기는 앞 10쪽만 먼저 번역하고 확인받기</span>
+            <span>새 이야기는 앞부분만 먼저 번역하고 확인받기 (페이지 만화 10쪽, 웹툰 첫 화)</span>
           </label>
         </div>
         <div className="row gap-sm">
           {commit.error && <span className="err small">{(commit.error as Error).message}</span>}
           <Button onClick={onClose}>취소</Button>
-          <Button kind="primary" onClick={() => commit.mutate()} disabled={!count || commit.isPending}>
-            {count ? `${count}권 번역 시작` : "번역할 묶음이 없어요"}
+          <Button kind="primary" onClick={() => commit.mutate()} disabled={!jobs || commit.isPending}>
+            {!count ? "번역할 묶음이 없어요" : !jobs ? "번역 언어를 고르세요" : jobs > count ? `${count}권 · ${jobs}개 번역 시작` : `${count}권 번역 시작`}
           </Button>
         </div>
       </footer>

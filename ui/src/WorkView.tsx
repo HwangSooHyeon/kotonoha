@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, imageUrl, jobAction, useBible, useWork, type BundleItem, type Job, type JobActionName } from "./api";
+import { api, imageUrl, jobAction, LANG_LABEL, useBible, useWork, type BundleItem, type Job, type JobActionName, type Lang } from "./api";
 import { Button, Icon, Progress, StatusChip } from "./components";
 import { isActive, jobLine, needsPilotReview, volumeLabel } from "./format";
 
@@ -45,11 +45,12 @@ export function JobActions({ job, onView, size = "sm" }: { job: Job; onView?: ()
 
 function BundleRow({ b, onView }: { b: BundleItem; onView: (job: Job) => void }) {
   const qc = useQueryClient();
+  const target: Lang = b.source_lang === "ko" ? "ja" : "ko"; // 처음 번역할 때 기본 번역 언어
   const translate = useMutation({
-    mutationFn: () => api<Job>(`/bundles/${b.id}/translate`, { json: { preset: "balanced" } }),
+    mutationFn: () => api<Job>(`/bundles/${b.id}/translate`, { json: { preset: "balanced", target } }),
     onSettled: () => qc.invalidateQueries(),
   });
-  const job = b.job;
+  const jobs = (b.jobs ?? (b.job ? [b.job] : [])).filter((j) => j.status !== "cancelled");
   return (
     <div className="bundle-row">
       <div className="bundle-thumb">{b.cover && <img src={imageUrl(`/canvases/${b.cover}/image`, 160)} alt="" loading="lazy" />}</div>
@@ -58,35 +59,41 @@ function BundleRow({ b, onView }: { b: BundleItem; onView: (job: Job) => void })
           <span className="bundle-title">{volumeLabel(b.volume, b.name)}</span>
           <span className="muted small ellipsis" title={b.source}>
             {b.volume !== null && `${b.name} · `}
-            {b.pages}쪽
+            {b.format === "webtoon" ? `웹툰 조각 ${b.pages}개` : `${b.pages}쪽`} · {LANG_LABEL[b.source_lang] ?? b.source_lang} 원문
           </span>
         </div>
         {!b.source_exists && <div className="err small">원본을 찾을 수 없어요: {b.source}</div>}
-        {job ? (
-          <div className="bundle-progress">
-            <div className="row gap-sm">
-              <StatusChip job={job} />
-              <span className={`small ellipsis ${job.status === "failed" ? "err" : "muted"}`} title={job.error || undefined}>
-                {jobLine(job)}
-              </span>
-            </div>
-            {job.status !== "done" && job.status !== "cancelled" && !needsPilotReview(job) && (
-              <Progress value={job.fraction} status={job.status} />
-            )}
+        {jobs.length ? (
+          <div className="bundle-jobs">
+            {jobs.map((job) => (
+              <div key={job.id} className="bundle-job">
+                <div className="bundle-progress">
+                  <div className="row gap-sm">
+                    <span className="lang-tag" title="번역 언어">
+                      → {LANG_LABEL[job.target as Lang] ?? job.target}
+                    </span>
+                    <StatusChip job={job} />
+                    <span className={`small ellipsis ${job.status === "failed" ? "err" : "muted"}`} title={job.error || undefined}>
+                      {jobLine(job)}
+                    </span>
+                  </div>
+                  {job.status !== "done" && !needsPilotReview(job) && <Progress value={job.fraction} status={job.status} />}
+                </div>
+                <JobActions job={job} onView={() => onView(job)} />
+              </div>
+            ))}
           </div>
         ) : (
           <div className="muted small">아직 번역하지 않았어요</div>
         )}
       </div>
-      <div className="bundle-actions">
-        {job && job.status !== "cancelled" ? (
-          <JobActions job={job} onView={() => onView(job)} />
-        ) : (
+      {!jobs.length && (
+        <div className="bundle-actions">
           <Button size="sm" kind="primary" onClick={() => translate.mutate()} disabled={translate.isPending || !b.source_exists}>
-            번역
+            {LANG_LABEL[target]}로 번역
           </Button>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -129,7 +136,7 @@ function PilotReview({ jobs, onView, onBible }: { jobs: Job[]; onView: (job: Job
 
 export function WorkView({ workId, onView, onBible }: { workId: number; onView: (job: Job) => void; onBible: () => void }) {
   const { data: w } = useWork(workId);
-  const { data: bible } = useBible(workId);
+  const { data: bible } = useBible(workId, w?.targets?.[0] ?? "ko");
   if (!w) return <div className="loading" />;
   const pilots = w.bundles.map((b) => b.job).filter((j): j is Job => !!j && needsPilotReview(j));
   const people = bible?.data?.characters.length ?? 0;
