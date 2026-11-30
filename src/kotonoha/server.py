@@ -445,6 +445,24 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             raise HTTPException(400, str(e)) from e
         return _conn().to_dict()
 
+    @app.get("/api/notices", dependencies=auth)
+    def notices() -> Response:
+        """제3자 고지 (정보 화면). 배포본은 빌드할 때 만든 파일, 개발 중에는 그때 만든다."""
+        frozen = Path(getattr(sys, "_MEIPASS", "")) / "THIRD_PARTY_NOTICES.txt"
+        if frozen.is_file():
+            text = frozen.read_text(encoding="utf-8")
+        else:
+            import importlib.util
+
+            spec = importlib.util.spec_from_file_location(
+                "notices", Path(__file__).resolve().parents[2] / "packaging" / "notices.py")
+            if spec is None or spec.loader is None:
+                raise HTTPException(404, "notices")
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            text = mod.notices()
+        return Response(text, media_type="text/plain; charset=utf-8")
+
     # ---------- 업데이트 (M8) ----------
     def _updater():
         if st.updater is None:

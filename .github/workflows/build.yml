@@ -3,6 +3,7 @@ name: build
 on:
   push:
     branches: [main, "m*/**"]
+    tags: ["v*"]  # 릴리스: 아래 release 작업이 초안 릴리스를 만든다
   pull_request:
   workflow_dispatch:
 
@@ -63,8 +64,64 @@ jobs:
           $p = Start-Process -FilePath .\dist\Kotonoha\Kotonoha.exe -ArgumentList '--self-test-drop','drop-test.zip','--self-test-out','selftest-drop.json' -Wait -PassThru
           Get-Content selftest-drop.json
           if ($p.ExitCode -ne 0) { exit 1 }
+      - name: installer and portable zip (Inno Setup, 7-Zip)
+        shell: pwsh
+        run: |
+          $v = (uv run python -c "import kotonoha; print(kotonoha.__version__)").Trim()
+          "VERSION=$v" | Out-File -Append $env:GITHUB_ENV
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc /Q "/DAppVersion=$v" packaging\windows\kotonoha.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          7z a -tzip -mx=5 "dist\Kotonoha-$v-windows-x64-portable.zip" .\dist\Kotonoha | Out-Null
+          $files = Get-ChildItem dist -File | Where-Object { $_.Name -like "Kotonoha-$v-windows-*" }
+          ($files | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }) -join "`n" | Out-File -Encoding ascii -NoNewline dist\SHA256SUMS.txt
+          Get-Content dist\SHA256SUMS.txt
+      - name: self-test installed app (silent per-user install, then uninstall)
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          # 설치 파일이 관리자 권한 없이 깔리고, 깔린 앱이 자신을 설치판으로 보는지 (업데이트가 설치 파일을 쓸 수 있는지)
+          $p = Start-Process -FilePath "dist\Kotonoha-$env:VERSION-windows-x64-setup.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Error "install failed"; exit 1 }
+          $app = "$env:LOCALAPPDATA\Programs\Kotonoha"
+          $p = Start-Process -FilePath "$app\Kotonoha.exe" -ArgumentList '--self-test','--self-test-out','installed.json' -Wait -PassThru
+          Get-Content installed.json
+          if ($p.ExitCode -ne 0) { exit 1 }
+          if (-not (Select-String -Path installed.json -Pattern '"installed": true' -Quiet)) { Write-Error "not seen as installed"; exit 1 }
+          $p = Start-Process -FilePath "$app\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Error "uninstall failed"; exit 1 }
       - uses: actions/upload-artifact@v7
         with:
           name: Kotonoha-windows-x64
           path: dist/Kotonoha
           retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Kotonoha-windows-release
+          path: |
+            dist/Kotonoha-*-windows-x64-setup.exe
+            dist/Kotonoha-*-windows-x64-portable.zip
+            dist/SHA256SUMS.txt
+          retention-days: 7
+
+  release:
+    # 태그(v1.0.0rc1 등)를 올리면 Windows 설치 파일·포터블 zip·체크섬으로 초안 릴리스를 만든다.
+    # macOS DMG는 이 맥에서 서명·공증한 뒤 packaging/release-mac.sh 로 같은 릴리스에 더한다 (packaging/README.md).
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: Kotonoha-windows-release
+          path: release
+      - name: draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/* --draft --verify-tag --title "Kotonoha $GITHUB_REF_NAME" \
+            --notes-file packaging/release-notes.md $([[ "$GITHUB_REF_NAME" =~ (a|b|rc)[0-9]+$ ]] && echo --prerelease)

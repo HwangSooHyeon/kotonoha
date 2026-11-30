@@ -327,7 +327,10 @@ def main(argv: list[str] | None = None) -> int:
         try:
             info = health(port, token)
             ui_ok = (ui_dir / "index.html").exists()
-            report({"health": info, "ui_bundled": ui_ok, "connect": connection_deps()}, a.self_test_out)
+            from .updates import installed
+
+            report({"health": info, "ui_bundled": ui_ok, "connect": connection_deps(), "installed": installed()},
+                   a.self_test_out)
             return 0 if ui_ok or a.dev else 1
         finally:
             engine.stop()

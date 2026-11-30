@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# macOS 배포본 서명 → DMG → 공증 → 스테이플.
+# macOS 배포본 서명 → 앱 공증·스테이플 → DMG → DMG 공증·스테이플.
+# 앱과 DMG 모두에 공증 확인(티켓)을 붙인다: DMG에서 꺼낸 앱을 오프라인에서 처음 열어도 Gatekeeper가 확인할 수 있게.
 #
 # 사용(저장소 루트, PyInstaller 빌드 뒤):
 #   packaging/macos/sign.sh                 # Developer ID로 서명하고 공증까지
@@ -32,7 +33,7 @@ if [[ $notarize == 1 && "$identity_line" != *"Developer ID Application"* ]]; the
   die "공증에는 Developer ID Application 인증서가 필요합니다. 점검만 하려면 --no-notarize 를 붙이세요."
 fi
 
-version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")"  # 전체 버전 (1.0.0rc1)
 dmg="$root/dist/Kotonoha-$version-macos-$(uname -m).dmg"
 sign=(codesign --force --timestamp --options runtime --sign "$identity")
 
@@ -48,9 +49,17 @@ codesign --verify --deep --strict "$app"
 step "서명된 앱 점검 (hardened runtime에서 엔진이 뜨는지)"
 "$app/Contents/MacOS/Kotonoha" --self-test >/dev/null
 
-step "DMG 만들기: $(basename "$dmg")"
 staging="$(mktemp -d)"
 trap 'rm -rf "$staging"' EXIT
+if [[ $notarize == 1 ]]; then
+  step "앱 공증 (몇 분 걸립니다)"
+  ditto -c -k --keepParent "$app" "$staging/Kotonoha.zip"
+  xcrun notarytool submit "$staging/Kotonoha.zip" --keychain-profile "$profile" --wait
+  xcrun stapler staple "$app"
+  rm "$staging/Kotonoha.zip"
+fi
+
+step "DMG 만들기: $(basename "$dmg")"
 ditto "$app" "$staging/Kotonoha.app"
 ln -s /Applications "$staging/Applications"
 rm -f "$dmg"
@@ -62,8 +71,10 @@ if [[ $notarize == 0 ]]; then
   exit 0
 fi
 
-step "공증 (몇 분 걸립니다)"
+step "DMG 공증"
 xcrun notarytool submit "$dmg" --keychain-profile "$profile" --wait
 xcrun stapler staple "$dmg"
 spctl --assess --type open --context context:primary-signature --verbose "$dmg"
+spctl --assess --type execute --verbose "$app"
+shasum -a 256 "$dmg" | sed 's|  .*/|  |' > "$dmg.sha256"  # 릴리스의 SHA256SUMS.txt에 더할 줄
 step "완료: $dmg"

@@ -3,7 +3,7 @@
 // 앱은 로그인 정보를 다루지 않는다: Claude Code 자체 로그인을 띄우고, 나온 주소를 보여 줄 뿐이다(ADR-0001).
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { api, comboLabel, LANG_LABEL, useConnect, useHealth, useUpdate, type AssetPack, type Connect, type Update } from "./api";
+import { api, comboLabel, LANG_LABEL, token, useConnect, useHealth, useUpdate, type AssetPack, type Connect, type Update } from "./api";
 import { Button, Icon, Progress, Segmented } from "./components";
 import { LOCALE, msgs, setUiLang, UI_LANG_NAME, UI_LANGS, uiLang, useT, type UiLang } from "./i18n";
 
@@ -121,6 +121,7 @@ const M = msgs({
     license: "Kotonoha는 Apache-2.0 오픈소스예요.",
     source: "소스 코드와 릴리스",
     credits: "함께 쓰는 모델·글꼴·라이브러리",
+    notices: "제3자 고지 전문",
     // 아래
     toLibrary: "서재로",
     later: "나중에 하기",
@@ -227,6 +228,7 @@ const M = msgs({
     license: "Kotonoha is open source under Apache-2.0.",
     source: "Source code and releases",
     credits: "Models, fonts and libraries used",
+    notices: "Full third-party notices",
     toLibrary: "Go to library",
     later: "Later",
     close: "Close",
@@ -332,6 +334,7 @@ const M = msgs({
     license: "Kotonoha は Apache-2.0 のオープンソースです。",
     source: "ソースコードとリリース",
     credits: "使用しているモデル・フォント・ライブラリ",
+    notices: "サードパーティ通知の全文",
     toLibrary: "ライブラリへ",
     later: "あとで",
     close: "閉じる",
@@ -853,6 +856,25 @@ function Presets({ c, act }: { c: Connect; act: Act }) {
   );
 }
 
+function Notices() {
+  const m = useT(M);
+  const [text, setText] = useState<string | null>(null);
+  return (
+    <details
+      className="setup-log"
+      onToggle={(e) => {
+        if ((e.target as HTMLDetailsElement).open && text === null)
+          fetch("/api/notices", { headers: { "X-Kotonoha-Token": token } })
+            .then((r) => r.text())
+            .then(setText, () => setText(""));
+      }}
+    >
+      <summary className="muted small">{m.notices}</summary>
+      <pre className="notices">{text ?? "…"}</pre>
+    </details>
+  );
+}
+
 function About() {
   const m = useT(M);
   const { data: h } = useHealth();
@@ -874,6 +896,7 @@ function About() {
           ))}
         </ul>
       </details>
+      <Notices />
     </div>
   );
 }
