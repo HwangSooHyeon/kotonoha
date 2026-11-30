@@ -23,7 +23,7 @@ from pathlib import Path
 HF = "https://huggingface.co"
 ASSETS_TAG = "assets-v1"  # 미러 릴리스 태그. 파일을 바꾸면 새 태그로 올린다 (같은 이름에 다른 내용을 두지 않는다)
 MIRROR = f"https://github.com/HwangSooHyeon/kotonoha/releases/download/{ASSETS_TAG}/"
-MIRRORED = False  # 미러는 올렸지만(2026-12-01) 저장소가 비공개라 로그인 없이 받을 수 없다. 공개한 뒤 True. KOTONOHA_ASSETS_MIRROR로 시험
+MIRRORED = True  # 공개 저장소에 올리고 빈 데이터 폴더에서 16개 모두 받아 확인함 (2026-12-01). KOTONOHA_ASSETS_MIRROR로 시험
 
 
 @dataclass(frozen=True)
