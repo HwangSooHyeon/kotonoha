@@ -124,7 +124,7 @@ def test_plan_groups_volumes_of_one_work_in_order_and_finds_existing_work(tmp_pa
     assert star.work_id == old and star.candidates[0].id == old  # 같은 제목의 기존 작품을 미리 고른다
     assert by_title["別の作品"].work_id is None
     toon = by_title["webtoon"].bundles[0]
-    assert toon.format == "webtoon" and not toon.include  # 웹툰은 M6에서
+    assert toon.format == "webtoon" and toon.include  # 웹툰도 번역한다 (M6)
     assert lib.works()[0].id == old and len(lib.works()) == 1  # 계획은 저장소를 바꾸지 않는다
 
 

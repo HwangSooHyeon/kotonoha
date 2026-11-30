@@ -32,6 +32,7 @@ import re
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path, PurePosixPath
 
 import numpy as np
@@ -80,6 +81,7 @@ ANNOTATE_KINDS = {"sfx", "scene_text"}
 FLAG_OVERFLOW = "overflow"  # 말풍선을 넘침
 FLAG_LOCATE = "locate"  # AI가 찾았지만 감지가 놓친 글자: 위치 확인 필요
 REVISE_BATCH = 40  # 다시 번역 호출 하나에 넣는 대사 수 (같은 이야기끼리)
+UNIT_RATIO = 1.6  # 웹툰: 번역 호출 하나에 보내는 창의 높이 = 폭 × 이 값 (0단계 검증 5: 스트립을 통째로 보내면 글자를 못 읽는다)
 SCENES_PER_CHARACTER = 2
 
 Note = Callable[[str], None]
@@ -223,6 +225,8 @@ class JobPipeline:
         if step := self._recognize_step():
             return step
         if job.bible_version is None:
+            if self.lib.sibling_analysis(job.id) is not None:  # 같은 묶음을 다른 언어로 이미 분석함
+                return self._step("analyze", 1, 1, None, self._localize)
             return self._step("analyze", 1, 1, None, self._analyze)
         if step := self._revision(job):
             return step
@@ -287,23 +291,66 @@ class JobPipeline:
                 b = read_bundle(self.rec.source)
             except (OSError, ImportError_) as e:
                 raise SourceChanged(f"원본을 읽을 수 없습니다: {self.rec.source} ({e})") from e
-            expected = [c.rel_path for c in self.lib.canvases(self.rec.id)]
+            expected = [f for c in self.lib.canvases(self.rec.id) for f in c.files]
             if list(b.names) != expected:
                 raise SourceChanged(f"묶음 구성이 바뀌었습니다: {self.rec.source}")
             self._bundle = b
         return self._bundle
 
     def _load(self, c: CanvasRec) -> tuple[Canvas, np.ndarray, str]:
-        src = self.bundle.images[c.idx]
+        """원본을 읽고 감지할 때와 같은지 본다. 웹툰 스트립은 조각들을 이어 붙인다 (체크섬은 조각 체크섬들의 체크섬)."""
+        by_name = {s.rel_path: s for s in self.bundle.images}
+        srcs = [by_name[f] for f in c.files]
         try:
-            data = src.read_bytes()
+            datas = [s.read_bytes() for s in srcs]
         except (OSError, KeyError) as e:
             raise SourceChanged(f"원본 이미지를 읽을 수 없습니다: {c.rel_path} ({e})") from e
-        sha = hashlib.sha256(data).hexdigest()
+        shas = [hashlib.sha256(d).hexdigest() for d in datas]
+        sha = shas[0] if len(shas) == 1 else hashlib.sha256("".join(shas).encode()).hexdigest()
         if c.sha256 and sha != c.sha256:
             raise SourceChanged(f"원본 이미지가 바뀌었습니다: {c.rel_path}")
-        canvas = Canvas(src, data)
+        canvas = Canvas(srcs, datas) if c.parts else Canvas(srcs[0], datas[0])
         return canvas, canvas.image(), sha
+
+    # ---------- 번역 단위 (웹툰 창) ----------
+    @staticmethod
+    def units(c: CanvasRec, regs: list[RegionRec]) -> list[tuple[int, int]]:
+        """번역 호출 단위 (y0, y1). 페이지 만화는 페이지 전체. 웹툰 스트립은 폭×1.6 안팎에서, 텍스트 영역을
+        자르지 않는 자리로 나눈다 (그런 자리가 없으면 목표 높이에서 자르고 영역은 가운데가 든 창에 넣는다)."""
+        if not c.size:
+            return [(0, 0)]
+        w, h = c.size
+        if not c.parts:
+            return [(0, h)]
+        target = max(64, int(w * UNIT_RATIO))
+        spans = [(r.box[1], r.box[3]) for r in regs]
+        cuts, y = [0], 0
+        while h - y > target * 1.3:
+            want = y + target
+            best = None
+            for cand in range(y + int(target * 0.6), min(h, y + int(target * 1.3)), 8):
+                if any(a - 6 < cand < b + 6 for a, b in spans):
+                    continue
+                if best is None or abs(cand - want) < abs(best - want):
+                    best = cand
+            y = best if best is not None else want
+            cuts.append(y)
+        cuts.append(h)
+        return list(pairwise(cuts))
+
+    @staticmethod
+    def in_unit(regs: list[RegionRec], unit: tuple[int, int]) -> list[RegionRec]:
+        y0, y1 = unit
+        return [r for r in regs if y0 <= (r.box[1] + r.box[3]) / 2 < y1 or (y1 == y0 == 0)]
+
+    @staticmethod
+    def span(regs: list[RegionRec], unit: tuple[int, int], h: int) -> tuple[int, int]:
+        """창 이미지로 자를 범위: 창 + 그 창에 든 영역 전체."""
+        y0, y1 = unit
+        if regs:
+            y0 = min(y0, int(min(r.box[1] for r in regs)) - 8)
+            y1 = max(y1, int(np.ceil(max(r.box[3] for r in regs))) + 8)
+        return max(0, y0), min(h, y1)
 
     # ---------- 단계 ----------
     def _detect(self, c: CanvasRec) -> None:
@@ -327,18 +374,31 @@ class JobPipeline:
     def _analyze(self) -> None:
         job = self.lib.job(self.job_id)
         pages = self.lib.job_canvases(self.job_id)
-        shown = set(ai.analysis_sample(len(pages)))
+        # AI에게 보이는 "페이지" = 번역 단위 (웹툰은 창). 번호는 묶음 전체에서 1부터
+        views: list[tuple[JobCanvas, int, int, list[RegionRec]]] = []
+        for p in pages:
+            regs = [r for r in self.lib.regions(p.canvas.id) if not r.pending]
+            for u in self.units(p.canvas, regs):
+                inside = self.in_unit(regs, u)
+                views.append((p, *self.span(inside, u, p.canvas.size[1] if p.canvas.size else 0), inside))
+        shown = set(ai.analysis_sample(len(views)))
         inputs = []
-        for i, p in enumerate(pages):
+        self._views = []  # 번호 → (캔버스, 자른 범위 위, 줄인 비율)
+        loaded: tuple[int, np.ndarray] | None = None
+        for i, (p, y0, y1, inside) in enumerate(views):
             img, scale = None, 1.0
             if i in shown:
-                # 견본 페이지만 읽고 곧바로 줄인다 (큰 원고 수백 장을 메모리에 들고 있지 않도록)
-                full = self._load(p.canvas)[1]
+                # 견본만 읽고 곧바로 줄인다 (큰 원고 수백 장을 메모리에 들고 있지 않도록)
+                if loaded is None or loaded[0] != p.canvas.id:
+                    loaded = (p.canvas.id, self._load(p.canvas)[1])
+                full = loaded[1][y0:y1]
                 img = ai.shrink(full, ai.ANALYSIS_EDGE)
                 scale = img.shape[1] / full.shape[1]
-            regs = [RegionInput(r.tag, tuple(v * scale for v in r.box), r.kind_hint, r.ocr_text, 0)
-                    for r in self.lib.regions(p.canvas.id)]
-            inputs.append(PageInput(p.canvas.idx + 1, img, regs))
+            regs = [RegionInput(r.tag, (r.box[0] * scale, (r.box[1] - y0) * scale, r.box[2] * scale,
+                                        (r.box[3] - y0) * scale), r.kind_hint, r.ocr_text, 0) for r in inside]
+            inputs.append(PageInput(i + 1, img, regs))
+            self._views.append((p, y0, y1))
+        loaded = None
         prev = self.lib.latest_bible(job.work_id, job.spec.target)
         existing = B.normalize(prev.data) if prev else None
         note, raw = "", {}
@@ -352,24 +412,63 @@ class JobPipeline:
             self.note("작품 분석 응답 형식이 깨져서 " + ("기존 설정집으로" if existing else "설정집 없이") + " 진행합니다.")
         analysed = B.normalize(raw)
         bible = B.merge(existing, analysed) if existing else analysed
-        stories = self._stories(raw, bible, pages, existing)
+        first = {}
+        for k, (p, _, _) in enumerate(self._views, 1):
+            first.setdefault(p.canvas.id, k)
+        stories = self._stories(raw, bible, pages, existing, first)
         known = {s["id"] for s in existing["stories"]} if existing else set()
         new = {st for st in stories.values() if st not in known} if existing else set(stories.values())
         pilot: set[int] = set()
-        if job.spec.pilot > 0:
+        # 시험 번역 분량: 페이지 만화는 앞 N쪽, 웹툰은 앞 1화(스트립 하나)
+        n_pilot = job.spec.pilot if self.rec.format != "webtoon" else min(1, job.spec.pilot)
+        if n_pilot > 0:
             for st in new:
-                pilot |= {cid for cid in [p.canvas.id for p in pages if stories[p.canvas.id] == st][: job.spec.pilot]}
+                pilot |= {cid for cid in [p.canvas.id for p in pages if stories[p.canvas.id] == st][:n_pilot]}
             if len(pilot) == len(pages):  # 시험분이 묶음 전체면 멈출 까닭이 없다
                 pilot = set()
         rename = B.renamed_ids(existing, analysed) if existing else {}
         scenes = self._scenes(raw, bible, pages, shown, rename)
         self.lib.save_analysis(self.job_id, bible, note, stories, pilot, scenes)
 
+    def _localize(self) -> None:
+        """같은 묶음을 다른 번역 언어로 이미 분석했으면 작품 분석을 다시 하지 않는다 (product-decisions "언어").
+        그 설정집에서 원작 정보를 옮겨 와 이 언어의 기존 설정집(앞 권)에 보태고, 비어 있는 번역 방침만 채운다.
+        이야기 구간은 그 작업의 것을 그대로 쓴다. 시험 번역은 이 언어에 새 이야기마다 한다."""
+        job = self.lib.job(self.job_id)
+        other = self.lib.job(self.lib.sibling_analysis(job.id))
+        theirs_bible = self.lib.latest_bible(other.work_id, other.spec.target)  # 사람이 고친 설명까지
+        src = B.source_only(B.normalize(theirs_bible.data if theirs_bible else self.lib.bible(other)))
+        prev = self.lib.latest_bible(job.work_id, job.spec.target)
+        existing = B.normalize(prev.data) if prev else None
+        bible = B.merge(existing, src) if existing else src
+        note = ""
+        if B.needs_localizing(bible):
+            try:
+                bible = B.localize(bible, self.tr.localize(bible))
+            except (Refused, BadOutput):
+                note = "localize_failed"
+                self.note("번역 방침을 정하지 못해 원작 정보만으로 진행합니다.")
+        pages = self.lib.job_canvases(self.job_id)
+        theirs = {p.canvas.id: p.story for p in self.lib.job_canvases(other.id)}
+        stories = {p.canvas.id: theirs.get(p.canvas.id, "") for p in pages}
+        known = {s["id"] for s in existing["stories"]} if existing else set()
+        pilot: set[int] = set()
+        n_pilot = job.spec.pilot if self.rec.format != "webtoon" else min(1, job.spec.pilot)
+        if n_pilot > 0:
+            for st in {s for s in stories.values() if s not in known}:
+                pilot |= {cid for cid in [p.canvas.id for p in pages if stories[p.canvas.id] == st][:n_pilot]}
+            if len(pilot) == len(pages):
+                pilot = set()
+        self.lib.save_analysis(self.job_id, bible, note, stories, pilot, [])
+
     @staticmethod
-    def _stories(raw: dict, bible: dict, pages: list[JobCanvas], existing: dict | None) -> dict[int, str]:
+    def _stories(raw: dict, bible: dict, pages: list[JobCanvas], existing: dict | None,
+                 first: dict[int, int] | None = None) -> dict[int, str]:
         """페이지(캔버스 id) → 이야기 id. 분석이 준 구간을 따르고, 없으면 묶음 전체를 한 이야기로 본다.
-        설정집에 없는 이야기 id가 나오면 설정집에 이야기 항목을 덧붙인다."""
-        n = len(pages)
+        설정집에 없는 이야기 id가 나오면 설정집에 이야기 항목을 덧붙인다.
+        first: 캔버스 → AI에게 보인 첫 번호 (웹툰은 창 번호). 없으면 페이지 번호."""
+        first = first or {p.canvas.id: p.canvas.idx + 1 for p in pages}
+        n = max(first.values(), default=1)
         segs = sorted(
             (max(1, min(n, int(x["start_page"]))), x["story"].strip())
             for x in raw.get("segments") or []
@@ -388,7 +487,7 @@ class JobPipeline:
                 bible["stories"].append({"id": sid, "title": "", "summary": ""})
         out = {}
         for p in pages:
-            num = p.canvas.idx + 1
+            num = first.get(p.canvas.id, p.canvas.idx + 1)
             out[p.canvas.id] = next((sid for start, sid in reversed(segs) if start <= num), segs[0][1])
         return out
 
@@ -397,7 +496,7 @@ class JobPipeline:
         """인물이 나온 곳 → 설정집 화면의 얼굴과 근거 장면. AI가 짚은 대사 번호는 꼬리표라 믿을 만하고,
         얼굴 상자는 대략이다(넉넉히 잘라 보인다). 이미지를 보낸 페이지의 얼굴만 받는다."""
         ids = {c["id"] for c in bible["characters"]}
-        by_num = {p.canvas.idx + 1: (i, p) for i, p in enumerate(pages)}
+        by_num = {k: (k - 1, p, y0, y1) for k, (p, y0, y1) in enumerate(self._views, 1)}
         out: list[SceneRec] = []
         count: dict[str, int] = {}
         for a in raw.get("appearances") or []:
@@ -407,7 +506,7 @@ class JobPipeline:
             hit = by_num.get(a.get("page")) if isinstance(a.get("page"), int) else None
             if cid not in ids or hit is None or count.get(cid, 0) >= SCENES_PER_CHARACTER:
                 continue
-            i, p = hit
+            i, p, y0, y1 = hit
             tags = {r.tag for r in self.lib.regions(p.canvas.id)}
             tag = a.get("region") if a.get("region") in tags else None
             face = None
@@ -416,8 +515,8 @@ class JobPipeline:
                     and all(isinstance(v, int | float) for v in f)):
                 x, y, w, h = (max(0.0, min(100.0, float(v))) for v in f)
                 if w >= 1 and h >= 1 and x + w <= 100.5 and y + h <= 100.5:
-                    W, H = p.canvas.size
-                    face = (x * W / 100, y * H / 100, min(W, (x + w) * W / 100), min(H, (y + h) * H / 100))
+                    W, H = p.canvas.size[0], y1 - y0  # 창 이미지 안의 %
+                    face = (x * W / 100, y0 + y * H / 100, min(W, (x + w) * W / 100), y0 + min(H, (y + h) * H / 100))
             if tag is None and face is None:
                 continue
             count[cid] = count.get(cid, 0) + 1
@@ -430,6 +529,8 @@ class JobPipeline:
         _, img, _ = self._load(c)
         regs = [r for r in self.lib.regions(c.id) if not r.pending]
         bible = B.normalize(self.lib.bible(job))
+        if c.parts:
+            return self._translate_unit(p, img, regs, bible)
         result = self.tr.translate_page(
             PageInput(c.idx + 1, img, self._inputs(regs, img, job.spec.target)), B.for_story(bible, p.story),
             self.lib.previous_lines(self.job_id, c.idx, p.story),
@@ -439,10 +540,33 @@ class JobPipeline:
         self.lib.save_translation(self.job_id, c.id, {by_tag[t]: r for t, r in result.regions.items()},
                                   result.missing, job.bible_version)
 
+    def _translate_unit(self, p: JobCanvas, img: np.ndarray, regs: list[RegionRec], bible: dict) -> None:
+        """웹툰 스트립: 번역하지 않은 첫 창 하나를 번역한다. 창이 다 끝나면 스트립을 번역한 것으로 친다."""
+        c, job = p.canvas, self.lib.job(self.job_id)
+        done = set(self.lib.translations(self.job_id, c.id))
+        todo = [u for u in self.units(c, regs) if any(r.id not in done for r in self.in_unit(regs, u))]
+        if not todo:
+            self.lib.save_unit(self.job_id, c.id, {}, [], job.bible_version, done=True)
+            return
+        unit = todo[0]
+        inside = self.in_unit(regs, unit)
+        y0, y1 = self.span(inside, unit, img.shape[0])
+        previous = self.lib.lines_above(self.job_id, c.id, y0) or self.lib.previous_lines(self.job_id, c.idx, p.story)
+        result = self.tr.translate_page(
+            PageInput(c.idx + 1, img[y0:y1], self._inputs(inside, img, job.spec.target, y0)),
+            B.for_story(bible, p.story), previous,
+        )
+        self._check_particles(job, bible, result.regions.values())
+        by_tag = {r.tag: r.id for r in inside}
+        for m in result.missing:  # 긴 스트립에서 어디쯤인지
+            m.location_hint = f"{m.location_hint} (세로 {y0}~{y1}px)"
+        self.lib.save_unit(self.job_id, c.id, {by_tag[t]: r for t, r in result.regions.items() if t in by_tag},
+                           result.missing, job.bible_version, done=len(todo) == 1)
+
     @staticmethod
-    def _inputs(regs: list[RegionRec], img: np.ndarray, target: str) -> list[RegionInput]:
+    def _inputs(regs: list[RegionRec], img: np.ndarray, target: str, dy: int = 0) -> list[RegionInput]:
         size = hint_size(img.shape)
-        return [RegionInput(r.tag, r.box, r.kind_hint, r.ocr_text,
+        return [RegionInput(r.tag, (r.box[0], r.box[1] - dy, r.box[2], r.box[3] - dy), r.kind_hint, r.ocr_text,
                             capacity(anchor_ellipse(r.box, r.bubble_box), size, target)) for r in regs]
 
     @staticmethod
@@ -460,14 +584,20 @@ class JobPipeline:
         job = self.lib.job(self.job_id)
         _, img, _ = self._load(c)
         regs = [r for r in self.lib.regions(c.id) if not r.pending]
+        y0, y1 = 0, img.shape[0]
+        if c.parts:  # 웹툰: 그 영역이 든 첫 창만 (창마다 호출 하나)
+            unit = next(u for u in self.units(c, regs) if any(r.id in region_ids for r in self.in_unit(regs, u)))
+            regs = self.in_unit(regs, unit)
+            y0, y1 = self.span(regs, unit, img.shape[0])
         trs = self.lib.translations(self.job_id, c.id)
         only = {r.tag for r in regs if r.id in region_ids}
         context = [f"#{r.tag} {t.result.speaker or '?'}: {t.result.source_text} → {' '.join(t.result.translation.split())}"
                    for r in regs if r.tag not in only and (t := trs.get(r.id)) and t.result.translation]
         bible = B.normalize(self.lib.bible(job))
         result = self.tr.translate_page(
-            PageInput(c.idx + 1, img, self._inputs(regs, img, job.spec.target)), B.for_story(bible, p.story),
-            self.lib.previous_lines(self.job_id, c.idx, p.story), only=only, context=context,
+            PageInput(c.idx + 1, img[y0:y1], self._inputs(regs, img, job.spec.target, y0)),
+            B.for_story(bible, p.story), self.lib.previous_lines(self.job_id, c.idx, p.story), only=only,
+            context=context,
         )
         self._check_particles(job, bible, result.regions.values())
         by_tag = {r.tag: r.id for r in regs}

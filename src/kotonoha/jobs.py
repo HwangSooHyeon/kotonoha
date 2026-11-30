@@ -92,13 +92,14 @@ def enqueue(
     work_id: int | None = None,
     volume: float | None = None,
     source_lang: str = "ja",
+    format: str = "paged",
 ) -> tuple[Job, bool]:
     """묶음을 저장소에 넣고 번역 작업을 대기열에 넣는다.
 
     같은 묶음·번역 언어의 끝나지 않은 작업이 있으면 그것을 이어서 한다(멈춘 작업이면 다시 대기열로).
     반환: (작업, 새로 만들었는가)
     """
-    b = lib.add_bundle(source, work_title, volume, source_lang, work_id)
+    b = lib.add_bundle(source, work_title, volume, source_lang, work_id, format)
     if job := lib.unfinished_job(b.id, spec.target):
         if job.status in (PAUSED, FAILED):
             lib.resume(job.id)

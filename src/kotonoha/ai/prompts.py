@@ -244,6 +244,45 @@ From the pages and the OCR text, build a series bible:
 Write descriptions, notes and summaries in {LANG[display]}.{cont}"""
 
 
+LOCALIZE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "characters": {
+            "type": "array",
+            "items": {"type": "object", "properties": {"id": {"type": "string"}, "name_target": {"type": "string"}},
+                      "required": ["id", "name_target"]},
+        },
+        "address_relations": {
+            "type": "array",
+            "items": {"type": "object", "properties": {"story": {"type": "string"}, "from": {"type": "string"},
+                                                       "to": {"type": "string"},
+                                                       "target_rendering": {"type": "string"}},
+                      "required": ["story", "from", "to", "target_rendering"]},
+        },
+        "terms": {
+            "type": "array",
+            "items": {"type": "object", "properties": {"source": {"type": "string"}, "target": {"type": "string"}},
+                      "required": ["source", "target"]},
+        },
+        "style_notes": {"type": "string"},
+    },
+    "required": ["characters", "address_relations", "terms", "style_notes"],
+}
+
+
+def localize_system(src: str, tgt: str, display: str) -> str:
+    """같은 묶음을 다른 언어로도 옮길 때: 작품 분석을 다시 하지 않고 번역 방침만 채운다 (이미지 없음)."""
+    return f"""A {LANG[src]} comic has already been analysed into a series bible (characters, how they address each
+other per story, recurring terms). It will now also be translated into {LANG[tgt]}. Decide the {LANG[tgt]} side,
+following current official-release conventions:
+- name_target: each character's name as written in {LANG[tgt]}
+- target_rendering: how each form of address should be rendered in {LANG[tgt]}
+- target: each recurring term's {LANG[tgt]} rendering
+- style_notes: the translation policy for {LANG[tgt]} (dialect, register, catchphrases), written in {LANG[display]}
+Fill only the entries listed with empty values; keep ids, stories and directions exactly.
+{CONVENTIONS.get((src, tgt), "")}"""
+
+
 def _story_line(bible: dict) -> str:
     cur = bible.get("current_story")
     return f"This page belongs to story {cur['id']} ({cur['title']}).\n" if cur else ""

@@ -239,6 +239,14 @@ class Translator:
         system = prompts.analysis_system(self.source, self.target, self.display, existing)
         return self._call(system, content, prompts.ANALYSIS_SCHEMA, self.analysis).output
 
+    def localize(self, bible: dict) -> dict:
+        """다른 번역 언어로 만든 설정집(원작 정보만, 번역 방침은 빈칸)에 이 번역 언어의 방침을 채운다.
+        반환: LOCALIZE_SCHEMA 모양. 이미지 없이 글만 보낸다."""
+        content: list[Block] = [{"type": "text", "text": "Series bible (empty values to fill):\n"
+                                 + json.dumps(bible, ensure_ascii=False)}]
+        system = prompts.localize_system(self.source, self.target, self.display)
+        return self._call(system, content, prompts.LOCALIZE_SCHEMA, self.analysis).output
+
     # ---------- 번역 ----------
     def translate_page(self, page: PageInput, bible: dict, previous: list[str] | None = None,
                        only: set[int] | None = None, context: list[str] | None = None) -> PageTranslation:

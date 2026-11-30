@@ -174,3 +174,39 @@ class EditVision(FakeVision):
         box = (float(x0 + xs.min()), float(y0 + ys.min()), float(x0 + xs.max() + 1), float(y0 + ys.max() + 1))
         self.reads.append(area)
         return DetectedRegion(box, "bubble_text", 1.0, tuple(area), self.text, GlyphMask(x0, y0, mask))
+
+
+# ---------- 웹툰 (M6): 화 하나 = 조각 4개 (600×1600), 조각 경계에 걸친 말풍선 하나, 글자 없는 조각 하나 ----------
+TOON_W, TOON_PIECE = 600, 1600
+TOON_BUBBLES = [  # (말풍선, 글자 가운데, 글자)
+    ((100, 200, 500, 500), (300, 350), "AB"),
+    ((100, 1450, 500, 1760), (300, 1605), "CD"),  # 1·2번 조각 경계(1600)에 걸침
+    ((100, 3900, 500, 4200), (300, 4050), "EF"),
+]
+
+
+def toon_strip() -> tuple[Image.Image, list[DetectedRegion]]:
+    im = Image.new("RGB", (TOON_W, TOON_PIECE * 4), (200, 215, 230))
+    d = ImageDraw.Draw(im)
+    regions = []
+    for bubble, (cx, cy), text in TOON_BUBBLES:
+        d.ellipse(bubble, fill="white", outline="black", width=4)
+        mask = Image.new("L", im.size, 0)
+        for target, fill in ((d, "black"), (ImageDraw.Draw(mask), 255)):
+            target.text((cx, cy), text, font=FONT, anchor="mm", fill=fill)
+        glyph = np.array(mask) > 0
+        ys, xs = np.nonzero(glyph)
+        box = (float(xs.min()), float(ys.min()), float(xs.max() + 1), float(ys.max() + 1))
+        x0, y0, x1, y1 = int(box[0]) - 8, int(box[1]) - 8, int(box[2]) + 8, int(box[3]) + 8
+        regions.append(DetectedRegion(box, "bubble_text", 0.9, tuple(float(v) for v in bubble), text,
+                                      GlyphMask(x0, y0, glyph[y0:y1, x0:x1])))
+    return im, regions
+
+
+def make_toon_bundle(root: Path) -> tuple[Path, list[list[DetectedRegion]]]:
+    """웹툰 묶음: ep1/ 아래 조각 4개 (4번째는 글자 없음). 반환: (폴더, 스트립 하나의 감지 결과)."""
+    strip, regions = toon_strip()
+    (root / "ep1").mkdir(parents=True)
+    for i in range(4):
+        strip.crop((0, i * TOON_PIECE, TOON_W, (i + 1) * TOON_PIECE)).save(root / "ep1" / f"{i + 1:03}.png")
+    return root, [regions]
