@@ -140,6 +140,8 @@ export function ImportSheet({ paths, onClose, onDone }: { paths: string[]; onClo
   const count = included.length;
   // 원문과 같은 번역 언어는 건너뛴다: 번역 작업 = 묶음 × (원문이 아닌 번역 언어)
   const jobs = included.reduce((n, b) => n + targets.filter((t) => t !== b.source_lang).length, 0);
+  const many = included.some((b) => targets.filter((t) => t !== b.source_lang).length > 1);
+  const skipped = targets.filter((t) => included.some((b) => b.source_lang === t));
   const bundles = plan?.works.reduce((n, w) => n + w.bundles.length, 0) ?? 0;
 
   return (
@@ -186,7 +188,12 @@ export function ImportSheet({ paths, onClose, onDone }: { paths: string[]; onClo
                 {LANG_LABEL[l]}
               </button>
             ))}
-            {targets.length > 1 && <span className="small muted">작품 분석은 한 번만 해요</span>}
+            {skipped.length > 0 && (
+              <span className="small warn-text">
+                {skipped.map((t) => LANG_LABEL[t]).join(", ")} 원문은 같은 언어로 번역하지 않아요
+              </span>
+            )}
+            {many && <span className="small muted">작품 분석은 한 번만 해요</span>}
           </div>
           <label className="check-line small">
             <input type="checkbox" checked={pilot} onChange={(e) => setPilot(e.target.checked)} />

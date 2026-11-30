@@ -237,7 +237,8 @@ class JobPipeline:
         need = self.lib.needs_translation(self.job_id)
         for i, p in enumerate(todo, 1):
             if not p.translated:
-                return self._step("translate", i, len(todo), p.canvas, lambda p=p: self._translate(p))
+                return self._step("translate", i, len(todo), p.canvas, lambda p=p: self._translate(p),
+                                  label=self._unit_label(p))
             if step := self._page_edit(p, i, len(todo), need):
                 return step
         if pilot:  # 시험분을 다 그렸다: 확인을 기다린다
@@ -264,6 +265,18 @@ class JobPipeline:
         if job.status == DONE and not job.exported:
             return self._step("export", 1, 1, None, self._export)
         return None
+
+    def _unit_label(self, p: JobCanvas) -> str:
+        """웹툰 스트립이면 몇 번째 창인지 (진행 표시)."""
+        c = p.canvas
+        if not c.parts:
+            return ""
+        regs = [r for r in self.lib.regions(c.id) if not r.pending]
+        units = [u for u in self.units(c, regs) if self.in_unit(regs, u)]
+        done = set(self.lib.translations(self.job_id, c.id))
+        k = sum(all(r.id in done for r in self.in_unit(regs, u)) for u in units)
+        name = str(c.rel_path.parent) if str(c.rel_path.parent) != "." else str(c.rel_path)
+        return f"{name} · 창 {min(k + 1, len(units))}/{len(units)}" if units else name
 
     def _page_edit(self, p: JobCanvas, i: int, n: int, need: dict[int, list[int]]) -> Step | None:
         """번역한 페이지에 남은 일: 번역이 없는 영역만 번역, 다시 그리기."""

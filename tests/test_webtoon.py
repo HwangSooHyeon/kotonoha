@@ -202,3 +202,10 @@ def test_sound_effect_notes_go_to_the_calmest_free_side():
     cx, cy, _, _ = note_ellipse(sfx, img.shape, img, avoid=[(200.0, 300.0, 400.0, 379.0)])  # 위에는 다른 글자
     assert cx > 350 or cx < 250  # 옆으로
     assert note_ellipse(sfx, img.shape)[1] > 410  # 이미지가 없으면 아래
+
+
+def test_webtoon_strips_use_width_based_text_sizes():
+    from kotonoha.typesetting import default_sizes
+
+    assert default_sizes((15655, 1080, 3)) == (54, 24)  # 웹툰 스트립: 폭의 5% / 2.2%
+    assert default_sizes((3500, 2400, 3)) == (72, 22)  # 페이지 만화: 짧은 변의 3% / 0.9%

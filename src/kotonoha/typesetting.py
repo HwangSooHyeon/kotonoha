@@ -394,8 +394,15 @@ def anchor_ellipse(text_box, bubble_box, kx: float = 0.86, ky: float = 0.84) -> 
     return (tx, ty, rx, ry)
 
 
+STRIP_MAX_RATIO = 0.05  # 웹툰 스트립: 폭 기준 (휴대폰 폭으로 읽으므로 페이지 만화보다 글자가 크다. 1080px → 54px)
+STRIP_MIN_RATIO = 0.022  # (1080px → 24px)
+
+
 def default_sizes(image_shape) -> tuple[int, int]:
-    short = min(image_shape[:2])
+    h, w = image_shape[:2]
+    if h > w * 2:  # 웹툰 스트립
+        return max(10, round(w * STRIP_MAX_RATIO)), max(9, round(w * STRIP_MIN_RATIO))
+    short = min(h, w)
     return max(10, round(short * MAX_SIZE_RATIO)), max(9, round(short * MIN_SIZE_RATIO))
 
 

@@ -280,7 +280,7 @@ export function useFit(ratio: number, n: number, gap = 12, width = false, maxW =
     if (!el) return;
     const measure = () => {
       const { width: cw, height } = el.getBoundingClientRect();
-      const across = (cw - gap * (n - 1) - (width ? 24 : 0)) / n;
+      const across = (cw - gap * (n - 1) - (width ? 40 : 0)) / n; // 세로 스크롤 막대와 여백
       const w = Math.max(0, Math.min(across, width ? maxW : height * ratio));
       setFit({ w, h: w / ratio });
     };

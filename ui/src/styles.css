@@ -1827,6 +1827,7 @@ textarea.field.insp-text {
 }
 .stage.strip {
   overflow-y: auto;
+  overflow-x: hidden;
   align-items: flex-start;
   padding: 0 12px 24px;
   overscroll-behavior: contain;
