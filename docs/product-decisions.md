@@ -39,7 +39,7 @@
 
 - macOS, Windows, Linux용으로 배포한다. Apache-2.0 오픈소스이고 무료다([ADR-0003](./adr/0003-apache-2-permissive-dependencies-only.md)). Linux는 2026-12-06에 더했다([ADR-0009](./adr/0009-linux-appimage-lgpl-gui-exception.md)).
 - 허용형 라이선스(MIT, Apache, BSD, OFL)의 코드, 모델, 글꼴만 쓴다. GPL, AGPL, 비상업 라이선스는 쓰지 않는다.
-  - 예외: Linux 판에서 창을 띄우는 GTK 부품(PyGObject, GTK, WebKitGTK)은 LGPL이다. 고치지 않고 갈아 끼울 수 있는 별도 파일로 싣는다([ADR-0009](./adr/0009-linux-appimage-lgpl-gui-exception.md)).
+  - 예외: Linux 판에서 창을 띄우는 GTK 부품(PyGObject, GTK, WebKitGTK)은 LGPL이다. 고치지 않고 갈아 끼울 수 있는 별도 파일로 싣고, 라이선스 원문과 소스를 함께 제공한다([ADR-0009](./adr/0009-linux-appimage-lgpl-gui-exception.md)).
 - Koharu를 포크하지 않고 새로 만든다. 모델과 문서화된 알고리즘만 출처를 밝히고 가져다 쓴다([ADR-0004](./adr/0004-own-app-reuse-components-not-fork-koharu.md)).
 - 화면은 React로 만들고 pywebview 창에 띄운다. 엔진은 Python(onnxruntime, OpenCV)이다. 둘을 실행 파일 하나로 묶는다([ADR-0007](./adr/0007-react-ui-in-pywebview-python-engine.md)).
 - 디자인 언어는 **리퀴드 글래스**다. 유리 효과는 바, 패널, 팝업에만 쓰고 편집 화면의 가운데 영역에는 쓰지 않는다. 투명도 줄이기 옵션을 둔다.
@@ -54,6 +54,7 @@
   - Linux: 서명하지 않는다. 릴리스의 `SHA256SUMS.txt`로 확인한다.
 - 자동 업데이트: 앱을 켤 때 새 버전을 확인해서 알리고, 사용자가 누르면 업데이트한다. 번역 작업이 진행 중이면 미룬다.
   - M8: 설치 파일(macOS DMG, Windows 설치 파일)을 받아 릴리스의 `SHA256SUMS.txt`로 확인하고 연다. 포터블 판은 릴리스 페이지를 연다. 확인은 설정에서 끌 수 있다.
+  - Linux(계획): 새 AppImage를 받아 체크섬을 확인하고 바꿔 끼운다([ADR-0009](./adr/0009-linux-appimage-lgpl-gui-exception.md)).
 - AI 모델 파일은 처음 실행할 때 필요한 것만 받는다. 검증한 버전을 우리 GitHub Releases에 고정해 두고 거기서 받는다.
   - M8: 묶음(공통, 원문 언어별 인식, 번역 언어별 글꼴)으로 받는다. 첫 실행에는 공통과 고른 언어만 받고, 다른 언어는 그 언어의 작업이 시작할 때 받는다.
   - 미러가 없거나 다르면 원래 배포처의 고정 커밋에서 받는다. 어디서 받든 체크섬이 같아야 쓴다.
