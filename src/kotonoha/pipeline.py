@@ -55,7 +55,7 @@ from .ai import (
 )
 from .ai.provider import BadOutput, Provider, Refused, Transient
 from .canvas import Canvas
-from .cleaning import Brush, BubbleMask, CleanResult, Inpaint, RegionClean, RegionToClean, clean
+from .cleaning import BUBBLE_ERASE_V, Brush, BubbleMask, CleanResult, Inpaint, RegionClean, RegionToClean, clean
 from .export import export, out_name
 from .i18n import tr
 from .importing import Bundle, ImportError_, read_bundle
@@ -778,7 +778,8 @@ class JobPipeline:
         dets = {r.tag: self.lib.detected(r) for r in regs}
         replaced = [r for r in regs if treatment_of(results[r.tag], job.spec.target, styles[r.tag].treatment,
                                                     in_bubble(r.box, r.bubble_box)) == "replace"]
-        key = clean_key(replaced, b)
+        whole = {r.tag: bb for r in replaced if (bb := _bubble_of(dets[r.tag], results[r.tag])) is not None}
+        key = clean_key(replaced, b, whole)
         jc = self.lib.job_canvas(self.job_id, c.id)
         reuse = self._reuse(jc, img, [trs[r.id] for r in replaced]) if jc.clean_key == key else None
         vertical = self.vertical(job.spec.target)
@@ -927,9 +928,14 @@ def treatment_of(r: RegionResult, target: str, chosen: str = "", bubble: bool = 
     return _treatment(r, target, bubble)
 
 
-def clean_key(replaced: list[RegionRec], brush: BrushRec | None) -> str:
-    """지우기의 입력: 지울 영역(꼬리표, 글자 마스크, 상자)과 붓. 같으면 지운 결과도 같다."""
-    data = [[r.tag, r.glyph_file, list(r.box)] for r in replaced] + [[brush.file, brush.x, brush.y] if brush else None]
+def clean_key(replaced: list[RegionRec], brush: BrushRec | None, whole: dict[int, Box] | None = None) -> str:
+    """지우기의 입력: 지울 영역(꼬리표, 글자 마스크, 상자)과 붓. 같으면 지운 결과도 같다.
+    whole: 말풍선을 통째로 지울 영역(꼬리표 → 말풍선 상자). 그 방식의 판과 말풍선 모델이 있는지도 넣는다
+    (말풍선 모델을 나중에 받으면 다시 지운다). 통째로 지울 영역이 없으면 예전과 같은 키다."""
+    whole = whole or {}
+    sam = not assets.missing(assets.SAM) if whole else None
+    data = [[r.tag, r.glyph_file, list(r.box)] + ([list(whole[r.tag]), BUBBLE_ERASE_V, sam] if r.tag in whole else [])
+            for r in replaced] + [[brush.file, brush.x, brush.y] if brush else None]
     return hashlib.sha1(json.dumps(data).encode()).hexdigest()
 
 

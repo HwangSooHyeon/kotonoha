@@ -133,19 +133,30 @@ class BubbleSegmenter:
         self.enc = _session(assets.SAM_ENCODER)  # .onnx_data는 같은 폴더에서 onnxruntime이 읽는다
         self.dec = _session(assets.SAM_DECODER)
 
+    @classmethod
+    def pixels(cls, crop: np.ndarray) -> np.ndarray:
+        """인코더 입력: RGB crop을 비율을 지키지 않고 1024×1024로 줄여 ImageNet 평균·표준편차로 맞춘 1×3×H×W."""
+        x = cv2.resize(crop, (cls.SIZE, cls.SIZE)).astype(np.float32) / 255
+        return ((x - cls.MEAN) / cls.STD).transpose(2, 0, 1)[None].astype(np.float32)
+
+    @classmethod
+    def prompt(cls, shape: tuple[int, ...], box: Box, point: tuple[float, float]) -> dict[str, np.ndarray]:
+        """디코더 입력의 상자·점: crop 좌표(x, y)를 1024 좌표로. 점은 물체 안(라벨 1)."""
+        h, w = shape[:2]
+        sx, sy = cls.SIZE / w, cls.SIZE / h
+        return {
+            "input_points": np.array([[[[point[0] * sx, point[1] * sy]]]], np.float32),
+            "input_labels": np.array([[[1]]], np.int64),
+            "input_boxes": np.array([[[box[0] * sx, box[1] * sy, box[2] * sx, box[3] * sy]]], np.float32),
+        }
+
     def __call__(self, crop: np.ndarray, boxes: list[Box], point: tuple[float, float]) -> list[np.ndarray]:
         """crop: RGB uint8. boxes·point: crop 좌표 (point는 물체 안의 한 점). 반환: 상자마다 crop 크기의 bool 마스크."""
         h, w = crop.shape[:2]
-        x = cv2.resize(crop, (self.SIZE, self.SIZE)).astype(np.float32) / 255  # 비율을 지키지 않고 정사각형으로
-        x = ((x - self.MEAN) / self.STD).transpose(2, 0, 1)[None].astype(np.float32)
-        emb = self.enc.run(None, {"pixel_values": x})
-        sx, sy = self.SIZE / w, self.SIZE / h
+        emb = self.enc.run(None, {"pixel_values": self.pixels(crop)})
         out = []
         for b in boxes:
-            iou, masks, _ = self.dec.run(None, {
-                "input_points": np.array([[[[point[0] * sx, point[1] * sy]]]], np.float32),
-                "input_labels": np.array([[[1]]], np.int64),
-                "input_boxes": np.array([[[b[0] * sx, b[1] * sy, b[2] * sx, b[3] * sy]]], np.float32),
+            iou, masks, _ = self.dec.run(None, self.prompt(crop.shape, b, point) | {
                 "image_embeddings.0": emb[0], "image_embeddings.1": emb[1], "image_embeddings.2": emb[2],
             })
             best = masks[0, 0, int(iou[0, 0].argmax())]  # 후보 셋 가운데 점수가 가장 높은 것

@@ -231,3 +231,43 @@ def test_outline_surrounds_the_glyphs_on_every_side(book):
     assert white[: ys.min(), cx].any() or white[: ys.min(), xs.min() : xs.max()].any()
     assert white[ys.max() + 1 :, xs.min() : xs.max()].any()
 
+
+
+def _bar(w):
+    g = np.full((60, 160), 255, np.uint8)
+    g[20 : 20 + w, 20:140] = 0  # 길이 120
+    m = np.zeros_like(g, bool)
+    m[10:40, 10:150] = True
+    return g, m
+
+
+@pytest.mark.parametrize("w", [3, 5, 7])
+def test_stroke_width_is_ink_over_skeleton_length(w):
+    from kotonoha.typesetting import stroke_width
+
+    g, m = _bar(w)
+    assert stroke_width(g, m) == pytest.approx(w, rel=0.1)
+    assert stroke_width(g, np.zeros_like(m)) is None
+
+
+@pytest.mark.xfail(strict=True, reason="형태학적 뼈대가 짝수 두께에서 2픽셀이라 두께를 반으로 잰다 (알려진 문제)")
+@pytest.mark.parametrize("w", [4, 6])
+def test_stroke_width_of_even_strokes(w):
+    from kotonoha.typesetting import stroke_width
+
+    g, m = _bar(w)
+    assert stroke_width(g, m) == pytest.approx(w, rel=0.1)
+
+
+def test_measured_weight_picks_the_nearest_font_weight():
+    from kotonoha import assets
+    from kotonoha.typesetting import FontBook, FontChain, FontFace, face_stroke
+
+    semi = FontChain([FontFace(assets.path(assets.PRETENDARD_SEMIBOLD))])
+    extra = FontChain([FontFace(assets.path(assets.PRETENDARD_EXTRABOLD))])
+    assert face_stroke(extra.faces[0]) > face_stroke(semi.faces[0]) * 1.2
+    fb = FontBook({"dialogue": semi, "shout": extra, "sfx": extra}, weights={"dialogue": [semi, extra]})
+    assert fb.chain("dialogue", 1.0) is semi
+    assert fb.chain("dialogue", 2.0) is extra  # 원문 획이 굵으면 굵은 글꼴
+    assert fb.chain("shout", 1.0) is semi  # 잰 굵기가 어조보다 먼저
+    assert fb.chain("shout") is extra and fb.chain("sfx", 2.0) is extra  # 못 쟀거나 효과음이면 역할대로

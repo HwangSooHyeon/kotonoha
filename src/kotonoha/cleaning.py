@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from itertools import pairwise
@@ -445,6 +446,8 @@ SAM_ADD_SAME = 0.9  # 그 속의 이 비율 넘게 말풍선 바탕색일 때만
 SAM_TEXT_COVER = 0.6  # 잡은 모양이 글자 상자의 이 비율은 덮어야 말풍선으로 믿는다
 SAM_LEAK = 0.15  # 잡은 모양의 이 비율 넘게 (조금 넓힌) 말풍선 상자 밖이면 믿지 않는다
 OUTLINE_MAX = 8  # 외곽선 두께는 이 픽셀까지 본다
+OUTLINE_SEEN = 0.3  # 가장자리 첫 겹의 어두운 비율이 이보다 낮으면 잡은 모양이 외곽선 안쪽에서 멈춘 것이다
+BUBBLE_ERASE_V = 2  # 말풍선 안 효과음 지우기 방식의 판 (바뀌면 지난번 지운 결과를 다시 쓰지 않는다, pipeline.clean_key)
 
 
 def _largest(m: np.ndarray) -> np.ndarray:
@@ -502,9 +505,12 @@ def bubble_fill(img: np.ndarray, text_box: Box, bubble_box: Box, segment: Bubble
     for k in range(1, OUTLINE_MAX + 1):
         ring = (dist > k - 1) & (dist <= k)
         ratio.append((ring & dark).sum() / max(1, ring.sum()))
-    t = 1
-    while t < OUTLINE_MAX and ratio[t] >= ratio[0] * 0.5:
-        t += 1
+    if ratio[0] < OUTLINE_SEEN:  # 외곽선이 모양 밖이다: 가장자리의 안티에일리어싱만 남긴다 (글자 획까지 남지 않게)
+        t = 0
+    else:
+        t = 1
+        while t < OUTLINE_MAX and ratio[t] >= ratio[0] * 0.5:
+            t += 1
     keep = (dist <= t + 1) & (diff > SAME_BG)  # 외곽선과 그 안티에일리어싱
     fill = m & ~keep
     if not fill.any():
@@ -514,16 +520,21 @@ def bubble_fill(img: np.ndarray, text_box: Box, bubble_box: Box, segment: Bubble
 
 
 def lazy_sam() -> BubbleMask:
-    """처음 쓸 때 한 번만 SAM을 띄운다. 모델 파일이 없으면 None을 돌려준다 (규칙으로 지운다)."""
+    """처음 쓸 때 한 번만 SAM을 띄운다. 모델 파일이 아직 없으면 None을 돌려준다 (규칙으로 지운다).
+    없다는 것은 기억하지 않는다: 나중에 받으면 그때부터 쓴다."""
     holder: list = []
+    lock = threading.Lock()
 
     def segment(crop: np.ndarray, boxes: list[Box], point: tuple[float, float]) -> list[np.ndarray] | None:
-        if not holder:
-            from . import assets
-            from .vision.models import BubbleSegmenter
+        with lock:
+            if not holder:
+                from . import assets
+                from .vision.models import BubbleSegmenter
 
-            holder.append(None if assets.missing(assets.SAM) else BubbleSegmenter())
-        return holder[0](crop, boxes, point) if holder[0] else None
+                if assets.missing(assets.SAM):
+                    return None
+                holder.append(BubbleSegmenter())
+        return holder[0](crop, boxes, point)
 
     return segment
 

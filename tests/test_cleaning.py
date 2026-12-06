@@ -164,15 +164,23 @@ def test_sfx_in_a_bubble_is_replaced():
     assert treatment_of(sfx, "ko", "ignore", bubble=True) == "ignore"  # 사람이 고른 것이 먼저
 
 
-def _inside(img):
-    """_bubble_page 말풍선 안쪽을 잡은 것처럼 돌려주는 가짜 모델 (외곽선 안쪽 가장자리 포함)."""
+def _ellipse(shape, center=(120, 150), axes=(71, 121)):
     import cv2
+
+    m = np.zeros(shape[:2], np.uint8)
+    cv2.ellipse(m, center, axes, 0, 0, 360, 1, -1)
+    return m > 0
+
+
+def _inside(img, hole=False):
+    """_bubble_page 말풍선 안쪽을 잡은 것처럼 돌려주는 가짜 모델 (외곽선 포함). hole: 글자 자리를 빼고 잡는다."""
 
     def segment(crop, boxes, point):
         assert crop.shape[:2] == img.shape[:2]  # 넓혀 자른 곳이 페이지 전체 (원점 0, 0)
-        m = np.zeros(crop.shape[:2], np.uint8)
-        cv2.ellipse(m, (120, 150), (71, 121), 0, 0, 360, 1, -1)
-        return [m > 0, m > 0]
+        m = _ellipse(crop.shape)
+        if hole:
+            m[98:203, 93:148] = False
+        return [m, m.copy()]
 
     return segment
 
@@ -181,25 +189,80 @@ def test_bubble_fill_paints_the_whole_bubble_and_keeps_the_outline():
     from kotonoha.cleaning import bubble_fill
 
     img = _bubble_page()
+    img[235:245, 110:130] = 100  # 글자 상자에서 먼 말풍선 안의 얼룩: 규칙으로는 지우지 않는다
     bubble = (50, 30, 190, 270)
     seen = []
 
     def segment(crop, boxes, point):
         seen.append((crop.shape, boxes, point))
-        return _inside(img)(crop, boxes, point)
+        return _inside(img, hole=True)(crop, boxes, point)
 
     e = bubble_fill(img, (60, 60, 180, 210), bubble, segment)
     assert e is not None and e.spill is None and e.bg == (255, 255, 255)
     (shape, boxes, point), = seen
     assert shape[:2] == (300, 240)  # 말풍선 상자를 넓혀 잘랐다 (페이지 끝에서 멈춤)
-    assert len(boxes) == 2 and point == (120, 135)
+    assert point == (120, 135)
+    assert boxes[0] == bubble and boxes[1] == pytest.approx((50 - 16.8, 30 - 28.8, 190 + 16.8, 270 + 28.8))
     res = clean(img, [RegionToClean((60, 60, 180, 210), None, bubble)], inpaint=lambda c, m: c, segment=segment)
+    assert len(seen) == 2  # clean()도 모델을 먼저 쓴다
     out = res.image
-    assert (out[100:201, 95:146] == 255).all()  # 속 빈 글자와 그 속 스크린톤
+    assert (out[100:201, 95:146] == 255).all()  # 모델이 뺀 글자 자리(구멍)도: 속 빈 글자와 그 속 스크린톤
     assert (out[66:75, 76:115] == 255).all()  # 외곽선에 붙은 굵은 획 (외곽선 바로 옆 몇 픽셀은 외곽선으로 남는다)
+    assert (out[235:245, 110:130] == 255).all()  # 말풍선 안은 통째로
     assert out[150, 49:53].min() < 60 and out[150, 187:191].min() < 60  # 외곽선은 남는다
     changed = (out != img).any(axis=2)
     assert not (changed & ~res.changed_mask()).any()  # 마스크 밖은 그대로
+
+
+def test_bubble_fill_erases_strokes_by_the_edge_when_the_model_stops_inside_the_outline():
+    img = _bubble_page()
+    img[130:170, 178:182] = 0  # 외곽선 몇 픽셀 안쪽의 세로 획
+
+    def segment(crop, boxes, point):
+        m = _ellipse(crop.shape, axes=(66, 116))  # 외곽선 안쪽 2픽셀에서 멈춘 모양
+        return [m, m.copy()]
+
+    out = clean(img, [RegionToClean((60, 60, 180, 210), None, (50, 30, 190, 270))], inpaint=lambda c, m: c,
+                segment=segment).image
+    assert (out[130:170, 178:182] > 240).all()
+    assert out[150, 187:191].min() < 60  # 외곽선은 남는다
+
+
+def test_bubble_fill_adds_the_tip_the_detector_cut_off_but_not_the_art_beside_it():
+    from kotonoha.cleaning import bubble_fill
+
+    img = _bubble_page()
+    img[45:51, 112:128] = 0  # 감지 상자가 잘라 먹은 말풍선 끝의 글자 획 (プ의 윗획)
+
+    def segment(crop, boxes, point):
+        full = _ellipse(crop.shape, axes=(68, 118))  # 외곽선 안쪽까지
+        cut = full.copy()
+        cut[:60] = False  # 감지 상자대로 잡으면 끝이 잘린다
+        wide = full.copy()
+        wide[140:160, 20:60] = True  # 넓힌 상자로는 말풍선 옆에 붙은 그림(회색 바탕)도 딸려 온다
+        return [cut, wide]
+
+    e = bubble_fill(img, (60, 62, 180, 210), (50, 60, 190, 270), segment)
+    assert e is not None
+    fill = e.fill.full(img.shape[:2])
+    assert fill[45:51, 112:128].all()  # 바탕색인 끝은 더한다
+    assert not fill[140:160, 20:45].any()  # 바탕색이 아닌 그림은 더하지 않는다
+
+
+def test_bubble_fill_takes_the_bubble_color_even_when_text_covers_most_of_the_box():
+    from kotonoha.cleaning import bubble_fill
+
+    img = _bubble_page()
+    img[60:210:5, 60:180] = 0
+    img[61:210:5, 60:180] = 0
+    img[62:210:5, 60:180] = 0  # 글자 상자의 60%가 잉크
+
+    def segment(crop, boxes, point):
+        m = _ellipse(crop.shape)
+        return [m, m.copy()]
+
+    e = bubble_fill(img, (60, 60, 180, 210), (50, 30, 190, 270), segment)
+    assert e is not None and e.bg == (255, 255, 255)
 
 
 @pytest.mark.parametrize("answer", ["none", "leak", "miss"])
@@ -214,8 +277,8 @@ def test_bubble_fill_falls_back_to_rules_when_the_model_is_missing_or_wrong(answ
         m = np.zeros(crop.shape[:2], bool)
         if answer == "leak":  # 말풍선 상자를 크게 넘었다
             m[:, :] = True
-        else:  # 글자를 덮지 않는 작은 조각
-            m[5:20, 5:20] = True
+        else:  # 말풍선 상자 안이지만 글자를 덮지 않는 조각
+            m[35:58, 100:140] = True
         return [m, m]
 
     assert bubble_fill(img, (60, 60, 180, 210), (50, 30, 190, 270), segment) is None
@@ -225,7 +288,41 @@ def test_bubble_fill_falls_back_to_rules_when_the_model_is_missing_or_wrong(answ
     assert (res.image[5:20, 5:20] == 150).all()
 
 
-@pytest.mark.models
+def test_lazy_sam_waits_for_the_model_files(monkeypatch):
+    from kotonoha import assets
+    from kotonoha.cleaning import lazy_sam
+    from kotonoha.vision import models
+
+    class Fake:
+        def __call__(self, crop, boxes, point):
+            return ["mask"]
+
+    have = [False]
+    monkeypatch.setattr(assets, "missing", lambda files: [] if have[0] else list(files))
+    monkeypatch.setattr(models, "BubbleSegmenter", Fake)
+    seg = lazy_sam()
+    crop = np.zeros((10, 10, 3), np.uint8)
+    assert seg(crop, [(0, 0, 5, 5)], (2, 2)) is None  # 아직 없다: 규칙으로
+    have[0] = True  # 나중에 받았다
+    assert seg(crop, [(0, 0, 5, 5)], (2, 2)) == ["mask"]
+
+
+def test_sam_inputs_scale_each_axis_and_normalize_rgb():
+    from kotonoha.vision.models import BubbleSegmenter
+
+    p = BubbleSegmenter.prompt((300, 600, 3), (60, 30, 300, 150), (150, 75))
+    assert p["input_points"].shape == (1, 1, 1, 2) and p["input_boxes"].shape == (1, 1, 4)
+    assert p["input_points"].ravel() == pytest.approx([150 * 1024 / 600, 75 * 1024 / 300])
+    assert p["input_boxes"].ravel() == pytest.approx([60 * 1024 / 600, 30 * 1024 / 300, 300 * 1024 / 600, 512])
+    assert p["input_labels"].tolist() == [[[1]]] and p["input_labels"].dtype == np.int64
+    crop = np.zeros((300, 600, 3), np.uint8)
+    crop[..., 0] = 255  # 빨강 (RGB)
+    x = BubbleSegmenter.pixels(crop)
+    assert x.shape == (1, 3, 1024, 1024) and x.dtype == np.float32
+    assert x[0, :, 0, 0] == pytest.approx([(1 - 0.485) / 0.229, -0.456 / 0.224, -0.406 / 0.225], rel=1e-5)
+
+
+@pytest.mark.sam
 def test_sam_finds_the_bubble():
     from kotonoha.cleaning import bubble_fill, lazy_sam
 
