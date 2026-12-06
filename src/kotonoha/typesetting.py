@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
+import cv2
 import numpy as np
 from fontTools.ttLib import TTCollection, TTFont
 from PIL import Image, ImageDraw, ImageFont
@@ -110,9 +111,20 @@ class FontBook:
     """역할(종류·어조) → 글꼴 체인."""
 
     roles: dict[str, FontChain]
+    # 역할 → 같은 글꼴의 여러 굵기 (원문 획 굵기를 따를 때 고른다). 없으면 roles의 한 굵기만 쓴다.
+    weights: dict[str, list[FontChain]] = field(default_factory=dict)
+    contrast: float = 1.0  # 굵기 대비: 원문 굵기 비를 이만큼 제곱한다 (1이면 원문 그대로, 크면 가는 것은 더 가늘게 굵은 것은 더 굵게)
 
-    def chain(self, role: str) -> FontChain:
-        return self.roles.get(role) or self.roles["dialogue"]
+    def chain(self, role: str, weight: float | None = None) -> FontChain:
+        """weight: 원문 획 굵기 ÷ 보통 대사의 획 굵기. 기본 굵기의 획에 이 값을 곱한 굵기에
+        가장 가까운 것을 고른다 (원문이 가늘면 가늘게, 굵으면 굵게)."""
+        base = self.roles.get(role) or self.roles["dialogue"]
+        family = self.weights.get("dialogue") if role in ("dialogue", "shout") else None
+        if weight is None or not family:
+            return base
+        # 원문 굵기를 잴 수 있으면 어조(외침)가 아니라 잰 굵기를 따른다: AI는 "!!"만 있어도 외침으로 본다
+        want = face_stroke(self.roles["dialogue"].faces[0]) * weight**self.contrast
+        return min(family, key=lambda c: abs(face_stroke(c.faces[0]) - want))
 
     @classmethod
     def korean(cls) -> FontBook:
@@ -120,7 +132,7 @@ class FontBook:
         body = FontChain([FontFace(assets.path(assets.PRETENDARD_SEMIBOLD)), *fb])
         shout = FontChain([FontFace(assets.path(assets.PRETENDARD_EXTRABOLD)), *fb])
         # TODO(M8): 역할별 글꼴 전체 (research/2026-11-28-typesetting-fonts.md): 생각, 속삭임, 기계음, 내레이션, 효과음
-        return cls({"dialogue": body, "shout": shout, "annotation": shout})
+        return cls({"dialogue": body, "shout": shout, "annotation": shout, "sfx": shout})
 
     @classmethod
     def for_target(cls, target: str = "ko", vertical: bool = False) -> FontBook:
@@ -131,20 +143,206 @@ class FontBook:
         fb = system_fallbacks()
         if target == "ja":
             body = FontChain([FontFace(assets.path(assets.GENEI_ANTIQUE_N if vertical else assets.GENEI_ANTIQUE_P)), *fb])
-            return cls({"dialogue": body, "shout": body, "annotation": body})
+            return cls({"dialogue": body, "shout": body, "annotation": body, "sfx": body})
         if target == "en":
             bold = FontChain([FontFace(assets.path(assets.COMIC_NEUE_BOLD)), *fb])
-            return cls({"dialogue": bold, "shout": bold, "annotation": bold})
+            return cls({"dialogue": bold, "shout": bold, "annotation": bold, "sfx": bold})
         raise ValueError(f"no fonts for target {target}")
 
 
+# ---------- 획 굵기 ----------
+STROKE_SAMPLE = "말풍선안의대사를읽는다"
+
+
+def _skeleton(m: np.ndarray) -> np.ndarray:
+    """형태학적 뼈대 (선의 길이를 재려고)."""
+    m = m.astype(np.uint8)
+    out = np.zeros_like(m)
+    k = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
+    while m.any():
+        e = cv2.erode(m, k)
+        out |= m - cv2.dilate(e, k)
+        m = e
+    return out.astype(bool)
+
+
+def stroke_width(gray: np.ndarray, mask: np.ndarray, dark: int = 110) -> float | None:
+    """획 두께: 잉크 양(옅은 가장자리는 옅은 만큼) ÷ 뼈대 길이. gray는 흰 바탕 검은 글자 기준 (0~255)."""
+    ink = (gray < dark) & mask
+    if ink.sum() < 20:
+        return None
+    amount = float(((255 - gray.astype(np.float32)) / 255 * mask).sum())
+    return amount / max(1, int(_skeleton(ink).sum()))
+
+
+@lru_cache(maxsize=64)
+def _face_stroke(path: str, index: int) -> float:
+    size = 120
+    f = _pil_font(path, index, size)
+    im = Image.new("L", (size * (len(STROKE_SAMPLE) + 2), size * 2), 255)
+    ImageDraw.Draw(im).text((size // 2, size // 2), STROKE_SAMPLE, font=f, fill=0)
+    g = np.array(im)
+    return (stroke_width(g, g < 250) or 0.0) / size
+
+
+def face_stroke(face: FontFace) -> float:
+    """글꼴의 획 두께 ÷ 글자 크기."""
+    return _face_stroke(str(face.path), face.index)
+
+
+# ---------- 글자를 넣을 자리 ----------
+class Area:
+    """글자를 넣을 수 있는 자리: (x, y)에서 시작하는 bool 마스크와 기준점(cx, cy).
+
+    말풍선이면 실제 안쪽 모양에서 여백을 뺀 곳이고(bubble_area), 아니면 타원을 그대로 칠한 것이다(as_area).
+    줄·열은 기준점을 지나는 가로·세로 구간 안에만 놓는다. 그래서 말풍선 꼬리나 옆으로 튀어나온 곳으로 새지 않는다."""
+
+    def __init__(self, x: int, y: int, mask: np.ndarray, cx: float, cy: float):
+        self.x, self.y, self.mask = int(x), int(y), mask.astype(bool)
+        h, w = self.mask.shape
+        self.cx, self.cy = float(cx), float(cy)
+        ax = min(max(int(cx - x), 0), w - 1)
+        ay = min(max(int(cy - y), 0), h - 1)
+        self._l, self._r = _runs(self.mask, ax)
+        self._l, self._r = self._l + x, self._r + x
+        t, b = _runs(self.mask.T, ay)
+        self._t, self._b = t + y, b + y
+
+    def hspan(self, y0: float, y1: float) -> tuple[float, float] | None:
+        """가로 띠 [y0, y1)의 모든 행이 기준 열을 지나며 안쪽인 구간 (왼쪽, 오른쪽)."""
+        r0, r1 = int(np.floor(y0)) - self.y, int(np.ceil(y1)) - self.y
+        if r0 < 0 or r1 > len(self._l) or r1 <= r0:
+            return None
+        lo, hi = float(self._l[r0:r1].max()), float(self._r[r0:r1].min())
+        return (lo, hi) if hi > lo else None
+
+    def vspan(self, x0: float, x1: float) -> tuple[float, float] | None:
+        """세로 띠 [x0, x1)의 모든 열이 기준 행을 지나며 안쪽인 구간 (위, 아래)."""
+        c0, c1 = int(np.floor(x0)) - self.x, int(np.ceil(x1)) - self.x
+        if c0 < 0 or c1 > len(self._t) or c1 <= c0:
+            return None
+        lo, hi = float(self._t[c0:c1].max()), float(self._b[c0:c1].min())
+        return (lo, hi) if hi > lo else None
+
+    def vext(self) -> tuple[float, float]:
+        """기준점을 지나는 세로 범위."""
+        return self.vspan(self.cx - 0.5, self.cx + 0.5) or (self.cy, self.cy)
+
+    def hext(self) -> tuple[float, float]:
+        """기준점을 지나는 가로 범위."""
+        return self.hspan(self.cy - 0.5, self.cy + 0.5) or (self.cx, self.cx)
+
+
+def _runs(mask: np.ndarray, col: int) -> tuple[np.ndarray, np.ndarray]:
+    """행마다 col 열을 포함하는 True 구간의 [왼쪽, 오른쪽) 경계. col이 False인 행은 빈 구간(+큰 값, -큰 값)."""
+    left = mask[:, : col + 1][:, ::-1]
+    nl = np.where(left.all(axis=1), left.shape[1], np.argmin(left, axis=1))
+    right = mask[:, col:]
+    nr = np.where(right.all(axis=1), right.shape[1], np.argmin(right, axis=1))
+    lo = (col - nl + 1).astype(float)
+    hi = (col + nr).astype(float)
+    out = ~mask[:, col]
+    lo[out], hi[out] = 1e9, -1e9
+    return lo, hi
+
+
+@lru_cache(maxsize=512)
+def _ellipse_area(cx: float, cy: float, rx: float, ry: float) -> Area:
+    x0, y0 = int(np.floor(cx - rx)), int(np.floor(cy - ry))
+    x1, y1 = int(np.ceil(cx + rx)), int(np.ceil(cy + ry))
+    xs = np.arange(x0, max(x1, x0 + 1)) + 0.5
+    ys = np.arange(y0, max(y1, y0 + 1)) + 0.5
+    m = ((xs[None, :] - cx) / max(rx, 1e-6)) ** 2 + ((ys[:, None] - cy) / max(ry, 1e-6)) ** 2 <= 1
+    return Area(x0, y0, m, cx, cy)
+
+
+def as_area(shape: Area | Ellipse) -> Area:
+    if isinstance(shape, Area):
+        return shape
+    cx, cy, rx, ry = (float(v) for v in shape)
+    return _ellipse_area(cx, cy, rx, ry)
+
+
+BUBBLE_PAD = 0.06  # 말풍선 안쪽 여백 = 안쪽 모양의 짧은 쪽 × 이 값
+BUBBLE_PAD_MIN = 4
+NEAR_FILL = 40  # 말풍선 안쪽 색과 이만큼(채널 최대 차이)까지는 같은 바탕으로 본다
+
+
+def bubble_area(image: np.ndarray, text_box, bubble_box, pad: float = BUBBLE_PAD) -> Area | None:
+    """지운 뒤의 이미지에서 말풍선 안쪽을 찾는다: 원문 글자 자리와 같은 바탕색으로 이어진 영역.
+    외곽선이 끊겨 바깥으로 새거나(상자 테두리에 많이 닿음), 바탕이 고르지 않으면 None (타원으로 대신한다).
+    여백을 빼고, 기준점은 그 무게중심이다 (원문 글자 자리가 한쪽에 치우쳐 있어도 말풍선 가운데에 맞춘다)."""
+    h, w = image.shape[:2]
+    bx0, by0 = max(0, int(bubble_box[0]) - 4), max(0, int(bubble_box[1]) - 4)
+    bx1, by1 = min(w, int(np.ceil(bubble_box[2])) + 4), min(h, int(np.ceil(bubble_box[3])) + 4)
+    if bx1 - bx0 < 8 or by1 - by0 < 8:
+        return None
+    crop = image[by0:by1, bx0:bx1].astype(np.int16)
+    tx0, ty0 = max(0, int(text_box[0]) - bx0), max(0, int(text_box[1]) - by0)
+    tx1, ty1 = min(bx1 - bx0, int(np.ceil(text_box[2])) - bx0), min(by1 - by0, int(np.ceil(text_box[3])) - by0)
+    if tx1 <= tx0 or ty1 <= ty0:
+        return None
+    bg = np.median(crop[ty0:ty1, tx0:tx1].reshape(-1, crop.shape[2]), axis=0)
+    same = (np.abs(crop - bg).max(axis=2) <= NEAR_FILL).astype(np.uint8)
+    n, labels = cv2.connectedComponents(same, connectivity=4)
+    if n < 2:
+        return None
+    hits = np.bincount(labels[ty0:ty1, tx0:tx1].ravel(), minlength=n)
+    hits[0] = 0
+    lab = int(hits.argmax())
+    inside = labels == lab
+    border = np.concatenate([inside[0], inside[-1], inside[:, 0], inside[:, -1]])
+    if border.mean() > 0.25:
+        return None  # 외곽선이 없거나 끊겨서 바깥으로 샌다
+    if inside[ty0:ty1, tx0:tx1].mean() < 0.5:
+        return None  # 지운 자리가 고르지 않다 (스크린톤 위 글자 등)
+    filled = _fill_holes(inside)
+    ys, xs = np.nonzero(filled)
+    short = min(ys.max() - ys.min() + 1, xs.max() - xs.min() + 1)
+    p = max(BUBBLE_PAD_MIN, round(short * pad))
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * p + 1, 2 * p + 1))
+    core = cv2.erode(filled.astype(np.uint8), k) > 0
+    n2, lab2, stats, cents = cv2.connectedComponentsWithStats(core.astype(np.uint8), connectivity=4)
+    if n2 < 2:
+        return None
+    big = 1 + int(stats[1:, cv2.CC_STAT_AREA].argmax())
+    core = lab2 == big  # 꼬리 끝 같은 작은 조각은 버린다
+    cx, cy = cents[big]
+    if not core[int(cy), int(cx)]:
+        dist = cv2.distanceTransform(core.astype(np.uint8), cv2.DIST_L2, 3)
+        cy, cx = np.unravel_index(int(dist.argmax()), dist.shape)
+    return Area(bx0, by0, core, bx0 + float(cx) + 0.5, by0 + float(cy) + 0.5)
+
+
+def _fill_holes(m: np.ndarray) -> np.ndarray:
+    """안쪽의 구멍(지우다 남은 점 등)을 메운다: 바깥에서 닿지 않는 False를 True로."""
+    pad = np.pad(~m, 1, constant_values=True).astype(np.uint8)
+    ff = pad.copy()
+    cv2.floodFill(ff, None, (0, 0), 2)
+    return m | (ff[1:-1, 1:-1] == 1)
+
+
+TARGET_FLOOR = 0.85  # 원문 크기를 따를 때 최소 = 페이지 대사 원문 크기 가운데값 × 이 값
+SOURCE_SIZE_MAX = 0.12  # 원문을 따라 키울 때 최대 = 페이지 짧은 변 × 이 값 (크게 외치는 대사, 효과음)
+
+
+def source_size(glyph: np.ndarray | None, vertical: bool) -> float | None:
+    """원문 글자 크기 추정: 글자 픽셀 마스크를 세로쓰기면 열, 가로쓰기면 행으로 투영해서 생기는 띠의 두께.
+    마스크가 글자보다 두껍게 칠해져 이웃 열 사이가 얕게 이어지므로, 가장 짙은 곳의 30%보다 옅은 곳을 띠 사이로 본다.
+    가장 두꺼운 띠의 절반보다 얇은 띠(후리가나, 문장부호)는 뺀 가운데값."""
+    if glyph is None or not glyph.any():
+        return None
+    dens = glyph.mean(axis=0 if vertical else 1)
+    prof = dens > dens.max() * 0.3
+    edges = np.flatnonzero(np.diff(np.concatenate([[0], prof.astype(np.int8), [0]])))
+    widths = edges[1::2] - edges[::2]
+    if not len(widths):
+        return None
+    main = widths[widths >= widths.max() * 0.5]
+    return float(np.median(main))
+
+
 # ---------- 줄 배분 ----------
-def _half_width(ell: Ellipse, y: float) -> float:
-    _, cy, rx, ry = ell
-    t = 1 - ((y - cy) / ry) ** 2
-    return rx * float(np.sqrt(t)) if t > 0 else 0.0
-
-
 @dataclass
 class Layout:
     size: int
@@ -152,6 +350,7 @@ class Layout:
     top: float
     line_height: float
     counts: list[int] | None = None  # 줄마다 끊는 단위 수 (띄어쓰기 없는 언어)
+    xs: list[float] | None = None  # 줄마다 가운데 x (없으면 자리의 기준점)
 
     def has_orphan(self) -> bool:
         if len(self.lines) < 2:
@@ -226,10 +425,22 @@ def ja_chunks(text: str) -> list[str]:
     return out
 
 
-def layout(words: list[str], chain: FontChain, size: int, ell: Ellipse, join: str = " ") -> Layout | None:
-    """어절 단위로만 끊어서 타원 안에 넣는다. 줄 수마다 DP로 줄 길이를 고르게. 안 되면 None.
-    join: 단위 사이 ("" = 띄어쓰기 없는 언어)."""
-    _, cy, _, ry = ell
+def _band_top(area: Area, total: float) -> float | None:
+    """높이 total인 덩어리의 위쪽: 기준점에 가운데를 맞추되, 기준점을 지나는 세로 범위 안으로. 안 되면 None."""
+    t0, b0 = area.vext()
+    if total > b0 - t0:
+        return None
+    return min(max(area.cy - total / 2, t0), b0 - total)
+
+
+def _spans(area: Area, top: float, lh: float, n: int) -> list[tuple[float, float] | None]:
+    return [area.hspan(top + i * lh, top + (i + 1) * lh) for i in range(n)]
+
+
+def layout(words: list[str], chain: FontChain, size: int, ell: Area | Ellipse, join: str = " ") -> Layout | None:
+    """어절 단위로만 끊어서 자리(말풍선 안쪽 또는 타원) 안에 넣는다. 줄 수마다 DP로 줄 길이를 고르게. 안 되면 None.
+    줄마다 그 높이에서 쓸 수 있는 가로 구간의 가운데에 놓는다. join: 단위 사이 ("" = 띄어쓰기 없는 언어)."""
+    area = as_area(ell)
     space = chain.length(join, size) if join else 0.0
     pre = [0.0]
     for w in words:
@@ -238,11 +449,11 @@ def layout(words: list[str], chain: FontChain, size: int, ell: Ellipse, join: st
     n_words = len(words)
     best: tuple[float, Layout] | None = None
     for n in range(1, n_words + 1):
-        total = n * lh
-        if total > 2 * ry:
+        top = _band_top(area, n * lh)
+        if top is None:
             break
-        top = cy - total / 2
-        avail = [2 * min(_half_width(ell, top + i * lh), _half_width(ell, top + (i + 1) * lh)) for i in range(n)]
+        spans = _spans(area, top, lh, n)
+        avail = [(s[1] - s[0]) if s else 0.0 for s in spans]
         inf = float("inf")
         dp = [[inf] * (n_words + 1) for _ in range(n + 1)]
         cut = [[-1] * (n_words + 1) for _ in range(n + 1)]
@@ -273,7 +484,8 @@ def layout(words: list[str], chain: FontChain, size: int, ell: Ellipse, join: st
             counts.reverse()
             cost = dp[n][n_words]
             if best is None or cost < best[0]:
-                best = (cost, Layout(size, lines, top, lh, None if join else counts))
+                best = (cost, Layout(size, lines, top, lh, None if join else counts,
+                                     [(s[0] + s[1]) / 2 for s in spans]))
     return None if best is None else best[1]
 
 
@@ -284,17 +496,18 @@ def manual_lines(text: str) -> list[str] | None:
     return [ln for ln in (" ".join(x.split()) for x in text.split("\n")) if ln] or None
 
 
-def layout_lines(lines: list[str], chain: FontChain, size: int, ell: Ellipse) -> Layout | None:
-    """정해진 줄을 이 크기로 타원 안에 넣는다. 안 들어가면 None."""
-    _, cy, _, ry = ell
+def layout_lines(lines: list[str], chain: FontChain, size: int, ell: Area | Ellipse) -> Layout | None:
+    """정해진 줄을 이 크기로 자리 안에 넣는다. 안 들어가면 None."""
+    area = as_area(ell)
     lh = size * LINE_HEIGHT
-    if len(lines) * lh > 2 * ry:
+    top = _band_top(area, len(lines) * lh)
+    if top is None:
         return None
-    top = cy - len(lines) * lh / 2
-    for i, line in enumerate(lines):
-        if chain.length(line, size) > 2 * min(_half_width(ell, top + i * lh), _half_width(ell, top + (i + 1) * lh)):
+    spans = _spans(area, top, lh, len(lines))
+    for line, s in zip(lines, spans, strict=True):
+        if s is None or chain.length(line, size) > s[1] - s[0]:
             return None
-    return Layout(size, lines, top, lh)
+    return Layout(size, lines, top, lh, xs=[(s[0] + s[1]) / 2 for s in spans])
 
 
 def at_size(text: str, chain: FontChain, ell: Ellipse, size: int, lang: str = "ko",
@@ -360,7 +573,14 @@ class Placement:
     page_size: bool = True  # 페이지 글자 크기 맞추기에 넣는가 (사람이 정한 크기는 넣지 않는다)
     lang: str = "ko"  # 번역 언어 (끊는 단위)
     units: list[str] | None = None  # 일본어 문절 (번역할 때 AI가 준 경계)
-    vertical: bool = False  # 세로쓰기 (일본어 페이지 만화)
+    vertical: bool = False  # 세로쓰기 (일본어 페이지 만화, 세로로 쓴 효과음)
+    shape: Area | None = None  # 말풍선 안쪽 모양 (없으면 ellipse)
+    target: int | None = None  # 원문 글자 크기를 따른 최대 크기 (없으면 페이지 기본 최대)
+    stroke_ratio: float = 0.09  # 테두리 두께 = 글자 크기 × 이 값
+    weight: float | None = None  # 원문 획 굵기 ÷ 보통 대사의 획 굵기 (FontBook.chain)
+
+    def area(self) -> Area:
+        return self.shape if self.shape is not None else as_area(self.ellipse)
 
 
 @dataclass
@@ -423,44 +643,54 @@ _LOCK = threading.Lock()
 
 def _fit(p: Placement, chain: FontChain, max_size: int, min_size: int):
     if p.vertical:
-        return vfit(p.text, chain, p.ellipse, max_size, min_size, p.units)
-    return fit(p.text, chain, p.ellipse, max_size, min_size, p.lang, p.units)
+        return vfit(p.text, chain, p.area(), max_size, min_size, p.units)
+    return fit(p.text, chain, p.area(), max_size, min_size, p.lang, p.units)
 
 
 def _at(p: Placement, chain: FontChain, size: int):
     if p.vertical:
-        return vat_size(p.text, p.ellipse, size, p.units)
-    return at_size(p.text, chain, p.ellipse, size, p.lang, p.units)
+        return vat_size(p.text, p.area(), size, p.units)
+    return at_size(p.text, chain, p.area(), size, p.lang, p.units)
 
 
 def _forced(p: Placement, chain: FontChain, min_size: int):
     """넘칠 때: 정한 크기(없으면 최소 크기)로 말풍선 밖으로 조금 넘치게."""
     size = p.size or min_size
+    area = p.area()
     if p.vertical:
-        return vforced(p.text, p.ellipse, size, p.units)
+        return vforced(p.text, area, size, p.units)
     join = joiner(p.lang)
-    lines = manual_lines(p.text) or _greedy(tokens(p.text, p.lang, p.units), chain, size, p.ellipse[2] * 2 * 1.15, join)
+    l0, r0 = area.hext()
+    lines = manual_lines(p.text) or _greedy(tokens(p.text, p.lang, p.units), chain, size, (r0 - l0) * 1.15, join)
     lh = size * LINE_HEIGHT
-    return Layout(size, lines, p.ellipse[1] - len(lines) * lh / 2, lh)
+    return Layout(size, lines, area.cy - len(lines) * lh / 2, lh)
 
 
 def _typeset(image: np.ndarray, placements: list[Placement], fonts: FontBook, sizes: tuple[int, int],
              force: bool) -> TypesetResult:
     max_size, min_size = sizes
+    ts = [p.target for p in placements if p.target and p.page_size]
+    floor = round(statistics.median(ts) * TARGET_FLOOR) if ts else min_size
+
+    def cap(p: Placement) -> int:
+        """원문 크기. 단, 페이지 대사 가운데값의 일정 비율보다 작게 잡지 않는다 ("!!"처럼 짧은 원문은 가늘게 재진다)."""
+        return max(min_size, p.target, floor if p.page_size else min_size) if p.target else max_size
+
     fits = {}
     for p in placements:
-        chain = fonts.chain(p.role)
-        fits[p.region_id] = _at(p, chain, p.size) if p.size else _fit(p, chain, max_size, min_size)
-    maxes = [f.size for p in placements if (f := fits[p.region_id]) and p.page_size]
+        chain = fonts.chain(p.role, p.weight)
+        fits[p.region_id] = _at(p, chain, p.size) if p.size else _fit(p, chain, cap(p), min_size)
+    # 원문 크기를 아는 대사는 그 크기(들어가지 않으면 들어가는 만큼)로 그린다: 원작이 이미 크기를 맞춰 두었다.
+    # 모르는 대사만 페이지 가운데값에 맞춘다.
+    maxes = [f.size for p in placements if (f := fits[p.region_id]) and p.page_size and not p.target]
     page_size = int(statistics.median(maxes)) if maxes else max_size
 
-    out = Image.fromarray(image.copy())
-    draw = ImageDraw.Draw(out)
+    out = image.copy()
     res = TypesetResult(np.empty(0))
     for p in placements:
-        chain = fonts.chain(p.role)
+        chain = fonts.chain(p.role, p.weight)
         own = fits[p.region_id]
-        if p.size:
+        if p.size or p.target or not p.page_size:
             lay = own
         else:
             lay = _fit(p, chain, min(page_size, own.size), min_size) if own else None
@@ -471,29 +701,58 @@ def _typeset(image: np.ndarray, placements: list[Placement], fonts: FontBook, si
                 continue
             lay = _forced(p, chain, min_size)
         stroke = p.stroke if p.stroke is not None else ((255, 255, 255) if overflow else None)
+        mask = Image.new("L", (out.shape[1], out.shape[0]), 0)
+        draw = ImageDraw.Draw(mask)
         if isinstance(lay, VLayout):
-            bbox = _vdraw(out, draw, p, chain, lay, stroke)
+            box = _vdraw(mask, draw, chain, lay)
             lines = ["".join(c) for c in lay.cols]
         else:
-            bbox = _draw(draw, p, chain, lay, stroke)
+            box = _draw(draw, p, chain, lay)
             lines = lay.lines
+        sw = max(2, round(lay.size * p.stroke_ratio)) if stroke else 0
+        bbox = _composite(out, np.asarray(mask), box, p.ink, stroke, sw)
         res.placed.append(Placed(p.region_id, lay.size, lines, bbox, overflow))
-    res.image = np.array(out)
+    res.image = out
     return res
 
 
-def _draw(draw: ImageDraw.ImageDraw, p: Placement, chain: FontChain, lay: Layout, stroke: Color | None):
+def _composite(out: np.ndarray, mask: np.ndarray, box, ink: Color, stroke: Color | None, sw: int):
+    """글자 모양(mask, 0~255)을 out에 칠한다: 테두리가 있으면 먼저 글자 모양을 sw만큼 둥글게 넓혀 테두리색으로,
+    그 위에 잉크색. 테두리를 글꼴 렌더러에 맡기지 않는다 (Pillow 테두리는 일부 글꼴(Black Han Sans)에서 한쪽으로
+    밀려 글자에 가려진다). 반환: 칠한 상자 (테두리 포함)."""
+    h, w = mask.shape
+    x0, y0 = max(0, int(np.floor(box[0])) - sw - 1), max(0, int(np.floor(box[1])) - sw - 1)
+    x1, y1 = min(w, int(np.ceil(box[2])) + sw + 1), min(h, int(np.ceil(box[3])) + sw + 1)
+    if x1 <= x0 or y1 <= y0:
+        return (x0, y0, x0, y0)
+    a = mask[y0:y1, x0:x1].astype(np.float32) / 255
+    region = out[y0:y1, x0:x1].astype(np.float32)
+    if stroke is not None and sw > 0:
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * sw + 1, 2 * sw + 1))
+        sa = cv2.dilate(a, k)[..., None]
+        region = region * (1 - sa) + np.array(stroke, np.float32) * sa
+    else:
+        sa = a[..., None]
+    region = region * (1 - a[..., None]) + np.array(ink, np.float32) * a[..., None]
+    out[y0:y1, x0:x1] = np.clip(region + 0.5, 0, 255).astype(np.uint8)
+    ys, xs = np.nonzero(sa[..., 0] > 0)
+    if not len(ys):
+        return (x0, y0, x0, y0)
+    return (x0 + int(xs.min()), y0 + int(ys.min()), x0 + int(xs.max()) + 1, y0 + int(ys.max()) + 1)
+
+
+def _draw(draw: ImageDraw.ImageDraw, p: Placement, chain: FontChain, lay: Layout):
+    """글자 모양만 mask에 그린다 (색과 테두리는 _composite). 반환: 글자 상자."""
     size = lay.size
-    sw = max(2, round(size * 0.09)) if stroke else 0
     x0 = y0 = 10**9
     x1 = y1 = -(10**9)
     for i, line in enumerate(lay.lines):
         y = lay.top + i * lay.line_height + (lay.line_height - size) / 2
-        x = p.ellipse[0] - chain.length(line, size) / 2
+        x = (lay.xs[i] if lay.xs else p.area().cx) - chain.length(line, size) / 2
         for face, run in chain.runs(line):
             f = face.at(size)
-            draw.text((x, y), run, font=f, fill=p.ink, stroke_width=sw, stroke_fill=stroke or p.ink)
-            bx = draw.textbbox((x, y), run, font=f, stroke_width=sw)
+            draw.text((x, y), run, font=f, fill=255)
+            bx = draw.textbbox((x, y), run, font=f)
             x0, y0, x1, y1 = min(x0, bx[0]), min(y0, bx[1]), max(x1, bx[2]), max(y1, bx[3])
             x += f.getlength(run)
     return (int(x0), int(y0), int(np.ceil(x1)), int(np.ceil(y1)))
@@ -552,18 +811,13 @@ def phrases_of(text: str, units: list[str] | None) -> list[list[str]]:
     return out
 
 
-def _half_height(ell: Ellipse, x: float) -> float:
-    cx, _, rx, ry = ell
-    t = 1 - ((x - cx) / rx) ** 2
-    return ry * float(np.sqrt(t)) if t > 0 else 0.0
-
-
 @dataclass
 class VLayout:
     size: int
     cols: list[list[str]]  # 오른쪽 열부터
     xs: list[float]  # 열 가운데 x
     top: float
+    tops: list[float] | None = None  # 열마다 위쪽 (없으면 top)
 
 
 def _pack_balanced(phrases: list[list[str]], caps: list[int]) -> list[list[str]] | None:
@@ -613,23 +867,54 @@ def _pack_split(phrases: list[list[str]], caps: list[int]) -> list[list[str]] | 
     return cols if i >= len(cells) else None
 
 
-def _columns(n: int, size: int, ell: Ellipse) -> tuple[list[float], list[float]]:
-    cx = ell[0]
+def _col_xs(n: int, size: int, area: Area, bound: bool = True) -> list[float] | None:
+    """n열의 가운데 x (오른쪽 열부터). 열 덩어리를 기준점에 가운데 맞추되 기준점을 지나는 가로 범위 안으로.
+    bound=False면 넘쳐도 기준점에 가운데 맞춘다."""
     pitch = size * COL_PITCH
-    xs = [cx + (n - 1) / 2 * pitch - i * pitch for i in range(n)]
-    heights = [2 * min(_half_height(ell, x - size / 2), _half_height(ell, x + size / 2)) for x in xs]
-    return xs, heights
+    width = n * pitch - (COL_PITCH - 1) * size
+    l0, r0 = area.hext()
+    if bound and width > r0 - l0:
+        return None
+    right = area.cx + width / 2
+    if bound:
+        right = min(max(right, l0 + width), r0)
+    return [right - size / 2 - i * pitch for i in range(n)]
 
 
-def vlayout(phrases: list[list[str]], size: int, ell: Ellipse, split: bool = False,
+def _columns(n: int, size: int, area: Area) -> tuple[list[float], list[tuple[float, float] | None]] | None:
+    xs = _col_xs(n, size, area)
+    if xs is None:
+        return None
+    return xs, [area.vspan(x - size / 2, x + size / 2) for x in xs]
+
+
+def _col_tops(cols: list[list[str]], spans, size: int, area: Area) -> list[float] | None:
+    """열마다 위쪽: 가장 긴 열을 기준점에 세로 가운데 맞춘 높이에서 시작하되 그 열의 세로 구간 안으로."""
+    common = area.cy - max(len(c) for c in cols) * size / 2
+    tops = []
+    for c, sp in zip(cols, spans, strict=True):
+        if sp is None:
+            return None
+        t = min(max(common, sp[0]), sp[1] - len(c) * size)
+        if t < sp[0] - 0.5:
+            return None
+        tops.append(t)
+    return tops
+
+
+def vlayout(phrases: list[list[str]], size: int, ell: Area | Ellipse, split: bool = False,
             max_fill: float = 1.0) -> VLayout | None:
     """열 수를 모두 시험해서 가장 꽉 찬 열의 채움이 가장 낮은 배치를 고른다 (열이 늘면 작은 벌점)."""
-    cy, rx = ell[1], ell[2]
+    area = as_area(ell)
     best: tuple[float, VLayout] | None = None
     for n in range(1, 40):
-        if n * size * COL_PITCH - (COL_PITCH - 1) * size > 2 * rx:
+        got = _columns(n, size, area)
+        if got is None:
             break
-        xs, heights = _columns(n, size, ell)
+        xs, spans = got
+        if any(sp is None for sp in spans):
+            continue
+        heights = [sp[1] - sp[0] for sp in spans]
         caps = [int(h // size) for h in heights]
         if min(caps) < 1:
             continue
@@ -639,23 +924,29 @@ def vlayout(phrases: list[list[str]], size: int, ell: Ellipse, split: bool = Fal
         fill = max(len(c) * size / h for c, h in zip(cols, heights, strict=True))
         if fill > max_fill:
             continue
+        tops = _col_tops(cols, spans, size, area)
+        if tops is None:
+            continue
         cost = fill + 0.08 * n
         if best is None or cost < best[0]:
-            best = (cost, VLayout(size, cols, xs, cy - max(len(c) for c in cols) * size / 2))
+            best = (cost, VLayout(size, cols, xs, min(tops), tops))
     return None if best is None else best[1]
 
 
-def _manual_cols(lines: list[str], size: int, ell: Ellipse) -> VLayout | None:
+def _manual_cols(lines: list[str], size: int, ell: Area | Ellipse) -> VLayout | None:
+    area = as_area(ell)
     cols = [cells_of(ln) for ln in lines]
-    xs, heights = _columns(len(cols), size, ell)
-    if len(cols) * size * COL_PITCH - (COL_PITCH - 1) * size > 2 * ell[2]:
+    got = _columns(len(cols), size, area)
+    if got is None:
         return None
-    if any(len(c) * size > h for c, h in zip(cols, heights, strict=True)):
+    xs, spans = got
+    if any(sp is None or len(c) * size > sp[1] - sp[0] for c, sp in zip(cols, spans, strict=True)):
         return None
-    return VLayout(size, cols, xs, ell[1] - max(len(c) for c in cols) * size / 2)
+    tops = _col_tops(cols, spans, size, area)
+    return None if tops is None else VLayout(size, cols, xs, min(tops), tops)
 
 
-def vat_size(text: str, ell: Ellipse, size: int, units: list[str] | None = None) -> VLayout | None:
+def vat_size(text: str, ell: Area | Ellipse, size: int, units: list[str] | None = None) -> VLayout | None:
     if lines := manual_lines(text):
         return _manual_cols(lines, size, ell)
     phrases = phrases_of(text, units)
@@ -664,7 +955,7 @@ def vat_size(text: str, ell: Ellipse, size: int, units: list[str] | None = None)
     return vlayout(phrases, size, ell) or vlayout(phrases, size, ell, split=True)
 
 
-def vfit(text: str, chain: FontChain, ell: Ellipse, max_size: int, min_size: int,
+def vfit(text: str, chain: FontChain, ell: Area | Ellipse, max_size: int, min_size: int,
          units: list[str] | None = None) -> VLayout | None:
     """들어가는 가장 큰 크기. 먼저 문절을 끊지 않고 위아래 여백을 두는 배치 → 여백 완화 → 문절을 쪼갬 순서로 찾는다."""
     if max_size < min_size:
@@ -692,47 +983,47 @@ def vfit(text: str, chain: FontChain, ell: Ellipse, max_size: int, min_size: int
     return None
 
 
-def vforced(text: str, ell: Ellipse, size: int, units: list[str] | None = None) -> VLayout:
-    """넘칠 때: 열 길이를 타원 높이로 두고 필요한 만큼 열을 늘린다 (타원 밖으로 조금 넘친다)."""
+def vforced(text: str, ell: Area | Ellipse, size: int, units: list[str] | None = None) -> VLayout:
+    """넘칠 때: 열 길이를 기준점의 세로 범위로 두고 필요한 만큼 열을 늘린다 (자리 밖으로 조금 넘친다)."""
+    area = as_area(ell)
     cells = [c for ph in phrases_of(text, units) for c in ph] or [" "]
-    cap = max(1, int(2 * ell[3] // size))
+    t0, b0 = area.vext()
+    cap = max(1, int((b0 - t0) // size))
     cols = _pack_split([[c] for c in cells], [cap] * len(cells)) or [cells]
-    xs, _ = _columns(len(cols), size, ell)
-    return VLayout(size, cols, xs, ell[1] - max(len(c) for c in cols) * size / 2)
+    xs = _col_xs(len(cols), size, area, bound=False)
+    return VLayout(size, cols, xs, area.cy - max(len(c) for c in cols) * size / 2)
 
 
-def _vdraw(img: Image.Image, draw: ImageDraw.ImageDraw, p: Placement, chain: FontChain, lay: VLayout,
-           stroke: Color | None):
+def _vdraw(img: Image.Image, draw: ImageDraw.ImageDraw, chain: FontChain, lay: VLayout):
+    """세로쓰기 글자 모양만 mask(L)에 그린다. 반환: 글자 상자."""
     size = lay.size
-    sw = max(2, round(size * 0.09)) if stroke else 0
     x0 = y0 = 10**9
     x1 = y1 = -(10**9)
-    for x, col in zip(lay.xs, lay.cols, strict=True):
+    tops = lay.tops or [lay.top] * len(lay.cols)
+    for x, col, top in zip(lay.xs, lay.cols, tops, strict=True):
         for k, cell in enumerate(col):
-            cy = lay.top + k * size + size / 2
-            box = _vcell(img, draw, cell, x, cy, size, chain, p.ink, stroke, sw)
+            cy = top + k * size + size / 2
+            box = _vcell(img, draw, cell, x, cy, size, chain)
             x0, y0, x1, y1 = min(x0, box[0]), min(y0, box[1]), max(x1, box[2]), max(y1, box[3])
     return (int(x0), int(y0), int(np.ceil(x1)), int(np.ceil(y1)))
 
 
-def _vcell(img, draw, cell: str, x: float, y: float, size: int, chain: FontChain, ink: Color, stroke: Color | None,
-           sw: int) -> tuple[float, float, float, float]:
-    """칸 하나를 (x, y) 가운데에 그린다. 반환: 그린 상자."""
-    fill, sf = ink, stroke or ink
+def _vcell(img: Image.Image, draw, cell: str, x: float, y: float, size: int, chain: FontChain
+           ) -> tuple[float, float, float, float]:
+    """칸 하나의 글자 모양을 (x, y) 가운데에 그린다. 반환: 그린 상자."""
     if _tcy(cell):  # 縦中横
         f = chain.face_for(cell[0]).at(max(6, int(size * (0.7 if len(cell) == 2 else 0.9))))
-        draw.text((x, y), cell, font=f, fill=fill, anchor="mm", stroke_width=sw, stroke_fill=sf)
-        return draw.textbbox((x, y), cell, font=f, anchor="mm", stroke_width=sw)
+        draw.text((x, y), cell, font=f, fill=255, anchor="mm")
+        return draw.textbbox((x, y), cell, font=f, anchor="mm")
     if cell in ROTATE:
         f = chain.face_for(cell).at(size)
-        tile = Image.new("RGBA", (size * 2, size * 2), (0, 0, 0, 0))
-        ImageDraw.Draw(tile).text((size, size), cell, font=f, fill=(*fill, 255), anchor="mm", stroke_width=sw,
-                                  stroke_fill=(*sf, 255))
+        tile = Image.new("L", (size * 2, size * 2), 0)
+        ImageDraw.Draw(tile).text((size, size), cell, font=f, fill=255, anchor="mm")
         tile = tile.rotate(-90)
-        img.paste(tile, (int(x - size), int(y - size)), tile)
-        return (x - size / 2 - sw, y - size / 2 - sw, x + size / 2 + sw, y + size / 2 + sw)
+        img.paste(255, (int(x - size), int(y - size)), tile)
+        return (x - size / 2, y - size / 2, x + size / 2, y + size / 2)
     ch = VERT_FORMS.get(cell, cell)
     f = chain.face_for(ch).at(size)
     dx, dy = (size * 0.1, -size * 0.1) if cell in JA_SMALL else (0.0, 0.0)
-    draw.text((x + dx, y + dy), ch, font=f, fill=fill, anchor="mm", stroke_width=sw, stroke_fill=sf)
-    return draw.textbbox((x + dx, y + dy), ch, font=f, anchor="mm", stroke_width=sw)
+    draw.text((x + dx, y + dy), ch, font=f, fill=255, anchor="mm")
+    return draw.textbbox((x + dx, y + dy), ch, font=f, anchor="mm")

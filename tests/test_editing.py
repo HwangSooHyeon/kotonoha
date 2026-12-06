@@ -137,16 +137,18 @@ def test_editing_the_text_redraws_without_ai_or_cleaning_again(done, monkeypatch
 def test_layout_edits_size_box_and_reset(done):
     lib, job, _ = done
     c1 = page(lib, job, 0)
+    auto = line(lib, job, c1, 1).font_size
+    fixed = 30 if auto != 30 else 26
     w, _, _ = editor(lib)
-    E.edit_region(lib, job.id, c1.id, 1, {"size": 30, "box": [100, 60, 500, 340]})
+    E.edit_region(lib, job.id, c1.id, 1, {"size": fixed, "box": [100, 60, 500, 340]})
     w.drain(job.id)
     t = line(lib, job, c1, 1)
-    assert t.font_size == 30 and t.edit["size"] == 30 and t.edit["box"] == [100.0, 60.0, 500.0, 340.0]
+    assert t.font_size == fixed and t.edit["size"] == fixed and t.edit["box"] == [100.0, 60.0, 500.0, 340.0]
     assert inside(t.text_bbox, (100, 60, 500, 340))
     E.edit_region(lib, job.id, c1.id, 1, {"reset_layout": True})
     w.drain(job.id)
     t = line(lib, job, c1, 1)
-    assert "size" not in t.edit and "box" not in t.edit and t.font_size != 30
+    assert "size" not in t.edit and "box" not in t.edit and t.font_size == auto
 
 
 def test_ignore_puts_the_original_back_and_auto_brings_the_translation_back(done, tmp_path):

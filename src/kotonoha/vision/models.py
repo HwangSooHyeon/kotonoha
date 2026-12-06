@@ -4,6 +4,7 @@
 - Baberu: 일본어 인식 (Apache-2.0). 디코드 루프는 공식 onnx_infer.py를 옮겼다.
 - GlyphSegmenter: comic-text-mask (MIT, UNet/ResNet-18). 텍스트 영역 crop → 픽셀별 글자 확률
 - KoreanOCR: PaddleOCR PP-OCRv5 (Apache-2.0). 줄 감지(DB) + 한국어 인식(CTC) (0단계 검증 5)
+- BubbleSegmenter: SAM 2.1 hiera-small int8 (Apache-2.0). 상자·점으로 가리킨 물체(말풍선)의 모양
 """
 
 from __future__ import annotations
@@ -119,6 +120,37 @@ class GlyphSegmenter:
         prob = self.s.run(None, {"image": canvas.transpose(2, 0, 1)[None]})[0][0, 0]
         m = (prob[:rh, :rw] > 0.5).astype(np.uint8)
         return cv2.resize(m, (cw, ch), interpolation=cv2.INTER_NEAREST).astype(bool)
+
+
+class BubbleSegmenter:
+    """SAM 2.1 (onnx-community 변환). 이미지를 한 번 읽고(인코더), 상자마다 그 안의 물체 모양을 낸다(디코더)."""
+
+    SIZE = 1024
+    MEAN = np.array([0.485, 0.456, 0.406], np.float32)
+    STD = np.array([0.229, 0.224, 0.225], np.float32)
+
+    def __init__(self):
+        self.enc = _session(assets.SAM_ENCODER)  # .onnx_data는 같은 폴더에서 onnxruntime이 읽는다
+        self.dec = _session(assets.SAM_DECODER)
+
+    def __call__(self, crop: np.ndarray, boxes: list[Box], point: tuple[float, float]) -> list[np.ndarray]:
+        """crop: RGB uint8. boxes·point: crop 좌표 (point는 물체 안의 한 점). 반환: 상자마다 crop 크기의 bool 마스크."""
+        h, w = crop.shape[:2]
+        x = cv2.resize(crop, (self.SIZE, self.SIZE)).astype(np.float32) / 255  # 비율을 지키지 않고 정사각형으로
+        x = ((x - self.MEAN) / self.STD).transpose(2, 0, 1)[None].astype(np.float32)
+        emb = self.enc.run(None, {"pixel_values": x})
+        sx, sy = self.SIZE / w, self.SIZE / h
+        out = []
+        for b in boxes:
+            iou, masks, _ = self.dec.run(None, {
+                "input_points": np.array([[[[point[0] * sx, point[1] * sy]]]], np.float32),
+                "input_labels": np.array([[[1]]], np.int64),
+                "input_boxes": np.array([[[b[0] * sx, b[1] * sy, b[2] * sx, b[3] * sy]]], np.float32),
+                "image_embeddings.0": emb[0], "image_embeddings.1": emb[1], "image_embeddings.2": emb[2],
+            })
+            best = masks[0, 0, int(iou[0, 0].argmax())]  # 후보 셋 가운데 점수가 가장 높은 것
+            out.append(cv2.resize(best, (w, h)) > 0)
+        return out
 
 
 class KoreanOCR:

@@ -73,6 +73,27 @@ LAMA = _hf(
     "models/lama/lama-manga-dynamic.onnx",
     "de31ffa5ba26916b8ea35319f6c12151ff9654d4261bccf0583a69bb095315f9", 206291843, "Apache-2.0",
 )
+# 말풍선 안 효과음을 지울 때 말풍선 모양을 잡는다: SAM 2.1 hiera-small (int8, Meta, Apache-2.0).
+# 그래프(.onnx)와 가중치(.onnx_data)가 나뉘어 있고, 그래프가 가중치 파일을 이 이름으로 찾으므로 같은 폴더에 둔다.
+# 무료로 쓸 수 있는 SAM 계열 12가지를 견준 결과 (research/2026-12-07-bubble-segmentation.md)
+_SAM = ("onnx-community/sam2.1-hiera-small-ONNX", "e0218acf80c8609ba2c7e53ef9666927653193fa")
+SAM_ENCODER = _hf(
+    *_SAM, "onnx/vision_encoder_int8.onnx", "models/sam2/vision_encoder_int8.onnx",
+    "7100280540d274d3b05551b452f8ee09254fcd98e0ec10f0696bf704a147291b", 577249, "Apache-2.0",
+)
+SAM_ENCODER_DATA = _hf(
+    *_SAM, "onnx/vision_encoder_int8.onnx_data", "models/sam2/vision_encoder_int8.onnx_data",
+    "95f8bf65fb498976bd76e7dc2fd3c7fc0dd1bd2dd38b939fbad2621666cb0967", 59730848, "Apache-2.0",
+)
+SAM_DECODER = _hf(
+    *_SAM, "onnx/prompt_encoder_mask_decoder_int8.onnx", "models/sam2/prompt_encoder_mask_decoder_int8.onnx",
+    "f627de5d0067bb0cecd4dedc47e3a402e0d746f9f46edd9169cd7bf3d5d0b638", 289885, "Apache-2.0",
+)
+SAM_DECODER_DATA = _hf(
+    *_SAM, "onnx/prompt_encoder_mask_decoder_int8.onnx_data", "models/sam2/prompt_encoder_mask_decoder_int8.onnx_data",
+    "95ffcc679712b94e038428fc7d4875bcfd9e42b068bd833f166db3526dfcb07c", 8662016, "Apache-2.0",
+)
+SAM = [SAM_ENCODER, SAM_ENCODER_DATA, SAM_DECODER, SAM_DECODER_DATA]
 _PRETENDARD = "https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/public/static"
 PRETENDARD_SEMIBOLD = Asset(
     "fonts/Pretendard-SemiBold.otf", f"{_PRETENDARD}/Pretendard-SemiBold.otf",
@@ -120,8 +141,8 @@ COMIC_NEUE_BOLD = Asset(
 )
 
 # 원문 언어 → 그 파이프라인에 필요한 파일
-FOR_JA = [DETECTOR, BABERU_VISION, BABERU_PREFILL, BABERU_STEP, BABERU_VOCAB, TEXT_MASK, LAMA]
-FOR_KO = [DETECTOR, PPOCR_DET, PPOCR_KO_REC, PPOCR_KO_DICT, TEXT_MASK, LAMA]
+FOR_JA = [DETECTOR, BABERU_VISION, BABERU_PREFILL, BABERU_STEP, BABERU_VOCAB, TEXT_MASK, LAMA, *SAM]
+FOR_KO = [DETECTOR, PPOCR_DET, PPOCR_KO_REC, PPOCR_KO_DICT, TEXT_MASK, LAMA, *SAM]
 SOURCE = {"ja": FOR_JA, "ko": FOR_KO}
 # 번역 언어 → 식자에 필요한 글꼴
 FOR_KO_TYPESETTING = [PRETENDARD_SEMIBOLD, PRETENDARD_EXTRABOLD]
@@ -131,7 +152,7 @@ TYPESETTING = {"ko": FOR_KO_TYPESETTING, "ja": FOR_JA_TYPESETTING, "en": FOR_EN_
 ALL = list(dict.fromkeys(FOR_JA + FOR_KO + FOR_KO_TYPESETTING + FOR_JA_TYPESETTING + FOR_EN_TYPESETTING))
 
 
-BASE = [DETECTOR, TEXT_MASK, LAMA]  # 원문 언어와 상관없이 쓰는 것
+BASE = [DETECTOR, TEXT_MASK, LAMA, *SAM]  # 원문 언어와 상관없이 쓰는 것
 # 묶음: 받기·지우기 단위. 화면에는 이 순서로 보인다
 PACKS: dict[str, list[Asset]] = {
     "base": BASE,

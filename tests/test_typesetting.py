@@ -2,16 +2,19 @@
 
 import numpy as np
 import pytest
+from PIL import Image
 
 from kotonoha.typesetting import (
     NO_LINE_START,
     ORPHAN_SHRINK,
     FontBook,
     Placement,
-    _half_width,
     anchor_ellipse,
+    as_area,
+    bubble_area,
     fit,
     layout,
+    source_size,
     tokens,
     typeset,
 )
@@ -46,7 +49,8 @@ def test_lines_break_only_between_words_and_fit_the_bubble(book, text, ell):
     for i, line in enumerate(lay.lines):
         assert line[0] not in NO_LINE_START or i == 0
         y0, y1 = lay.top + i * lay.line_height, lay.top + (i + 1) * lay.line_height
-        assert chain.length(line, lay.size) <= 2 * min(_half_width(ell, y0), _half_width(ell, y1)) + 1e-6
+        lo, hi = as_area(ell).hspan(y0, y1)
+        assert chain.length(line, lay.size) <= hi - lo + 1e-6
 
 
 def test_punctuation_only_words_stick_to_the_previous_word():
@@ -136,3 +140,94 @@ def test_fixed_size_is_drawn_as_is_and_left_out_of_the_page_size(book):
     # 지난번 크기로 그대로 그리는 대사(page_size=True)는 새 대사의 크기 기준에 들어간다
     res = typeset(img, [Placement(1, "응", ell, size=30), Placement(2, "응", ell)], book, (60, 10))
     assert {p.region_id: p.size for p in res.placed} == {1: 30, 2: 45}
+
+
+# ---------- 말풍선 안쪽 모양, 원문 크기 ----------
+def _bubble_page(text_box_offset: int = 0):
+    """흰 타원 말풍선 + 아래로 뻗은 꼬리 (지운 뒤처럼 글자는 없다)."""
+    from PIL import ImageDraw as D
+
+    im = Image.new("RGB", (600, 600), (120, 120, 120))
+    d = D.Draw(im)
+    d.ellipse((100, 100, 500, 400), fill="white", outline="black", width=4)
+    d.polygon([(280, 390), (320, 390), (300, 520)], fill="white")
+    return np.array(im)
+
+
+def test_bubble_area_is_the_white_interior_with_padding_and_centered():
+    img = _bubble_page()
+    # 원문 글자 자리가 오른쪽으로 치우쳐 있어도 기준점은 말풍선 가운데
+    a = bubble_area(img, (330, 200, 420, 300), (96, 96, 504, 524))
+    assert a is not None
+    assert abs(a.cx - 300) < 6 and abs(a.cy - 250) < 8
+    lo, hi = a.hext()
+    assert 100 + 10 < lo and hi < 500 - 10  # 외곽선 안쪽으로 여백
+    assert a.vext()[1] < 400  # 꼬리로 내려가지 않는다
+
+
+def test_bubble_area_gives_up_when_the_outline_is_open():
+    img = np.full((300, 300, 3), 255, np.uint8)  # 외곽선이 없는 흰 바탕
+    assert bubble_area(img, (120, 120, 180, 180), (100, 100, 200, 200)) is None
+
+
+def test_text_in_a_bubble_area_stays_inside_and_centered(book):
+    img = _bubble_page()
+    a = bubble_area(img, (330, 200, 420, 300), (96, 96, 504, 524))
+    res = typeset(img, [Placement(1, SENTENCES[1], (375, 250, 45, 50), shape=a)], book, (60, 10))
+    (p,) = res.placed
+    x0, y0, x1, y1 = p.bbox
+    assert not p.overflow and abs((x0 + x1) / 2 - 300) < 15 and abs((y0 + y1) / 2 - 250) < 15
+    inside = np.zeros(img.shape[:2], bool)
+    inside[a.y : a.y + a.mask.shape[0], a.x : a.x + a.mask.shape[1]] = a.mask
+    drawn = (res.image != img).any(axis=2)
+    assert (drawn & ~inside).sum() < drawn.sum() * 0.02  # 안티에일리어싱 정도만
+
+
+def test_source_size_is_the_column_width_of_vertical_text():
+    g = np.zeros((300, 200), bool)
+    for x in (20, 80, 140):  # 40px 열 세 개, 사이 20px
+        g[10:290, x : x + 40] = True
+    g[10:290, 62:64] = True  # 열 사이에 걸친 얇은 줄 (두껍게 칠한 마스크)
+    assert source_size(g, vertical=True) == pytest.approx(40, abs=1)
+    assert source_size(np.zeros((10, 10), bool), vertical=True) is None
+
+
+def test_regions_follow_their_source_size_with_a_page_floor(book):
+    img = np.full((1200, 1200, 3), 255, np.uint8)
+    places = [
+        Placement(1, "응", (300, 300, 200, 160), target=30),
+        Placement(2, "응", (800, 300, 200, 160), target=32),
+        Placement(3, "젠장!!", (300, 800, 250, 200), target=90),  # 크게 외치는 대사
+        Placement(4, "!!", (800, 800, 200, 160), target=8),  # 짧아서 가늘게 재진 원문
+    ]
+    size = {p.region_id: p.size for p in typeset(img, places, book, sizes=(40, 10)).placed}
+    assert size[1] == 30 and size[2] == 32 and size[3] == 90
+    assert size[4] >= 0.85 * 31 - 1
+
+
+def test_sfx_is_written_over_the_original_in_its_direction():
+    from types import SimpleNamespace
+
+    from kotonoha.pipeline import RegionStyle, sfx_placement
+    from kotonoha.vision import DetectedRegion
+
+    tall = DetectedRegion((100, 100, 160, 400), "text_free", 1.0, None, "プルルル", None)
+    p = sfx_placement(1, SimpleNamespace(translation="따르르릉"), tall, RegionStyle(), "ko", (1000, 1000), 9)
+    assert p.vertical and p.ellipse[:2] == (130, 250) and p.target >= 42 and p.stroke == (255, 255, 255)
+    wide = DetectedRegion((100, 100, 400, 160), "text_free", 1.0, None, "ドン", None)
+    assert not sfx_placement(2, SimpleNamespace(translation="쾅"), wide, RegionStyle(), "ko", (1000, 1000), 9).vertical
+
+
+def test_outline_surrounds_the_glyphs_on_every_side(book):
+    # 테두리는 글자 모양을 넓혀 직접 그린다: 어느 글꼴이든 사방으로 고르게 (Pillow 테두리는 글꼴에 따라 한쪽으로 밀린다)
+    img = np.full((200, 300, 3), 60, np.uint8)
+    res = typeset(img, [Placement(1, "아", (150, 100, 80, 80), (0, 0, 0), (255, 255, 255), "sfx", 80, page_size=False,
+                                  stroke_ratio=0.15)], book, (80, 10), force=True)
+    ink = (res.image == 0).all(axis=2)
+    white = (res.image == 255).all(axis=2)
+    ys, xs = np.nonzero(ink)
+    cy, cx = int(ys.mean()), int(xs.mean())
+    assert white[cy, : xs.min()].any() and white[cy, xs.max() + 1 :].any()
+    assert white[: ys.min(), cx].any() or white[: ys.min(), xs.min() : xs.max()].any()
+    assert white[ys.max() + 1 :, xs.min() : xs.max()].any()
+

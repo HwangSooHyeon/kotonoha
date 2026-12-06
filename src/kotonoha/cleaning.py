@@ -23,6 +23,8 @@ from .vision import Box, GlyphMask
 
 Color = tuple[int, int, int]
 Inpaint = Callable[[np.ndarray, np.ndarray], np.ndarray]  # (RGB crop, bool mask) → RGB crop
+# (RGB crop, crop 좌표 상자들, 물체 안의 점) → 상자마다 bool 마스크. 모델 파일이 없으면 None
+BubbleMask = Callable[[np.ndarray, list[Box], tuple[float, float]], list[np.ndarray] | None]
 
 FLAT_RATIO = 0.9  # 마스크 둘레 픽셀 중 바탕색에 가까운 비율이 이 이상이면 단색으로 채운다 (0단계 5-b)
 NEAR_BG = 24  # 채널 최대 차이
@@ -32,6 +34,7 @@ NEAR_BG = 24  # 채널 최대 차이
 class RegionToClean:
     box: Box
     glyph: GlyphMask | None = None
+    bubble: Box | None = None  # 주면 말풍선 안을 통째로 지운다 (말풍선 안 효과음, bubble_erase)
 
 
 @dataclass
@@ -142,6 +145,19 @@ def _heuristic_glyphs(roi: np.ndarray, ink: np.ndarray) -> np.ndarray:
     return np.abs(roi.astype(np.int16) - ink).max(axis=2) < 90
 
 
+def _flat_ring(roi: np.ndarray, bg: np.ndarray) -> bool:
+    """글자 상자 둘레가 고른 바탕인가 (그림 위 글자가 아닌가)."""
+    return float((np.abs(_box_ring(roi) - bg).max(axis=1) <= NEAR_BG).mean()) >= FLAT_RATIO
+
+
+def _inklike(roi: np.ndarray, ink: np.ndarray, bg: np.ndarray) -> np.ndarray:
+    """바탕에서 뚜렷이 떨어지고 잉크색에 가까운 픽셀 (가는 획은 안티에일리어싱으로 옅어지므로 바탕과의 거리로도 본다)."""
+    px = roi.astype(np.int16)
+    far_bg = np.abs(px - bg).max(axis=2) > 60
+    near_ink = np.abs(px - ink).max(axis=2) < np.abs(px - bg).max(axis=2)
+    return (far_bg & near_ink).astype(np.uint8)
+
+
 def build_mask(img: np.ndarray, r: RegionToClean, pad: int = 4) -> tuple[GlyphMask, Color, Color | None, np.ndarray]:
     """지울 마스크(crop)와 원문 잉크·테두리색, 바탕색을 구한다."""
     h, w = img.shape[:2]
@@ -163,6 +179,11 @@ def build_mask(img: np.ndarray, r: RegionToClean, pad: int = 4) -> tuple[GlyphMa
     if r.glyph is not None and r.glyph.mask.any():
         gx, gy = r.glyph.x - x0, r.glyph.y - y0
         glyph[gy : gy + r.glyph.mask.shape[0], gx : gx + r.glyph.mask.shape[1]] = r.glyph.mask
+        inner = (bx0 - x0, by0 - y0, bx1 - x0, by1 - y0)
+        glyph = _inside_box(glyph, inner)
+        if _flat_ring(roi, bg):  # 고른 바탕(말풍선, 설명 칸): 분할이 놓친 가는 획(――, ……)도 상자 안 잉크면 지운다
+            extra = _inklike(area, ink, bg)  # 상자 밖까지 보고, 상자 밖으로 이어지는 덩어리(외곽선)는 뺀다
+            glyph |= _inside_box(extra, inner, INK_INSIDE_SHARE)
     else:
         glyph[by0 - y0 : by1 - y0, bx0 - x0 : bx1 - x0] = _heuristic_glyphs(roi, ink)
     if stroke is not None:  # 글자 주변 15px 안의 테두리색 픽셀까지
@@ -172,6 +193,23 @@ def build_mask(img: np.ndarray, r: RegionToClean, pad: int = 4) -> tuple[GlyphMa
     ink_c = tuple(int(v) for v in ink)
     stroke_c = tuple(int(v) for v in stroke) if stroke is not None else None
     return GlyphMask(x0, y0, mask), ink_c, stroke_c, bg
+
+
+INSIDE_SHARE = 0.5  # 글자 픽셀 덩어리 가운데 글자 상자 안쪽이 이 비율보다 적으면 글자로 보지 않는다
+INK_INSIDE_SHARE = 0.9  # 분할이 놓친 잉크 덩어리는 거의 다 상자 안에 있어야 지운다 (외곽선이 상자를 스치는 경우)
+
+
+def _inside_box(glyph: np.ndarray, box: tuple[int, int, int, int], share: float = INSIDE_SHARE) -> np.ndarray:
+    """분할 모델이 글자 상자 밖에서 잡은 덩어리(말풍선 외곽선 조각, 그림의 선)를 뺀다.
+    분할은 상자보다 넓게 잘라서 돌리므로 외곽선 일부를 글자로 잡을 때가 있고, 그대로 지우면 외곽선이 끊긴다."""
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(glyph.astype(np.uint8), connectivity=8)
+    if n <= 1:
+        return glyph
+    x0, y0, x1, y1 = box
+    inside = np.bincount(labels[y0:y1, x0:x1].ravel(), minlength=n)
+    keep = inside >= stats[:, cv2.CC_STAT_AREA] * share
+    keep[0] = False
+    return keep[labels].astype(np.uint8)
 
 
 def flat_background(img: np.ndarray, m: GlyphMask, ink: Color | None) -> tuple[bool, np.ndarray]:
@@ -202,9 +240,10 @@ def flat_background(img: np.ndarray, m: GlyphMask, ink: Color | None) -> tuple[b
 
 
 def clean(img: np.ndarray, regions: list[RegionToClean], inpaint: Inpaint | None = None,
-          brush: Brush | None = None) -> CleanResult:
+          brush: Brush | None = None, segment: BubbleMask | None = None) -> CleanResult:
     """img는 바꾸지 않고 사본을 고친다. inpaint를 주지 않으면 LaMa를 쓴다.
-    brush: 남길 곳은 영역 마스크에서 빼고, 지울 곳 가운데 영역 마스크 밖은 덩어리마다 따로 지운다."""
+    brush: 남길 곳은 영역 마스크에서 빼고, 지울 곳 가운데 영역 마스크 밖은 덩어리마다 따로 지운다.
+    segment: 말풍선 모양을 잡는 모델 (bubble_fill). 없거나 잡지 못하면 규칙으로 지운다 (bubble_erase)."""
     work = img.copy()
     out = CleanResult(work)
     holder: list[Inpaint] = [inpaint] if inpaint else []
@@ -216,6 +255,13 @@ def clean(img: np.ndarray, regions: list[RegionToClean], inpaint: Inpaint | None
 
     keep = brush.full(img.shape[:2], KEEP) if brush else None
     for r in regions:
+        whole = None
+        if r.bubble is not None:
+            whole = (bubble_fill(work, r.box, r.bubble, segment) if segment else None) \
+                or bubble_erase(work, r.box, r.bubble, r.glyph)
+        if whole is not None:
+            out.regions.append(_erase_bubble(work, whole, keep, lama))
+            continue
         m, ink, stroke, _ = build_mask(work, r)
         if keep is not None:
             mh, mw = m.mask.shape
@@ -233,6 +279,271 @@ def clean(img: np.ndarray, regions: list[RegionToClean], inpaint: Inpaint | None
             _fill(work, m, None, lama)
             out.extra.append(m)
     return out
+
+
+# ---------- 말풍선 안 효과음: 말풍선 안의 글자를 모두 ----------
+# 전화벨(プルルル) 같은 속 빈 테두리 글자는 분할 모델이 거의 잡지 못하고, 붓글씨 외침은 획이 외곽선을 넘어 그림 위로
+# 삐져나온다. 그래서 분할 결과에 더해, 글자 상자 안에 대부분 들어 있는 어두운 덩어리는 모두 지운다. 외곽선·그림과
+# 이어진 덩어리는 글자 상자 안의 굵은 획만 지운다 (외곽선 같은 가는 선은 남긴다).
+LETTER_MIN = 150  # 말풍선 안쪽에 닿지 않는 이보다 작은 어두운 덩어리는 스크린톤 점으로 본다
+LETTER_SHARE = 0.6  # 어두운 덩어리의 이 비율 이상이 글자 상자(조금 넓혀서) 안이면 글자로 보고 통째로 지운다
+BOX_GROW = 6  # 그때 글자 상자를 넓히는 픽셀 (글자가 상자를 살짝 넘는 경우)
+THICK = 3  # 외곽선과 이어진 덩어리에서는 이 반지름의 원이 들어가는 굵은 획만 지운다
+THICK_REACH = 30  # 굵은 덩어리가 말풍선 안에 이만큼(픽셀) 들어와 있어야 글자 획으로 본다
+DARK = 60  # 바탕색과 이만큼(채널 최대 차이) 넘게 다르면 어두운 픽셀(글자·선·그림)
+MARGIN = 80  # 말풍선 밖으로 삐져나온 획을 보는 여유
+SAME_BG = 24  # 말풍선 바탕색과 이만큼까지는 바탕 (흐린 외곽선도 벽이 되게 좁게)
+BRIDGE = 6  # 바탕 조각을 이을 때 메우는 틈 (외곽선에 붙은 가는 글자 획보다 굵게)
+OUTLINE = 4  # 말풍선 바깥에서 이만큼 안의 가는 선은 외곽선으로 보고 남긴다
+PIECE_MAX = 0.3  # 글자에 갈린 바탕 조각은 몸통의 이 비율까지
+EDGE_GROW = 4  # 믿을 만한 말풍선이면 지운 곳에서 바탕이 아닌 곳을 따라 이만큼 더 지운다
+GAP = 5  # 이 반지름보다 좁은 틈으로 이어진 바탕은 말풍선 밖으로 본다 (열린 외곽선)
+WITHIN_LEAK = 0.03  # 잡은 말풍선 안쪽의 이 비율 넘게 말풍선 상자 밖이면 안쪽을 믿지 않는다 (샘플: 말풍선 ≤0.022, 붓글씨 외침 ≥0.044)
+FAR_FROM_ART = 6  # 그림에서 이만큼(픽셀) 넘게 떨어진 곳만 바탕색으로 칠한다
+
+
+@dataclass
+class BubbleErase:
+    fill: GlyphMask  # 바탕색으로 칠할 곳 (말풍선 바탕에 둘러싸인 글자)
+    spill: GlyphMask | None  # LaMa로 메울 곳 (외곽선에 닿거나 그림 위로 나간 획)
+    bg: Color
+    ink: Color  # 원문 글자색 (번역문 색)
+
+
+def _fill_holes(m: np.ndarray) -> np.ndarray:
+    pad = np.pad(~m, 1, constant_values=True).astype(np.uint8)
+    cv2.floodFill(pad, None, (0, 0), 2)
+    return m | (pad[1:-1, 1:-1] == 1)
+
+
+def bubble_erase(img: np.ndarray, text_box: Box, bubble_box: Box, glyph: GlyphMask | None = None
+                 ) -> BubbleErase | None:
+    """말풍선 안 효과음의 글자를 모두 지울 곳. 지울 것이 없으면 None (보통 방법으로)."""
+    h, w = img.shape[:2]
+    x0, y0 = max(0, int(bubble_box[0]) - MARGIN), max(0, int(bubble_box[1]) - MARGIN)
+    x1, y1 = min(w, int(np.ceil(bubble_box[2])) + MARGIN), min(h, int(np.ceil(bubble_box[3])) + MARGIN)
+    crop = img[y0:y1, x0:x1].astype(np.int16)
+
+    def rect(b: Box, grow: int = 0) -> np.ndarray:
+        m = np.zeros(crop.shape[:2], bool)
+        m[max(0, int(b[1]) - grow - y0) : max(0, int(np.ceil(b[3])) + grow - y0),
+          max(0, int(b[0]) - grow - x0) : max(0, int(np.ceil(b[2])) + grow - x0)] = True
+        return m
+
+    tb, tb_wide = rect(text_box), rect(text_box, BOX_GROW)
+    if not tb.any():
+        return None
+    # 말풍선 바탕색: 글자 상자에서 밝은 쪽 (글자가 빽빽해도 가운데값이 잉크가 되지 않게)
+    px = crop[tb]
+    lum = px.mean(axis=1)
+    bg = np.median(px[lum >= np.percentile(lum, 70)], axis=0)
+    dark = (np.abs(crop - bg).max(axis=2) > DARK).astype(np.uint8)
+    n, lab = cv2.connectedComponents(dark, connectivity=8)
+    tot = np.bincount(lab.ravel(), minlength=n)
+    inn = np.bincount(lab[tb_wide], minlength=n)
+    letter = inn >= tot * LETTER_SHARE
+    letter[0] = False
+    erase = letter[lab]
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * THICK + 1, 2 * THICK + 1))
+    thick = cv2.morphologyEx(dark, cv2.MORPH_OPEN, k) > 0
+    # 외곽선에 붙은 가는 획(プ의 윗획): 말풍선 바탕에 둘러싸인 자리면 지운다. 바탕 조각을 가는 틈만큼 이어 붙여
+    # 구멍을 채운 곳이 말풍선 안이다 (외곽선은 바깥쪽이 바탕이 아니라 이어지지 않는다)
+    white = (np.abs(crop - bg).max(axis=2) <= SAME_BG).astype(np.uint8)
+    # 외곽선이 열려 바깥 바탕과 이어졌으면 좁은 틈을 끊는다: 열림 연산으로 몸통만 남기고, 바탕을 따라 조금만 되살린다
+    ok_ = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * GAP + 1, 2 * GAP + 1))
+    on_, ol_ = cv2.connectedComponents(cv2.morphologyEx(white, cv2.MORPH_OPEN, ok_), connectivity=4)
+    ohits = np.bincount(ol_[tb], minlength=on_)
+    ohits[0] = 0
+    core = (ol_ == int(ohits.argmax())) if ohits.max() > 0 else np.zeros_like(tb)
+    for _ in range(GAP + 2):
+        core = (cv2.dilate(core.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & (white > 0)
+    # 글자 획에 갈린 작은 바탕 조각도 안쪽 (글자 상자에 걸치고 가장자리에 닿지 않는 것)
+    rest = (white > 0) & ~core
+    wn, wl = cv2.connectedComponents(rest.astype(np.uint8), connectivity=4)
+    whits = np.bincount(wl[tb], minlength=wn)
+    edge = np.zeros(wn, bool)
+    edge[np.concatenate([wl[0], wl[-1], wl[:, 0], wl[:, -1]])] = True
+    wsize = np.bincount(wl.ravel(), minlength=wn)
+    small = (whits > 0) & ~edge & (wsize <= max(1, int(core.sum())) * PIECE_MAX)
+    small[0] = False
+    bubble = core | small[wl]
+    ck = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * BRIDGE + 1, 2 * BRIDGE + 1))
+    within = _fill_holes(cv2.morphologyEx(bubble.astype(np.uint8), cv2.MORPH_CLOSE, ck) > 0)
+    within = cv2.erode(within.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=2) > 0
+    # 말풍선 안쪽을 믿을 수 있나: 말풍선 상자 밖으로 새지 않아야 한다. 붓글씨 외침처럼 획이 바탕을 조각조각 가르면
+    # 안쪽을 잘못 잡아 그림(옆의 흰 천 등)까지 넣으므로, 그때는 글자 덩어리와 굵은 획만 지운다
+    # 스크린톤 점은 작은 덩어리라 글자 상자 안에 쏙 들어간다: 작고 말풍선 안쪽에 닿지 않는 것은 글자가 아니다
+    near = cv2.dilate(within.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+    speck = (tot < LETTER_MIN) & (np.bincount(lab[near], minlength=n) == 0)
+    erase &= ~speck[lab]
+    clean_bubble = (within & ~rect(bubble_box)).sum() <= within.sum() * WITHIN_LEAK
+    if clean_bubble:
+        # 바탕이 아닌 것은 모두 (스크린톤 글자 테두리처럼 옅은 잔털도 남지 않게)
+        erase |= (white == 0) & tb_wide & within
+        # 외곽선과 이어진 굵은 획: 말풍선 안까지 들어온 굵은 덩어리만 (외곽선 밖 머리카락은 열림 연산 뒤 따로 떨어진다)
+        tn, tl = cv2.connectedComponents(thick.astype(np.uint8), connectivity=8)
+        reach = np.bincount(tl[within], minlength=tn) >= THICK_REACH
+        reach[0] = False
+        erase |= reach[tl] & tb
+    else:
+        erase |= thick & tb
+    seed = erase.copy()  # 분할 모델 마스크는 머리카락 등으로 번지기도 하니 더 지우기의 씨앗에서 뺀다
+    if glyph is not None and glyph.mask.any():  # 분할 모델이 잡은 글자
+        g = np.zeros_like(erase)
+        gx, gy = glyph.x - x0, glyph.y - y0
+        sy0, sx0, gy0, gx0 = max(0, -gy), max(0, -gx), max(0, gy), max(0, gx)
+        hh = min(glyph.mask.shape[0] - sy0, g.shape[0] - gy0)
+        ww = min(glyph.mask.shape[1] - sx0, g.shape[1] - gx0)
+        if hh > 0 and ww > 0:
+            g[gy0 : gy0 + hh, gx0 : gx0 + ww] = glyph.mask[sy0 : sy0 + hh, sx0 : sx0 + ww]
+        erase |= g & tb_wide
+    # 외곽선은 남긴다: 말풍선 바깥(잘라 낸 가장자리까지 이어진 바탕·그림)에 닿은 가는 선
+    # 바깥: 말풍선 바탕이 아니고 어둡지 않은 곳 가운데 잘라 낸 가장자리까지 이어진 것 (속 빈 글자의 속 같은 칸은 뺀다)
+    # 외곽선·글자의 안티에일리어싱 가장자리(바탕도 어둠도 아닌 1~2픽셀 띠)로 이어진 것은 끊는다
+    out = cv2.morphologyEx((~bubble & (dark == 0)).astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    on, ol = cv2.connectedComponents(out, connectivity=4)
+    oedge = np.zeros(on, bool)
+    oedge[np.concatenate([ol[0], ol[-1], ol[:, 0], ol[:, -1]])] = True
+    oedge[0] = False
+    outside = oedge[ol]
+    ok = np.ones((2 * OUTLINE + 1, 2 * OUTLINE + 1), np.uint8)
+    protect = (dark > 0) & (cv2.dilate(outside.astype(np.uint8), ok) > 0) & ~thick
+    erase &= ~protect
+    if clean_bubble and erase.any():  # 지운 획에 붙어 남은 테두리·잔털: 바탕이 아닌 곳을 따라 조금 더
+        grow = (white == 0) & tb_wide & ~protect
+        seed &= ~protect
+        for _ in range(EDGE_GROW):
+            seed |= (cv2.dilate(seed.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & grow
+        erase |= seed
+    if not erase.any():
+        return None
+    erase = _fill_holes(erase) & ~protect  # 속 빈 글자의 속(스크린톤)까지
+    erase = cv2.dilate(erase.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0  # 안티에일리어싱 가장자리까지
+    erase &= ~protect
+    # 바탕색으로 칠할 곳: 그림(바탕도 지울 것도 아닌 픽셀)에서 떨어진 곳. 그림 가까이는 LaMa로 메운다
+    art = ~erase & (np.abs(crop - bg).max(axis=2) > NEAR_BG)
+    if clean_bubble:
+        art &= ~within
+    far = cv2.distanceTransform((~art).astype(np.uint8), cv2.DIST_L2, 3) > FAR_FROM_ART
+    fill = erase & far
+    if clean_bubble:  # 말풍선 안은 외곽선 바로 옆까지 바탕색 (LaMa는 옆 외곽선을 보고 지운 획을 다시 그린다)
+        fill |= erase & (cv2.dilate(within.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0)
+    spill = erase & ~fill
+    ys, xs = np.nonzero(tb)
+    ink, _ = text_style(crop[ys.min() : ys.max() + 1, xs.min() : xs.max() + 1].astype(np.uint8), bg)
+    return BubbleErase(GlyphMask(x0, y0, fill), GlyphMask(x0, y0, spill) if spill.any() else None,
+                       tuple(int(v) for v in bg), tuple(int(v) for v in ink))
+
+
+# ---------- 말풍선 안 효과음: 모델로 말풍선 모양을 잡아 안을 통째로 칠한다 ----------
+# 감지 모델은 말풍선 상자만 준다. SAM에 그 상자와 글자 가운데 점을 주면 말풍선 안쪽 모양이 나온다. 그 안을 외곽선만
+# 남기고 바탕색으로 칠한다. 말풍선 밖으로 삐져나온 획은 건드리지 않는다 (번역문을 흰 테두리로 그 위에 쓴다).
+SAM_CONTEXT = 0.5  # 말풍선 상자를 가로세로 이 비율만큼 넓혀 잘라 모델에 준다 (둘레를 보고 경계를 잡게)
+SAM_GROW = 0.12  # 감지 상자가 말풍선 끝을 자르는 일이 있어 이만큼 넓힌 상자로도 잡아 본다
+SAM_ADD_MIN = 50  # 넓힌 상자로 더 잡힌 덩어리는 속(5×5 깎은 곳)이 이만큼(픽셀) 이상이고
+SAM_ADD_SAME = 0.9  # 그 속의 이 비율 넘게 말풍선 바탕색일 때만 더한다 (그림이 딸려 오지 않게)
+SAM_TEXT_COVER = 0.6  # 잡은 모양이 글자 상자의 이 비율은 덮어야 말풍선으로 믿는다
+SAM_LEAK = 0.15  # 잡은 모양의 이 비율 넘게 (조금 넓힌) 말풍선 상자 밖이면 믿지 않는다
+OUTLINE_MAX = 8  # 외곽선 두께는 이 픽셀까지 본다
+
+
+def _largest(m: np.ndarray) -> np.ndarray:
+    """가장 큰 덩어리 하나 (4방향 이웃)에 구멍을 메운 것."""
+    if not m.any():
+        return m
+    _, lab, st, _ = cv2.connectedComponentsWithStats(m.astype(np.uint8), connectivity=4)
+    return _fill_holes(lab == 1 + int(st[1:, cv2.CC_STAT_AREA].argmax()))
+
+
+def bubble_fill(img: np.ndarray, text_box: Box, bubble_box: Box, segment: BubbleMask) -> BubbleErase | None:
+    """말풍선 안 효과음: 모델이 잡은 말풍선 안쪽을 외곽선만 남기고 바탕색으로 칠할 곳.
+    모델이 없거나, 잡은 모양이 글자를 덮지 않거나 말풍선 상자 밖으로 새면 None (규칙으로 지운다)."""
+    h, w = img.shape[:2]
+    bw, bh = bubble_box[2] - bubble_box[0], bubble_box[3] - bubble_box[1]
+    if bw < 4 or bh < 4:
+        return None
+    x0, y0 = max(0, int(bubble_box[0] - bw * SAM_CONTEXT)), max(0, int(bubble_box[1] - bh * SAM_CONTEXT))
+    x1, y1 = min(w, int(bubble_box[2] + bw * SAM_CONTEXT)), min(h, int(bubble_box[3] + bh * SAM_CONTEXT))
+    crop = img[y0:y1, x0:x1]
+    b = (bubble_box[0] - x0, bubble_box[1] - y0, bubble_box[2] - x0, bubble_box[3] - y0)
+    big = (b[0] - bw * SAM_GROW, b[1] - bh * SAM_GROW, b[2] + bw * SAM_GROW, b[3] + bh * SAM_GROW)
+    point = ((text_box[0] + text_box[2]) / 2 - x0, (text_box[1] + text_box[3]) / 2 - y0)
+    masks = segment(crop, [b, big], point)
+    if not masks:
+        return None
+    m, wide = _largest(masks[0]), _largest(masks[1])
+    tx0, ty0 = max(0, int(text_box[0]) - x0), max(0, int(text_box[1]) - y0)
+    tx1, ty1 = min(crop.shape[1], int(np.ceil(text_box[2])) - x0), min(crop.shape[0], int(np.ceil(text_box[3])) - y0)
+    if tx1 <= tx0 or ty1 <= ty0 or not m.any():
+        return None
+    px = crop[ty0:ty1, tx0:tx1].reshape(-1, 3).astype(np.int16)
+    lum = px.mean(axis=1)
+    bg = np.median(px[lum >= np.percentile(lum, 70)], axis=0)  # 글자 상자의 밝은 쪽 (bubble_erase와 같게)
+    diff = np.abs(crop.astype(np.int16) - bg).max(axis=2)
+    # 감지 상자가 잘라 먹은 말풍선 끝: 넓힌 상자로 더 잡힌 덩어리 가운데 속이 말풍선 바탕색인 것
+    extra = (wide & ~m).astype(np.uint8)
+    n, lab = cv2.connectedComponents(extra, connectivity=4)
+    core = cv2.erode(extra, np.ones((5, 5), np.uint8)) > 0
+    for i in range(1, n):
+        c = (lab == i) & core
+        if c.sum() >= SAM_ADD_MIN and (diff[c] <= SAME_BG).mean() >= SAM_ADD_SAME:
+            m |= lab == i
+    m = _largest(m)
+    if m[ty0:ty1, tx0:tx1].mean() < SAM_TEXT_COVER:
+        return None
+    lx0, ly0 = max(0, int(b[0] - bw * SAM_GROW)), max(0, int(b[1] - bh * SAM_GROW))
+    lx1, ly1 = int(np.ceil(b[2] + bw * SAM_GROW)), int(np.ceil(b[3] + bh * SAM_GROW))
+    if m[ly0:ly1, lx0:lx1].sum() < m.sum() * (1 - SAM_LEAK):
+        return None
+    # 외곽선 두께: 가장자리에서 안쪽으로 한 겹씩 보며, 어두운 픽셀 비율이 첫 겹의 절반 밑으로 떨어지는 깊이
+    dist = cv2.distanceTransform(np.pad(m, 1).astype(np.uint8), cv2.DIST_L2, 3)[1:-1, 1:-1]
+    dark = (diff > DARK) & m
+    ratio = []
+    for k in range(1, OUTLINE_MAX + 1):
+        ring = (dist > k - 1) & (dist <= k)
+        ratio.append((ring & dark).sum() / max(1, ring.sum()))
+    t = 1
+    while t < OUTLINE_MAX and ratio[t] >= ratio[0] * 0.5:
+        t += 1
+    keep = (dist <= t + 1) & (diff > SAME_BG)  # 외곽선과 그 안티에일리어싱
+    fill = m & ~keep
+    if not fill.any():
+        return None
+    ink, _ = text_style(crop[ty0:ty1, tx0:tx1], bg)
+    return BubbleErase(GlyphMask(x0, y0, fill), None, tuple(int(v) for v in bg), tuple(int(v) for v in ink))
+
+
+def lazy_sam() -> BubbleMask:
+    """처음 쓸 때 한 번만 SAM을 띄운다. 모델 파일이 없으면 None을 돌려준다 (규칙으로 지운다)."""
+    holder: list = []
+
+    def segment(crop: np.ndarray, boxes: list[Box], point: tuple[float, float]) -> list[np.ndarray] | None:
+        if not holder:
+            from . import assets
+            from .vision.models import BubbleSegmenter
+
+            holder.append(None if assets.missing(assets.SAM) else BubbleSegmenter())
+        return holder[0](crop, boxes, point) if holder[0] else None
+
+    return segment
+
+
+def _erase_bubble(work: np.ndarray, e: BubbleErase, keep: np.ndarray | None, lama: Callable[[], Inpaint]
+                  ) -> RegionClean:
+    x0, y0 = e.fill.x, e.fill.y
+    fill = e.fill.mask.copy()
+    spill = e.spill.mask.copy() if e.spill is not None else np.zeros_like(fill)
+    h, w = fill.shape
+    if keep is not None:  # 마스크 붓으로 남기라고 한 곳
+        k = keep[y0 : y0 + h, x0 : x0 + w]
+        fill &= ~k
+        spill &= ~k
+    work[y0 : y0 + h, x0 : x0 + w][fill] = e.bg
+    method = "fill"
+    if spill.any():
+        _inpaint_masked(work, GlyphMask(x0, y0, spill), lama())
+        method = "lama"
+    return RegionClean(GlyphMask(x0, y0, fill | spill), method, e.ink, None)
 
 
 def _fill(work: np.ndarray, m: GlyphMask, ink: Color | None, lama: Callable[[], Inpaint]) -> str:

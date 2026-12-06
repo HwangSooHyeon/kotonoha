@@ -215,7 +215,8 @@ class CompareService:
             from .jobs import Runner
 
             r = Runner(lib, self.runner.provider, vision=self.runner._vision, fonts=self.runner._fonts_book,
-                       inpaint=self.runner.inpaint)
+                       inpaint=self.runner.inpaint,
+                       segment=self.runner.segment)
             r.events.subscribe(self._event)
             self._inner = r
             return r
