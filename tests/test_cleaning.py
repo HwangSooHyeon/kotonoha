@@ -483,3 +483,22 @@ def test_whole_bubble_erase_leaves_text_of_regions_that_are_not_replaced():
     out = clean(img, [sfx], inpaint=lambda c, m: c, protect=[RegionToClean((100, 215, 140, 225))]).image
     assert left(out) == 400
     assert (out[100:201, 95:146] > 240).all()  # 효과음은 그대로 지운다
+
+
+
+def test_residue_wipe_leaves_what_the_keep_brush_covers():
+    from kotonoha.cleaning import KEEP, Brush
+
+    img, line, kept = _line_with_a_kept_neighbour()
+    ink = kept & (img.max(axis=2) < 60)
+    brush = Brush(195, 36, np.where(np.ones((150, 20), bool), KEEP, 0).astype(np.uint8))
+    out = clean(img, [line], inpaint=lambda c, m: c, brush=brush).image
+    assert (out.max(axis=2) < 60)[ink].sum() == ink.sum()
+
+
+def test_question_marks_are_sized_like_exclamation_marks():
+    from kotonoha.pipeline import marks_size
+
+    stacked = np.zeros((80, 10), bool)
+    stacked[2:38, 2:8] = stacked[42:78, 2:8] = True
+    assert marks_size(stacked, "??", True) == marks_size(stacked, "？！", True) == marks_size(stacked, "!!", True)

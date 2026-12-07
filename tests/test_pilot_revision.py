@@ -307,3 +307,13 @@ def test_a_page_refused_for_its_content_is_not_sent_again_at_the_end(env):
     assert run(lib, fake, dets) == "idle"
     assert {FLAG_UNTRANSLATED, FLAG_REFUSED} <= set(text_of(lib, job.id, 0).flags)
     assert lib.job(job.id).status == DONE and len(fake.requests) == 4
+
+
+def test_revision_retried_at_the_end_also_fixes_the_particle_after_a_name(env):
+    _, _, lib = env
+    job = finished(env)
+    B.apply_edit(lib, rename(lib, job.work_id, "haruto", "하룬"))
+    none = {"items": []}
+    assert run(lib, FakeProvider(none, none, {"items": [{"id": 1, "translation": "하룬는 어디 있어?", "memo": ""}]})) == "idle"
+    r1 = text_of(lib, job.id, 0)
+    assert r1.translation == "하룬은 어디 있어?" and FLAG_PARTICLE not in r1.flags

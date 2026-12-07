@@ -135,3 +135,49 @@ def test_a_size_the_person_chose_is_not_sent_for_shorter_words(tmp_path):
     fake = FakeProvider({"items": [{"id": 1, "translation": "구급차 왔습니다!!"}]})
     rep = render(tmp_path, "구급차 도착했습니다!!", fake, RegionStyle(size=20))
     assert fake.requests == [] and rep.translation == "구급차 도착했습니다!!"
+
+
+def test_jo_ending_counts_as_polite():
+    from kotonoha.korean import speech_levels
+
+    assert speech_levels("그렇죠") == {"polite"} and speech_levels("그렇지") == set()
+
+
+def _ask(tmp_path, fake, *, style=None, target="ko", translation="구급차 도착했습니다!!"):
+    canvas, img, det = narrow_page(tmp_path)
+    page = PageInput(1, img, [RegionInput(1, det.box, "bubble_text", det.ocr_text, 0)])
+    res = RegionResult(**region(1, translation=translation, speaker="nurse", addressee="saito", source_text=det.ocr_text))
+    _, reports = render_page(canvas, img, [det], page, {1: res}, target, lambda: FontBook.for_target(target),
+                             Translator(fake, "ja", target), no_inpaint, styles={1: style} if style else None,
+                             bible=BIBLE)
+    return reports[0]
+
+
+@pytest.mark.parametrize("case", ["sfx-role", "japanese"])
+def test_narrow_bubble_is_not_sent_for_shorter_words_where_it_cannot_help(tmp_path, case):
+    # 효과음 글꼴, 일본어(어절이 없다)는 짧은 말로 바꿔도 커지지 않는다: 묻지 않는다 (유료 호출)
+    fake = FakeProvider({"items": [{"id": 1, "translation": "짧게"}]})
+    kw = {"sfx-role": {"style": RegionStyle(role="sfx")},
+          "japanese": {"target": "ja", "translation": "救急車が到着しました、今すぐ運びます!!"}}[case]
+    _ask(tmp_path, fake, **kw)
+    assert fake.requests == []
+
+
+def test_shorter_line_that_drops_a_name_is_dropped(tmp_path):
+    fake = FakeProvider({"items": [{"id": 1, "translation": "구급차 왔어요!!"}]})
+    rep = _ask(tmp_path, fake, translation="사이토 선생님 구급차 도착했습니다!!")
+    assert len(fake.requests) == 1 and rep.translation == "사이토 선생님 구급차 도착했습니다!!"
+
+
+def test_vertical_lines_are_not_sent_for_shorter_words(tmp_path, monkeypatch):
+    # 세로쓰기는 한 줄 글자 수로 말을 줄여도 커지지 않는다: 가로쓰기에서 물을 대사도 세로면 묻지 않는다
+    from dataclasses import replace
+
+    from kotonoha import pipeline
+
+    seen = []
+    real = pipeline._narrow
+    monkeypatch.setattr(pipeline, "_narrow", lambda p, size, target: seen.append((p, size)) or real(p, size, target))
+    render(tmp_path, "구급차 도착했습니다!!", FakeProvider({"items": []}))
+    p, size = seen[0]
+    assert real(p, size, "ko") and not real(replace(p, vertical=True), size, "ko")

@@ -330,6 +330,9 @@ def test_korean_default_is_myeongjo_following_the_source_weight_with_gothic_for_
     assert name(fb.chain("dialogue")) == "NotoSerifKR-Bold"  # 원문 굵기를 못 재면
     assert name(fb.chain("dialogue", 1.0)).startswith("NotoSerifKR-")  # 보통 대사는 명조
     assert name(fb.chain("dialogue", 0.6)) == "NotoSerifKR-Light"  # 가는 내레이션은 더 가늘게 (대비)
+    # 대비 2.0 (비교 그림 3번): 원문 굵기 비를 제곱해 고른다. 대비가 없으면 0.8은 Medium, 1.3은 본명조 Bold가 된다
+    assert name(fb.chain("dialogue", 0.8)) == "NotoSerifKR-Regular"
+    assert name(fb.chain("dialogue", 1.3)) == "NotoSansKR-Black"
     assert name(fb.chain("shout", 1.6)).startswith("NotoSansKR-")  # 아주 굵은 외침은 고딕
     assert name(fb.chain("sfx")) == name(fb.chain("annotation")) == "BlackHanSans-Regular"
     assert fb.contrast > 1
@@ -402,8 +405,9 @@ def test_text_ink_is_centered_on_the_bubble_not_pushed_down(book, role, squeeze)
     text = "무리야⋯." if squeeze else "간이 파열됐고 소화관도 어딘가 구멍이 났어"
     res = typeset(img, [Placement(1, text, ell, role=role, target=40 if squeeze else None)], book, (40, 9))
     pl = res.placed[0]
-    ys = np.nonzero((res.image < 128).any(axis=2))[0]
+    ys, xs = np.nonzero((res.image < 128).any(axis=2))
     assert abs((ys.min() + ys.max() + 1) / 2 - 300) <= pl.size * 0.05
+    assert abs((xs.min() + xs.max() + 1) / 2 - 300) <= pl.size * 0.05  # 장평을 줄여도 가로 가운데
 
 
 @pytest.mark.parametrize("asset", ["GENEI_ANTIQUE_N", "NOTO_SERIF_KR_BOLD", "BLACK_HAN_SANS"])
@@ -467,3 +471,34 @@ def test_lines_are_centered_by_their_cells_with_end_punctuation_trimmed_to_ink(b
     res = typeset(img, [Placement(1, "가나다라\n가나」", (300, 200, 260, 160), size=40)], book, (40, 9))
     cs = _line_ink_centers(res.image, 2)
     assert abs(cs[0] - cs[1]) <= 3
+
+
+def test_korean_ellipsis_never_starts_a_line():
+    assert tokens("정말 ⋯ 그래?") == ["정말 ⋯", "그래?"]
+
+
+def test_line_pitch_is_the_decided_leading(book):
+    lay = fit("내일은 세탁소에 옷 찾으러 가 줘", book.chain("dialogue"), (300, 300, 160, 120), 60, 14)
+    assert len(lay.lines) > 1 and lay.line_height == pytest.approx(lay.size * 1.28)  # 행간 128% (2026-12-07)
+
+
+def test_only_korean_is_squeezed():
+    narrow = (300, 300, 40, 160)
+    for lang in ("en", "ja"):
+        book = FontBook.for_target(lang)
+        lay = fit("Nooo..." if lang == "en" else "むりだよ……", book.chain("dialogue"), narrow, 35, 9, lang, squeeze=True)
+        assert lay is None or lay.squeeze == 1, lang
+    # 이 크기면 장평을 줄여야 들어간다: 한국어가 아니면 줄이지 않고 안 들어간다고 답한다
+    assert at_size("NOOOO", FontBook.for_target("en").chain("dialogue"), narrow, 26, "en", squeeze=True) is None
+    assert at_size("むりだよ……", FontBook.for_target("ja").chain("dialogue"), narrow, 15, "ja", squeeze=True) is None
+
+
+def test_single_column_measured_right_keeps_its_band():
+    from kotonoha.typesetting import source_size
+
+    # 한 열 (띠 40) 옆에 후리가나 같은 가는 열: 잉크 폭(55)이 아니라 띠 두께가 크기다
+    g = np.zeros((160, 70), bool)
+    for y in (5, 55, 105):
+        g[y:y + 45, 10:50] = True
+    g[20:140, 60:65] = True
+    assert source_size(g, True, "あいう") == pytest.approx(40, abs=1)
