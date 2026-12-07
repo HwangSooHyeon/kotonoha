@@ -110,6 +110,19 @@ class ReviseItem:
 
 
 @dataclass
+class ShortenItem:
+    """더 짧게 받을 대사 하나 (이미지 없이). line: 한 줄에 들어가는 글자 수 (좁은 말풍선, 0 = 없음)."""
+
+    id: int
+    translation: str
+    limit: int  # 전체 글자 수 상한
+    line: int = 0
+    source_text: str = ""
+    speaker: str = ""
+    addressee: str = ""
+
+
+@dataclass
 class MissingRegion:
     """AI가 찾았지만 감지가 놓친 글자. AI가 말하는 위치는 믿을 수 없다 → 위치 확인 필요."""
 
@@ -396,21 +409,28 @@ class Translator:
         return out
 
     # ---------- 넘칠 때 ----------
-    def shorten(self, items: list[tuple[int, str, int]]) -> dict[int, str]:
-        """(id, 번역문, 최대 글자 수) → 더 짧은 번역문. 실패하면 빈 dict."""
+    def shorten(self, items: list[ShortenItem], bible: dict | None = None) -> dict[int, str]:
+        """넘치거나 좁은 말풍선에서 많이 작아진 대사 → 더 짧은 번역문. 실패하면 빈 dict.
+        bible: 그 대사들의 인물·호칭 관계·용어 (말투와 이름을 지키게). 받은 쪽이 말투를 한 번 더 검사한다."""
         if not items:
             return {}
-        lines = "\n".join(f"#{i} (max {n} chars): {json.dumps(t, ensure_ascii=False)}" for i, t, n in items)
+        lines = "\n".join(
+            f"#{i.id} {i.speaker or '?'} → {i.addressee or '?'} (max {i.limit} chars"
+            + (f", ≤{i.line} per line" if i.line else "") + ")\n"
+            + (f"  source: {json.dumps(i.source_text, ensure_ascii=False)}\n" if i.source_text else "")
+            + f"  current: {json.dumps(i.translation, ensure_ascii=False)}"
+            for i in items
+        )
         try:
             out = self._call(
-                prompts.shorten_system(self.target),
+                prompts.shorten_system(self.target, bible),
                 [{"type": "text", "text": lines}],
                 prompts.SHORTEN_SCHEMA,
                 self.translation,
             )
         except (Refused, BadOutput, Transient):
             return {}
-        wanted = {i for i, _, _ in items}
+        wanted = {i.id for i in items}
         return {
             x["id"]: " ".join(x["translation"].split()) for x in out.output.get("items", []) if x.get("id") in wanted
         }

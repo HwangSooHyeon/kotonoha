@@ -94,14 +94,41 @@ SAM_DECODER_DATA = _hf(
     "95ffcc679712b94e038428fc7d4875bcfd9e42b068bd833f166db3526dfcb07c", 8662016, "Apache-2.0",
 )
 SAM = [SAM_ENCODER, SAM_ENCODER_DATA, SAM_DECODER, SAM_DECODER_DATA]
-_PRETENDARD = "https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/public/static"
-PRETENDARD_SEMIBOLD = Asset(
-    "fonts/Pretendard-SemiBold.otf", f"{_PRETENDARD}/Pretendard-SemiBold.otf",
-    "c89bc43027dc7cde5726e96223376f8eec09302b2fc1f8147fd5b57cfc376118", 1583704, "OFL-1.1",
+# 한국어 식자 (2026-12-07): 본명조(Noto Serif KR) 다섯 굵기 + 굵은 대사용 본고딕(Noto Sans KR) 두 굵기. 원문 획 굵기를 재서
+# 가장 가까운 굵기를 고른다 (typesetting.FontBook.korean). 효과음·주석은 검은고딕(Black Han Sans). 모두 OFL-1.1
+_NOTO = "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c"
+NOTO_SERIF_KR_LIGHT = Asset(
+    "fonts/NotoSerifKR-Light.otf", f"{_NOTO}/Serif/SubsetOTF/KR/NotoSerifKR-Light.otf",
+    "8430b8df32d70c54260027c45aee579840839da514d2b234bcd7c2c77bea7fa8", 7838800, "OFL-1.1",
 )
-PRETENDARD_EXTRABOLD = Asset(
-    "fonts/Pretendard-ExtraBold.otf", f"{_PRETENDARD}/Pretendard-ExtraBold.otf",
-    "c35fe941b7568d52a96010561540e47f9d3948dfde66ba25bc1908233e0a40cd", 1568512, "OFL-1.1",
+NOTO_SERIF_KR_REGULAR = Asset(
+    "fonts/NotoSerifKR-Regular.otf", f"{_NOTO}/Serif/SubsetOTF/KR/NotoSerifKR-Regular.otf",
+    "5ea012e15cb7eacc1f680aee1703f3b164791b1443ea3e52b65080cca5d179cf", 7669020, "OFL-1.1",
+)
+NOTO_SERIF_KR_MEDIUM = Asset(
+    "fonts/NotoSerifKR-Medium.otf", f"{_NOTO}/Serif/SubsetOTF/KR/NotoSerifKR-Medium.otf",
+    "4635a54699624f9235ff4511e932dd8229edce678bdb00d43f46b4668b151062", 7769336, "OFL-1.1",
+)
+NOTO_SERIF_KR_SEMIBOLD = Asset(
+    "fonts/NotoSerifKR-SemiBold.otf", f"{_NOTO}/Serif/SubsetOTF/KR/NotoSerifKR-SemiBold.otf",
+    "a63051d299d7219132a98ff3c2b76a62022344e50e9f3b50fdb9b0ee4560f583", 7610748, "OFL-1.1",
+)
+NOTO_SERIF_KR_BOLD = Asset(
+    "fonts/NotoSerifKR-Bold.otf", f"{_NOTO}/Serif/SubsetOTF/KR/NotoSerifKR-Bold.otf",
+    "263408609ef416d597718ea91055379867d3e7086fa32f049996995d4e715e55", 7910236, "OFL-1.1",
+)
+NOTO_SANS_KR_BOLD = Asset(
+    "fonts/NotoSansKR-Bold.otf", f"{_NOTO}/Sans/SubsetOTF/KR/NotoSansKR-Bold.otf",
+    "5a6ceb287ed2fc6cfc6213144ebea68cbd94b20fc9eb873d8486493bf02d9bda", 4816044, "OFL-1.1",
+)
+NOTO_SANS_KR_BLACK = Asset(
+    "fonts/NotoSansKR-Black.otf", f"{_NOTO}/Sans/SubsetOTF/KR/NotoSansKR-Black.otf",
+    "a9977a588488d2a7f544bb2b589b01bed071dca64a4655d438696301b527884b", 5033248, "OFL-1.1",
+)
+BLACK_HAN_SANS = Asset(
+    "fonts/BlackHanSans-Regular.ttf",
+    "https://raw.githubusercontent.com/google/fonts/5026800714d07231937d92eb4cceabf06e05d74e/ofl/blackhansans/BlackHanSans-Regular.ttf",
+    "31960809284026681774a8e52dc19ebcad26cf69b0ad9d560f288296fbb52739", 998424, "OFL-1.1",
 )
 
 # 한국어 원문 인식 (0단계 검증 5): PP-OCRv5 줄 감지 + 한국어 인식
@@ -145,7 +172,10 @@ FOR_JA = [DETECTOR, BABERU_VISION, BABERU_PREFILL, BABERU_STEP, BABERU_VOCAB, TE
 FOR_KO = [DETECTOR, PPOCR_DET, PPOCR_KO_REC, PPOCR_KO_DICT, TEXT_MASK, LAMA, *SAM]
 SOURCE = {"ja": FOR_JA, "ko": FOR_KO}
 # 번역 언어 → 식자에 필요한 글꼴
-FOR_KO_TYPESETTING = [PRETENDARD_SEMIBOLD, PRETENDARD_EXTRABOLD]
+FOR_KO_TYPESETTING = [
+    NOTO_SERIF_KR_LIGHT, NOTO_SERIF_KR_REGULAR, NOTO_SERIF_KR_MEDIUM, NOTO_SERIF_KR_SEMIBOLD, NOTO_SERIF_KR_BOLD,
+    NOTO_SANS_KR_BOLD, NOTO_SANS_KR_BLACK, BLACK_HAN_SANS,
+]
 FOR_JA_TYPESETTING = [GENEI_ANTIQUE_N, GENEI_ANTIQUE_P]
 FOR_EN_TYPESETTING = [COMIC_NEUE_REGULAR, COMIC_NEUE_BOLD]
 TYPESETTING = {"ko": FOR_KO_TYPESETTING, "ja": FOR_JA_TYPESETTING, "en": FOR_EN_TYPESETTING}

@@ -369,6 +369,18 @@ def for_story(b: dict, story: str) -> dict:
     return out
 
 
+def excerpt(b: dict, results: list) -> dict:
+    """몇 대사만 다시 쓸 때 넣는 설정집: 그 대사의 화자·상대·나온 인물, 그 사이 호칭 관계, 쓴 용어만 (호출을 작게)."""
+    ids = {x for r in results for x in (r.speaker, r.addressee, *r.mentions) if x}
+    used = {t for r in results for t in r.terms}
+    return {
+        "characters": [{k: c[k] for k in ("id", "name_target", "aliases")} for c in b["characters"] if c["id"] in ids],
+        "address_relations": [r for r in b["address_relations"] if r["from"] in ids and r["to"] in ids],
+        "terms": [t for t in b["terms"] if t["source"] in used],
+        "style_notes": b.get("style_notes", ""),
+    }
+
+
 # ---------- 고친 설정집 적용 (저장소와 함께) ----------
 def split_lines(lines: list, new: dict, bible_at: Callable[[int | None], dict]) -> tuple[list[tuple], list[int]]:
     """옛 설정집으로 번역한 대사들(library.StaleLine)을 새 설정집(new) 기준으로 나눈다.

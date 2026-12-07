@@ -221,7 +221,7 @@ def test_rerendering_does_not_reshorten_unchanged_lines(tmp_path):
     canvas = Canvas(read_bundle(root).images[0])
     img = canvas.image()
     page = PageInput(1, img, [RegionInput(1, dets[0][0].box, "bubble_text", "ABCD", 0)])
-    long = region(1, translation="가" * 120)  # 끊을 수 없는 한 어절: 반드시 넘친다
+    long = region(1, translation="가" * 1000)  # 음절마다 끊어도 들어가지 않는다: 반드시 넘친다
     tr = Translator(FakeProvider(), "ja", "ko")  # 부르면 AssertionError
     _, reports = render_page(canvas, img, dets[0], page, {1: RegionResult(**long)}, "ko", FontBook.korean, tr,
                              no_inpaint, styles={1: RegionStyle(pinned=22)})  # 지난번에 22px로 그림

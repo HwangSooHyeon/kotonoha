@@ -11,6 +11,7 @@ from kotonoha.typesetting import (
     Placement,
     anchor_ellipse,
     as_area,
+    at_size,
     bubble_area,
     fit,
     layout,
@@ -104,10 +105,11 @@ def test_drawing_stays_inside_reported_bbox(book):
 
 def test_missing_glyphs_fall_back_to_another_font(book):
     chain = book.chain("dialogue")
-    if len(chain.faces) < 2 or not any(f.covers("─") for f in chain.faces):
-        pytest.skip("no fallback font with box-drawing characters on this system")
-    assert not chain.faces[0].covers("─")  # Pretendard에는 없다 (0단계 4-1)
-    assert chain.face_for("─") != chain.faces[0] and chain.face_for("가") == chain.faces[0]
+    if len(chain.faces) < 2 or not any(f.covers("ʕ") for f in chain.faces):
+        pytest.skip("no fallback font with IPA letters on this system")
+    assert chain.faces[0].covers("─")  # 본명조에는 있다 (0단계 4-1에서 Pretendard에 없던 글자)
+    assert not chain.faces[0].covers("ʕ")
+    assert chain.face_for("ʕ") != chain.faces[0] and chain.face_for("가") == chain.faces[0]
 
 
 def test_anchor_uses_text_center_and_nearest_bubble_edge():
@@ -218,6 +220,26 @@ def test_sfx_is_written_over_the_original_in_its_direction():
     assert not sfx_placement(2, SimpleNamespace(translation="쾅"), wide, RegionStyle(), "ko", (1000, 1000), 9).vertical
 
 
+def test_sfx_in_a_bubble_is_placed_inside_the_bubble_even_when_its_box_sticks_out():
+    from types import SimpleNamespace
+
+    import cv2
+
+    from kotonoha.pipeline import RegionStyle, sfx_placement
+    from kotonoha.vision import DetectedRegion
+
+    img = np.full((1000, 1000, 3), 120, np.uint8)
+    cv2.ellipse(img, (300, 500), (100, 300), 0, 0, 360, (255, 255, 255), -1)  # 지운 말풍선 (200~400, 200~800)
+    cv2.ellipse(img, (300, 500), (100, 300), 0, 0, 360, (0, 0, 0), 4)
+    shout = DetectedRegion((250, 300, 360, 950), "text_bubble", 1.0, (200, 200, 400, 800), "うあああ", None)
+    p = sfx_placement(1, SimpleNamespace(translation="으아아아"), shout, RegionStyle(), "ko", img.shape, 9, bubble=img)
+    ys, xs = np.nonzero(p.area().mask)
+    ax, ay = p.area().x, p.area().y
+    assert 200 < ax + xs.min() and ax + xs.max() < 400 and 200 < ay + ys.min() and ay + ys.max() < 800
+    _, cy, _, ry = p.ellipse
+    assert cy + ry <= 800  # 글자 상자(아래 950까지)가 아니라 말풍선
+
+
 def test_outline_surrounds_the_glyphs_on_every_side(book):
     # 테두리는 글자 모양을 넓혀 직접 그린다: 어느 글꼴이든 사방으로 고르게 (Pillow 테두리는 글꼴에 따라 한쪽으로 밀린다)
     img = np.full((200, 300, 3), 60, np.uint8)
@@ -263,11 +285,84 @@ def test_measured_weight_picks_the_nearest_font_weight():
     from kotonoha import assets
     from kotonoha.typesetting import FontBook, FontChain, FontFace, face_stroke
 
-    semi = FontChain([FontFace(assets.path(assets.PRETENDARD_SEMIBOLD))])
-    extra = FontChain([FontFace(assets.path(assets.PRETENDARD_EXTRABOLD))])
-    assert face_stroke(extra.faces[0]) > face_stroke(semi.faces[0]) * 1.2
-    fb = FontBook({"dialogue": semi, "shout": extra, "sfx": extra}, weights={"dialogue": [semi, extra]})
+    semi = FontChain([FontFace(assets.path(assets.NOTO_SERIF_KR_SEMIBOLD))])
+    black = FontChain([FontFace(assets.path(assets.NOTO_SANS_KR_BLACK))])
+    assert face_stroke(black.faces[0]) > face_stroke(semi.faces[0]) * 1.2
+    fb = FontBook({"dialogue": semi, "shout": black, "sfx": black}, weights={"dialogue": [semi, black]})
     assert fb.chain("dialogue", 1.0) is semi
-    assert fb.chain("dialogue", 2.0) is extra  # 원문 획이 굵으면 굵은 글꼴
+    assert fb.chain("dialogue", 2.0) is black  # 원문 획이 굵으면 굵은 글꼴
     assert fb.chain("shout", 1.0) is semi  # 잰 굵기가 어조보다 먼저
-    assert fb.chain("shout") is extra and fb.chain("sfx", 2.0) is extra  # 못 쟀거나 효과음이면 역할대로
+    assert fb.chain("shout") is black and fb.chain("sfx", 2.0) is black  # 못 쟀거나 효과음이면 역할대로
+
+
+def test_korean_default_is_myeongjo_following_the_source_weight_with_gothic_for_heavy_lines():
+    from pathlib import Path
+
+    from kotonoha.typesetting import FontBook
+
+    fb = FontBook.korean()
+    name = lambda c: Path(c.faces[0].path).stem
+    assert name(fb.chain("dialogue")) == "NotoSerifKR-Bold"  # 원문 굵기를 못 재면
+    assert name(fb.chain("dialogue", 1.0)).startswith("NotoSerifKR-")  # 보통 대사는 명조
+    assert name(fb.chain("dialogue", 0.6)) == "NotoSerifKR-Light"  # 가는 내레이션은 더 가늘게 (대비)
+    assert name(fb.chain("shout", 1.6)).startswith("NotoSansKR-")  # 아주 굵은 외침은 고딕
+    assert name(fb.chain("sfx")) == name(fb.chain("annotation")) == "BlackHanSans-Regular"
+    assert fb.contrast > 1
+
+
+def test_narrow_bubble_squeezes_the_width_before_shrinking_and_never_breaks_inside_a_word(book):
+    # 세로로 긴 좁은 말풍선 (원문은 세로쓰기라 꽉 찬다): 원문 크기로 안 들어가면 장평을 90%로 줄여 글자를 덜 줄인다.
+    # 어절 안에서는 끊지 않는다 (2026-12-07 결정, 제품 결정 "좁은 말풍선")
+    chain = book.chain("dialogue")
+    narrow = (300, 300, 40, 160)
+    plain = fit("무리야……", chain, narrow, 35, 9)
+    lay = fit("무리야……", chain, narrow, 35, 9, squeeze=True)
+    assert plain.squeeze == 1 and lay.squeeze == 0.9 and lay.size >= plain.size * 1.05
+    assert lay.lines == plain.lines == ["무리야……"]
+    for text, ell in [("구급차 도착했습니다!!", (300, 300, 60, 160)), ("아니 그러니까 정말로 괜찮다니까요", (300, 300, 120, 150))]:
+        words = text.split()
+        assert all(w in words for ln in fit(text, chain, ell, 38, 9, squeeze=True).lines for w in ln.split())
+    # 원문 크기로 들어가면 그대로, 5% 넘게 커지지 않으면 그대로 (26 → 27뿐)
+    assert fit("내일 세탁소에 가", chain, (300, 300, 160, 120), 35, 9, squeeze=True).squeeze == 1
+    assert fit("아니 그러니까 정말로 괜찮다니까요", chain, (300, 300, 150, 50), 40, 9, squeeze=True).squeeze == 1
+    # 식자 전체 흐름: 원문 크기를 아는 대사만 장평을 줄이고, 그린 글자 폭이 그만큼 좁다
+    img = np.full((600, 600, 3), 255, np.uint8)
+    known = typeset(img, [Placement(1, "무리야……", narrow, target=35)], book, (60, 9)).placed[0]
+    unknown = typeset(img, [Placement(1, "무리야……", narrow)], book, (35, 9)).placed[0]
+    assert known.size >= unknown.size * 1.05
+    natural = chain.length("무리야……", known.size)
+    assert abs((known.bbox[2] - known.bbox[0]) - natural * 0.9) < known.size * 0.15
+    # 다시 그릴 때 지난번 크기로도 장평을 줄인 같은 배치
+    again = typeset(img, [Placement(1, "무리야……", narrow, size=known.size, target=35)], book, (60, 9))
+    assert not again.overflow and again.placed[0].bbox == known.bbox
+    assert at_size("무리야……", chain, narrow, lay.size, squeeze=True).squeeze == 0.9
+    assert at_size("무리야……", chain, narrow, lay.size) is None
+
+
+def test_short_single_column_source_is_measured_by_its_width_not_its_strokes():
+    from kotonoha.typesetting import source_size
+
+    # 한 열에 글자 셋: 글자마다 획 둘이 가운데 틈을 두고 선다 (「い」처럼). 투영하면 띠가 둘로 갈린다
+    g = np.zeros((200, 80), bool)
+    for y in (10, 75, 140):
+        g[y:y + 50, 15:33] = True
+        g[y:y + 50, 37:55] = True
+    assert source_size(g, True) < 25  # 글자 수를 모르면 예전처럼 획 폭을 잰다
+    assert source_size(g, True, "はい！") == pytest.approx(40, abs=1)
+    # 여러 열이면 (열 폭이 한 글자 칸보다 훨씬 넓다) 글자 수를 알아도 띠 두께 그대로
+    cols = np.zeros((200, 160), bool)
+    for x in (10, 60, 110):
+        cols[10:190, x:x + 36] = True
+    assert source_size(cols, True, "あいうえおかきくけこさしすせそ") == pytest.approx(36, abs=1)
+
+
+def test_previous_size_that_no_longer_fits_is_refitted_but_a_human_size_overflows(book):
+    # 지난번 크기는 글꼴이 바뀌면 안 들어갈 수 있다: 넘치게 두지 않고 다시 맞춘다. 사람이 정한 크기는 그대로 (넘침 표시)
+    from kotonoha.typesetting import Placement, typeset
+
+    img = np.full((600, 600, 3), 255, np.uint8)
+    ell = (300, 300, 60, 60)
+    prev = typeset(img, [Placement(1, "이런 대수술은 해 본 적 없어", ell, size=40, refit=True)], book, (40, 9))
+    assert not prev.overflow and prev.placed[0].size < 40
+    human = typeset(img, [Placement(1, "이런 대수술은 해 본 적 없어", ell, size=40)], book, (40, 9))
+    assert human.overflow == [1]

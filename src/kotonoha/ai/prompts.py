@@ -338,6 +338,13 @@ Series bible after the edits:
 {json.dumps(bible, ensure_ascii=False)}"""
 
 
-def shorten_system(tgt: str) -> str:
+def shorten_system(tgt: str, bible: dict | None = None) -> str:
+    """넘치거나 좁은 말풍선에서 많이 작아진 대사를 줄인다. 내용을 빼지 않고 짧은 말을 고르게 한다 (제품 결정 "좁은 말풍선")."""
+    ref = f"\nSeries bible (characters, speech levels, terms for these lines):\n{json.dumps(bible, ensure_ascii=False)}" if bible else ""
     return f"""You shorten {LANG[tgt]} comic translations that do not fit their speech bubbles.
-Keep the meaning, the speaker's speech level and tone. Stay within each item's character limit. One line each."""
+Keep everything the line says: make it shorter with shorter words and endings, not by dropping content. Keep the
+speaker's speech level toward the addressee as the bible gives it, the names and terms as the bible renders them, and
+the tone. Stay within each item's character limit. When an item says "≤K per line", the bubble is narrow: make every
+space-separated word, counting punctuation attached to it, at most K characters where a natural wording allows, because
+a word is never broken across lines and one longer than a line shrinks the whole text. If no natural shorter wording
+keeps all of this, return the current translation unchanged. One line each.{ref}"""

@@ -23,6 +23,7 @@ TODO: 표지·판권 페이지 인식 단계. TODO(M8): 번역과 지우기를 �
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import io
 import json
@@ -51,6 +52,7 @@ from .ai import (
     RegionInput,
     RegionResult,
     ReviseItem,
+    ShortenItem,
     Translator,
 )
 from .ai.provider import BadOutput, Provider, Refused, Transient
@@ -59,7 +61,7 @@ from .cleaning import BUBBLE_ERASE_V, Brush, BubbleMask, CleanResult, Inpaint, R
 from .export import export, out_name
 from .i18n import tr
 from .importing import Bundle, ImportError_, read_bundle
-from .korean import particle_errors, rename
+from .korean import keeps_voice, particle_errors, rename
 from .library import (
     CANCELLED,
     DONE,
@@ -82,6 +84,7 @@ from .typesetting import (
     Placement,
     TypesetResult,
     anchor_ellipse,
+    as_area,
     bubble_area,
     default_sizes,
     source_size,
@@ -180,6 +183,62 @@ def capacity(ellipse, size: int, target: str = "ko") -> int:
     """타원에 이 크기로 대략 몇 글자 들어가는가 (AI에게 길이 기준으로 알려 준다)."""
     _, _, rx, ry = ellipse
     return max(2, int(math.pi * rx * ry * 0.55 / (size * size * 1.18) * CHARS_PER_CELL.get(target, 1.0)))
+
+
+def line_capacity(ellipse, size: int, target: str = "ko") -> int:
+    """타원의 가장 넓은 줄에 이 크기로 몇 글자 들어가는가. 식자는 어절 안에서 끊지 않으므로, 이보다 긴 어절이 있으면
+    글자를 줄인다 (제품 결정 "좁은 말풍선": AI에게 알려서 짧은 낱말을 고르게 한다)."""
+    l0, r0 = as_area(ellipse).hext()
+    return max(1, int((r0 - l0) / size * CHARS_PER_CELL.get(target, 1.0)))
+
+
+SHORTEN_WHEN = 0.8  # 원문 크기를 아는 가로쓰기 대사가 원문 크기의 이 비율보다 작게 들어가면 더 짧은 번역을 받아 본다
+SHORTEN_GAIN = 1.15  # 짧게 받은 번역이 이만큼 이상 커질 때만 쓴다
+
+
+SHORTEN_MIN_LINE = 3  # 한 줄에 이보다 적게 들어가는 말풍선은 줄여 달라고 하지 않는다 (「무리야……」 2자: 한국어로는 못 줄였다)
+
+
+def _narrow(p: Placement, size: int | None, target: str) -> bool:
+    """좁은 말풍선 때문에 원문보다 많이 작아졌고, 한 줄보다 긴 어절이 있어 짧은 말로 바꾸면 커질 수 있는 대사
+    (효과음·주석·세로쓰기는 빼고)."""
+    if not (size and p.target and not p.vertical and target != "ja" and p.role in ("dialogue", "shout")
+            and size < p.target * SHORTEN_WHEN):
+        return False
+    line = line_capacity(p.area(), p.target, target)
+    return line >= SHORTEN_MIN_LINE and any(len(w) > line for w in p.text.split())
+
+
+def _shorten(asks: list[Placement], overflow: list[int], results: dict[int, RegionResult], image: np.ndarray,
+             book: FontBook, sizes: tuple[int, int], target: str, tr: Translator, bible: dict | None,
+             reports: dict[int, RegionReport]) -> bool:
+    """더 짧은 번역을 한 번에 받아, 쓸 만한 것만 배치에 넣는다. 하나라도 바꿨으면 True.
+    한국어는 높임·이름·조사를 지켰는지 본다 (줄이다가 말투가 바뀌면 버린다)."""
+    min_size = sizes[1]
+    items = []
+    for p in asks:
+        res = results[p.region_id]
+        over = p.region_id in overflow
+        line = line_capacity(p.area(), p.target, target) if p.target and not p.vertical and target != "ja" else 0
+        items.append(ShortenItem(p.region_id, p.text, capacity(p.ellipse, min_size, target) if over else len(p.text),
+                                 line, res.source_text, res.speaker, res.addressee))
+    shorter = tr.shorten(items, B.excerpt(bible, list(results.values())) if bible else None)
+    names = B.names(bible) if bible else []
+    changed = False
+    for p in asks:
+        new = shorter.get(p.region_id)
+        if not new or new == p.text or (target == "ko" and not keeps_voice(p.text, new, names)):
+            continue
+        if p.region_id not in overflow:  # 좁은 말풍선: 실제로 충분히 커질 때만
+            trial = dataclasses.replace(p, text=new, units=None)
+            before = typeset(image, [p], book, sizes).placed
+            after = typeset(image, [trial], book, sizes).placed
+            if not after or not before or after[0].size < before[0].size * SHORTEN_GAIN:
+                continue
+        p.text, p.units = new, None
+        reports[p.region_id].translation = new
+        changed = True
+    return changed
 
 
 def hint_size(image_shape) -> int:
@@ -783,10 +842,11 @@ class JobPipeline:
         jc = self.lib.job_canvas(self.job_id, c.id)
         reuse = self._reuse(jc, img, [trs[r.id] for r in replaced]) if jc.clean_key == key else None
         vertical = self.vertical(job.spec.target)
+        bible = B.for_story(B.normalize(self.lib.bible(job)), jc.story)
         outcome, reports = render_page(
             canvas, img, [dets[r.tag] for r in regs], page, results, job.spec.target,
             lambda: self.fonts(job.spec.target, vertical), self.tr, self.inpaint, styles, brush, reuse, vertical,
-            self.segment,
+            self.segment, bible,
         )
         staged = []
         if outcome.cleaned is not None:
@@ -941,6 +1001,7 @@ def clean_key(replaced: list[RegionRec], brush: BrushRec | None, whole: dict[int
 
 NOTE_SIZE = 1.6  # 배경 글자 주석의 최대 크기 = 최소 글자 크기 × 이 값
 SFX_STROKE = 0.16  # 효과음 덧쓰기의 흰 테두리 두께 (글자 크기 비)
+SFX_BUBBLE_PAD = 0.03  # 말풍선 안 효과음의 여백 (대사의 절반: 효과음은 말풍선을 거의 채운다)
 
 
 def _glyph_in_box(det: DetectedRegion) -> np.ndarray | None:
@@ -963,7 +1024,7 @@ def _upright(box: Box) -> bool:
 
 def source_target(det: DetectedRegion, image_shape, min_size: int) -> int | None:
     """원문 글자 크기를 따른 번역문 최대 크기 (원문 방향은 상자 모양으로 본다: 세로로 길면 세로쓰기)."""
-    s = source_size(_glyph_in_box(det), _upright(det.box))
+    s = source_size(_glyph_in_box(det), _upright(det.box), det.ocr_text)
     if s is None:
         return None
     top = round(min(image_shape[:2]) * SOURCE_SIZE_MAX)
@@ -1008,13 +1069,21 @@ def source_weights(img: np.ndarray, dets: list[DetectedRegion]) -> dict[int, flo
 
 
 def sfx_placement(rid: int, res: RegionResult, det: DetectedRegion, st: RegionStyle, target: str, image_shape,
-                  min_size: int) -> Placement:
-    """효과음 덧쓰기: 원문 상자 한가운데에, 원문이 세로로 길면 세로로, 원문 글자 크기까지."""
+                  min_size: int, bubble: np.ndarray | None = None) -> Placement:
+    """효과음 덧쓰기: 원문 상자 한가운데에, 원문이 세로로 길면 세로로, 원문 글자 크기까지.
+    bubble: 말풍선 안 효과음이면 지운 뒤의 이미지. 말풍선 안쪽에 넣는다 (원문 글자 상자는 붓글씨 외침처럼 말풍선 밖으로
+    나가 있기도 하다). 들어가지 않으면 원문 크기에서 줄인다."""
     x0, y0, x1, y1 = det.box
     ell = ((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2)
+    shape = None
+    if bubble is not None and det.bubble_box is not None:
+        bx0, by0, bx1, by1 = det.bubble_box  # 안쪽을 못 찾으면 말풍선 상자에 내접하는 타원 (조금 안쪽)
+        ell = ((bx0 + bx1) / 2, (by0 + by1) / 2, (bx1 - bx0) / 2 * 0.85, (by1 - by0) / 2 * 0.85)
+        shape = bubble_area(bubble, det.box, det.bubble_box, pad=SFX_BUBBLE_PAD)
     return Placement(rid, res.translation, ell, (0, 0, 0), (255, 255, 255), st.role or "sfx",
-                     st.size or st.pinned or None, page_size=False, lang=target, vertical=_upright_sfx(det.box),
-                     target=sfx_target(det, image_shape, min_size), stroke_ratio=SFX_STROKE)
+                     st.size or st.pinned or None, page_size=False, refit=not st.size, lang=target,
+                     vertical=_upright_sfx(det.box),
+                     shape=shape, target=sfx_target(det, image_shape, min_size), stroke_ratio=SFX_STROKE)
 
 
 def _upright_sfx(box: Box) -> bool:
@@ -1093,11 +1162,13 @@ def render_page(
     reuse: CleanResult | None = None,
     vertical: bool = False,
     segment: BubbleMask | None = None,
+    bible: dict | None = None,
 ) -> tuple[PageOutcome, list[RegionReport]]:
     """지우기 → 식자(넘치면 짧게 다시) → 주석. img는 바꾸지 않는다.
 
     styles: 영역 번호 → 사람이 고친 처리 방식·배치와 지난번 크기. brush: 마스크 붓.
-    reuse: 지난번 지운 결과 (지울 영역과 붓이 그대로일 때. 영역 순서는 교체할 영역의 페이지 순서)."""
+    reuse: 지난번 지운 결과 (지울 영역과 붓이 그대로일 때. 영역 순서는 교체할 영역의 페이지 순서).
+    bible: 그 이야기의 설정집 (대사를 줄일 때 말투·이름을 지키게)."""
     styles = styles or {}
     plain = RegionStyle()
     reports: dict[int, RegionReport] = {}
@@ -1131,30 +1202,32 @@ def render_page(
             rep = reports[ri.id]
             rep.clean_method, rep.ink, rep.stroke = rc.method, rc.ink, rc.stroke
             if res.kind == "sfx" and not st.box:
-                # 말풍선 안 효과음: 지운 원문 자리에 효과음처럼 쓴다 (원문 방향, 원문 크기, 흰 테두리:
+                # 말풍선 안 효과음: 지운 말풍선 안에 효과음처럼 쓴다 (원문 방향, 원문 크기까지, 흰 테두리:
                 # 붓글씨가 그림 위로 나갔던 자리에서도 읽히게)
-                placements.append(sfx_placement(ri.id, res, det, st, target, img.shape, min_size))
+                placements.append(sfx_placement(ri.id, res, det, st, target, img.shape, min_size, bubble=image))
                 continue
             role = st.role or ("shout" if res.tone == "shout" else "dialogue")
             shape = None if st.box or det.bubble_box is None else bubble_area(image, det.box, det.bubble_box)
             placements.append(Placement(ri.id, res.translation, placement("replace", det.box, det.bubble_box, st.box,
                                                                           img.shape),
-                                        rc.ink, rc.stroke, role, st.size or st.pinned or None, page_size=not st.size,
+                                        rc.ink, rc.stroke, role, st.size or st.pinned or None, page_size=not st.size, refit=not st.size,
                                         lang=target, units=res.segments or None, vertical=vertical, shape=shape,
                                         target=None if st.box else source_target(det, img.shape, min_size),
                                         weight=None if st.role else weights.get(id(det))))
         first = typeset(image, placements, book, (max_size, min_size))
+        # 넘치거나, 좁은 말풍선에서 원문 크기보다 많이 작아진 대사: 더 짧은 번역을 한 번에 받는다 (제품 결정 "좁은 말풍선").
+        # 말투·이름을 지켰고 (좁은 말풍선은) 충분히 커질 때만 쓴다. 지난번 크기로 다시 그릴 때는 다시 묻지 않는다.
+        drawn = {pl.region_id: pl.size for pl in first.placed}
+        asks = [p for p in placements if styles.get(p.region_id, plain).may_shorten
+                and (p.region_id in first.overflow or _narrow(p, drawn.get(p.region_id), target))]
+        if asks and _shorten(asks, first.overflow, {ri.id: res for ri, _, res in replace}, image, book,
+                             (max_size, min_size), target, tr, bible, reports):
+            first = typeset(image, placements, book, (max_size, min_size))
         typesets.append(first)
         image = first.image
         if first.overflow:
-            # 넘치면: 더 짧은 번역을 받아 다시 → 그래도 넘치면 테두리를 둘러 넘치게 그리고 검토 필요 표시
+            # 그래도 넘치면 테두리를 둘러 넘치게 그리고 검토 필요 표시
             over = [p for p in placements if p.region_id in first.overflow]
-            shorter = tr.shorten([(p.region_id, p.text, capacity(p.ellipse, min_size, target)) for p in over
-                                  if styles.get(p.region_id, plain).may_shorten])
-            for p in over:
-                if p.region_id in shorter:
-                    p.text, p.units = shorter[p.region_id], None
-                    reports[p.region_id].translation = p.text
             again = typeset(image, over, book, (max_size, min_size), force=True)
             typesets.append(again)
             image = again.image
@@ -1177,7 +1250,7 @@ def render_page(
                 det.box, img.shape, image, [b for b in avoid if b != det.box])
             notes.append(Placement(ri.id, res.translation, ell,
                                    (0, 0, 0), (255, 255, 255), st.role or "annotation", st.size or st.pinned or None,
-                                   page_size=not st.size, lang=target, units=res.segments or None))
+                                   page_size=not st.size, refit=not st.size, lang=target, units=res.segments or None))
         for group, sizes in ((overlays, (max_size, min_size)), (notes, (round(min_size * NOTE_SIZE), min_size))):
             if group:
                 ann = typeset(image, group, book, sizes, force=True)

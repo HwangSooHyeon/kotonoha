@@ -100,3 +100,30 @@ def rename(text: str, old: str, new: str) -> str:
         i = e
     out.append(text[i:])
     return "".join(out)
+
+
+# ---------- 말 높이 (줄인 번역문이 말투를 바꾸지 않았는가) ----------
+_NOUN_YO = ("필요", "중요", "주요", "수요", "강요", "소요", "요요")  # 요로 끝나는 명사 (어미가 아니다)
+
+
+def speech_levels(text: str) -> frozenset[str]:
+    """어미로 본 높임 (합쇼체 "formal": 습니다·합니까, 해요체 "polite": 요·죠). 반말이나 이름·명사만 있는 말은
+    넣지 않는다. 줄인 번역문의 말투가 바뀌었는지 보는 데 쓴다 (원래 있던 높임이 사라지거나 없던 높임이 생김).
+    문장 끝만 보지 않는다: 「일어나세요, 선생님!!」처럼 부르는 말이 뒤에 붙는다."""
+    out = set()
+    for w in text.split():
+        core = "".join(c for c in w if _hangul(c))
+        if not core or core.endswith(_NOUN_YO):
+            continue
+        if len(core) >= 3 and core[-2:] in ("니다", "니까") and _jong(core[-3]) == 17:  # ㅂ 받침: 합니다, 습니까
+            out.add("formal")
+        elif core[-1] in "요죠":
+            out.add("polite")
+    return frozenset(out)
+
+
+def keeps_voice(before: str, after: str, names: list[str]) -> bool:
+    """줄인 번역문이 높임, 나온 이름, 이름 뒤 조사를 지켰는가."""
+    return (speech_levels(before) == speech_levels(after)
+            and all(n in after for n in names if n and n in before)
+            and not particle_errors(after, names))

@@ -14,7 +14,7 @@ from kotonoha.typesetting import FontBook
 
 from .fakes import BIBLE, PAGE3, FakeProvider, FakeVision, make_bundle, no_inpaint, region
 
-SFX = {"regions": [region(1, kind="sfx", tone="shout", translation="쾅")], "missing_regions": []}
+SFX = {"regions": [region(1, kind="sfx", tone="shout", translation="으아아아아아아아")], "missing_regions": []}
 
 
 @pytest.mark.fonts
@@ -38,6 +38,8 @@ def test_runner_cleans_an_sfx_in_a_bubble_with_the_bubble_model(tmp_path):
     (r,) = lib.regions(canvas.id)
     t = lib.translation(job.id, r.id)
     assert t.treatment == "replace" and t.clean_method == "fill"
+    x0, y0, x1, y1 = t.text_bbox  # 원문 글자 상자보다 긴 번역도 말풍선 안에 (원문 크기에서 줄여서)
+    assert 100 < x0 and x1 < 500 and 150 < y0 and y1 < 650
     # 다음에 다시 그릴 때 지운 결과를 다시 써도 되는지 가리는 키에 말풍선이 들어간다
     assert lib.job_canvas(job.id, canvas.id).clean_key == clean_key([r], None, {r.tag: r.bubble_box})
     lib.close()

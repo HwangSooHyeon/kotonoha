@@ -300,13 +300,13 @@ def test_edit_validation(done):
 def test_reviewed_hides_flags_until_the_text_changes(done):
     lib, job, _ = done
     c3 = page(lib, job, 2)
-    E.edit_region(lib, job.id, c3.id, 1, {"translation": "가" * 120})  # 끊을 수 없어 넘친다
+    E.edit_region(lib, job.id, c3.id, 1, {"translation": "가" * 1000})  # 음절마다 끊어도 넘친다
     w, _, _ = editor(lib)
     w.drain(job.id)
     assert "overflow" in line(lib, job, c3, 1).result.flags
     E.edit_region(lib, job.id, c3.id, 1, {"reviewed": True, "size": 20})
     w.drain(job.id)
     assert line(lib, job, c3, 1).result.flags == []  # 확인한 뒤 다시 그려도 넘침 표시를 붙이지 않는다
-    E.edit_region(lib, job.id, c3.id, 1, {"translation": "나" * 120})
+    E.edit_region(lib, job.id, c3.id, 1, {"translation": "나" * 1000})
     w.drain(job.id)
     assert "overflow" in line(lib, job, c3, 1).result.flags

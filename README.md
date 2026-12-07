@@ -35,7 +35,7 @@ Kotonoha는 누구나 외국 작품을 쉽게 읽을 수 있게 하는 것이 �
 | macOS | `Kotonoha-<버전>-macos-arm64.dmg` (서명·공증) | Apple Silicon, macOS 12 이상 |
 | Windows | `…-windows-x64-setup.exe` (설치, 관리자 권한 없음) 또는 `…-portable.zip` | Windows 10·11 64비트, WebView2(Windows 11은 기본 포함) |
 
-- 공통: 메모리 8GB 이상, 디스크 약 1GB(모델·글꼴 약 780MB, 작품 한 권의 번역 기록 20~50MB). GPU는 필요 없다(CPU로 동작).
+- 공통: 메모리 8GB 이상, 디스크 약 1GB(모델·글꼴 약 820MB, 작품 한 권의 번역 기록 20~50MB). GPU는 필요 없다(CPU로 동작).
 - Windows 판은 아직 코드 서명이 없다(SignPath Foundation 신청 예정). SmartScreen 경고가 뜨면 "추가 정보 → 실행"을 누른다.
 - 업데이트: 켤 때 새 버전을 알리고, 누르면 설치 파일을 받아(체크섬 확인) 연다. 번역 중이면 끝난 뒤에 설치한다. 포터블 판은 릴리스 페이지를 연다.
 
@@ -87,7 +87,7 @@ uv run kotonoha 원고.zip                               # 열면서 바로 가�
 명령줄 번역 (화면 없음):
 
 ```sh
-uv run kotonoha-cli assets fetch          # 모델·글꼴 받기 (약 780MB, 체크섬 확인)
+uv run kotonoha-cli assets fetch          # 모델·글꼴 받기 (약 820MB, 체크섬 확인)
 uv run kotonoha-cli translate 원고.zip     # → 원본 옆 "원고 [ko].zip" + 보고서 JSON (--pilot 0: 시험 번역 없이)
 uv run kotonoha-cli translate 웹툰폴더 --source ko --target ja   # 한→일 웹툰 (--format auto|paged|webtoon, --target ko|ja|en)
 uv run kotonoha-cli jobs                  # 작업 목록과 진행 상황

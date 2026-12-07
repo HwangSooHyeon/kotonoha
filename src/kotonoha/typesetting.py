@@ -8,7 +8,7 @@
 - 줄 배분: 줄 수마다 DP로 줄 길이를 고르게 나누고, 말풍선 타원의 그 높이 폭을 넘지 않게 한다.
 - 글자 크기: 페이지 단위로 맞춘다(영역별 최대 크기의 중앙값). 작은 말풍선만 더 작게.
 - 짧은 어절 외톨이 줄(0단계 4-2): 글자를 조금(최대 15%) 줄여서라도 피한다.
-- 글꼴 대체: 기본 글꼴에 없는 글자는 대체 글꼴로 그린다(0단계 4-1: 「─」가 Pretendard에 없음).
+- 글꼴 대체: 기본 글꼴에 없는 글자는 대체 글꼴로 그린다(0단계 4-1: 「─」가 그때 쓰던 Pretendard에 없었다).
 - 넘침: 최소 크기로도 안 들어가면 overflow로 알린다. 호출하는 쪽이 더 짧은 번역을 받아 다시 시도하고,
   그래도 넘치면 force=True로 말풍선 밖으로 약간 넘치게 테두리를 둘러 그린 뒤 검토 필요 표시를 붙인다.
 - 사람이 고친 배치(편집 2단계): 번역문 속 줄바꿈("\n")은 그대로 줄을 나눈다. 크기를 정한 배치(Placement.size)는
@@ -27,7 +27,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from fontTools.ttLib import TTCollection, TTFont
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 from . import assets
 
@@ -40,6 +40,8 @@ NO_LINE_END = set("（「『【〔〈《([{")
 LINE_HEIGHT = 1.18
 ORPHAN_MAX_CHARS = 2  # 이 길이 이하의 어절이 혼자 한 줄이면 외톨이
 ORPHAN_SHRINK = 0.85  # 외톨이를 피하려고 이만큼까지 줄여 본다
+SQUEEZE = 0.9  # 한국어 장평: 원문 크기에 못 미칠 때 글자 폭을 이만큼까지 좁혀 본다 (정발 식자에서 흔한 90%)
+SQUEEZE_GAIN = 1.05  # 장평을 줄여서 글자가 이만큼 이상 커질 때만 그렇게 한다
 MAX_SIZE_RATIO = 0.03  # 기본 최대 글자 크기 = 페이지 짧은 변 × 이 값 (2400px → 72px, 0단계 시험은 64px)
 MIN_SIZE_RATIO = 0.009  # (2400px → 22px)
 # TODO(M8): 원문 글자 크기를 추정해서 목표 크기로 쓴다 (0단계 4-b 다듬을 점)
@@ -88,6 +90,10 @@ class FontChain:
     """기본 글꼴 + 대체 글꼴. 글자마다 처음으로 그 글자를 가진 글꼴을 쓴다."""
 
     faces: list[FontFace]
+    squeeze: float = 1.0  # 장평 (글자 폭 배율). 길이만 이만큼 줄여 재고, 그릴 때 _draw가 가로로 줄인다
+
+    def squeezed(self, k: float) -> FontChain:
+        return FontChain(self.faces, k)
 
     def face_for(self, ch: str) -> FontFace:
         return next((f for f in self.faces if f.covers(ch)), self.faces[0])
@@ -103,7 +109,10 @@ class FontChain:
         return out
 
     def length(self, text: str, size: int) -> float:
-        return sum(f.at(size).getlength(s) for f, s in self.runs(text))
+        return self.squeeze * sum(f.at(size).getlength(s) for f, s in self.runs(text))
+
+
+KOREAN_CONTRAST = 2.0  # 한국어 굵기 대비 (비교 그림 1·2·3 가운데 3번, 2026-12-07)
 
 
 @dataclass
@@ -128,11 +137,20 @@ class FontBook:
 
     @classmethod
     def korean(cls) -> FontBook:
+        """본명조 다섯 굵기를 기본으로, 원문 획이 아주 굵으면 본고딕 Bold·Black (2026-12-07 결정, 제품 결정 "한국어 글꼴").
+        원문 굵기 비를 제곱해서(대비 2) 가는 대사는 더 가늘게, 굵은 외침은 더 굵게 고른다. 원문 굵기를 못 재면 본명조 Bold.
+        효과음·주석은 검은고딕."""
         fb = system_fallbacks()
-        body = FontChain([FontFace(assets.path(assets.PRETENDARD_SEMIBOLD)), *fb])
-        shout = FontChain([FontFace(assets.path(assets.PRETENDARD_EXTRABOLD)), *fb])
-        # TODO(M8): 역할별 글꼴 전체 (research/2026-11-28-typesetting-fonts.md): 생각, 속삭임, 기계음, 내레이션, 효과음
-        return cls({"dialogue": body, "shout": shout, "annotation": shout, "sfx": shout})
+
+        def ch(a: assets.Asset) -> FontChain:
+            return FontChain([FontFace(assets.path(a)), *fb])
+
+        serif = [ch(a) for a in (assets.NOTO_SERIF_KR_LIGHT, assets.NOTO_SERIF_KR_REGULAR, assets.NOTO_SERIF_KR_MEDIUM,
+                                 assets.NOTO_SERIF_KR_SEMIBOLD, assets.NOTO_SERIF_KR_BOLD)]
+        sans = [ch(assets.NOTO_SANS_KR_BOLD), ch(assets.NOTO_SANS_KR_BLACK)]
+        body, black = serif[-1], ch(assets.BLACK_HAN_SANS)
+        return cls({"dialogue": body, "shout": body, "annotation": black, "sfx": black},
+                   {"dialogue": serif + sans}, contrast=KOREAN_CONTRAST)
 
     @classmethod
     def for_target(cls, target: str = "ko", vertical: bool = False) -> FontBook:
@@ -323,13 +341,18 @@ def _fill_holes(m: np.ndarray) -> np.ndarray:
 
 
 TARGET_FLOOR = 0.85  # 원문 크기를 따를 때 최소 = 페이지 대사 원문 크기 가운데값 × 이 값
+SINGLE_LINE_CELL = 1.3  # 잉크 폭이 한 글자 칸의 이 배 안이면 한 열(줄)
+SINGLE_LINE_SPLIT = 0.5  # 한 열인데 잰 크기가 잉크 폭의 이 비율보다 작으면 획 사이를 띠 사이로 본 것
 SOURCE_SIZE_MAX = 0.12  # 원문을 따라 키울 때 최대 = 페이지 짧은 변 × 이 값 (크게 외치는 대사, 효과음)
 
 
-def source_size(glyph: np.ndarray | None, vertical: bool) -> float | None:
+def source_size(glyph: np.ndarray | None, vertical: bool, text: str = "") -> float | None:
     """원문 글자 크기 추정: 글자 픽셀 마스크를 세로쓰기면 열, 가로쓰기면 행으로 투영해서 생기는 띠의 두께.
     마스크가 글자보다 두껍게 칠해져 이웃 열 사이가 얕게 이어지므로, 가장 짙은 곳의 30%보다 옅은 곳을 띠 사이로 본다.
-    가장 두꺼운 띠의 절반보다 얇은 띠(후리가나, 문장부호)는 뺀 가운데값."""
+    가장 두꺼운 띠의 절반보다 얇은 띠(후리가나, 문장부호)는 뺀 가운데값.
+    text(인식한 원문)를 주면 한 열(줄)짜리 짧은 원문을 바로잡는다: 글자 몇 개뿐이면 열 안의 획 사이(「い」의 두 획)가
+    띠 사이로 보여 크기를 반쯤으로 잰다. 잉크 폭이 한 글자 칸(열 길이 ÷ 글자 수)의 1.3배 안이라 한 열이 분명하고,
+    잰 값이 그 폭의 절반보다 작을 때만 잉크 폭을 크기로 본다 (ブラよろ 16쪽 「はい!!」: 18 → 45)."""
     if glyph is None or not glyph.any():
         return None
     dens = glyph.mean(axis=0 if vertical else 1)
@@ -339,7 +362,14 @@ def source_size(glyph: np.ndarray | None, vertical: bool) -> float | None:
     if not len(widths):
         return None
     main = widths[widths >= widths.max() * 0.5]
-    return float(np.median(main))
+    size = float(np.median(main))
+    n = sum(not c.isspace() for c in text)
+    if n:
+        ys, xs = np.nonzero(glyph)
+        across, along = (np.ptp(xs) + 1, np.ptp(ys) + 1) if vertical else (np.ptp(ys) + 1, np.ptp(xs) + 1)
+        if across <= SINGLE_LINE_CELL * along / n and size < across * SINGLE_LINE_SPLIT:
+            return float(across)
+    return size
 
 
 # ---------- 줄 배분 ----------
@@ -351,6 +381,7 @@ class Layout:
     line_height: float
     counts: list[int] | None = None  # 줄마다 끊는 단위 수 (띄어쓰기 없는 언어)
     xs: list[float] | None = None  # 줄마다 가운데 x (없으면 자리의 기준점)
+    squeeze: float = 1.0  # 장평 (글자 폭 배율)
 
     def has_orphan(self) -> bool:
         if len(self.lines) < 2:
@@ -439,7 +470,9 @@ def _spans(area: Area, top: float, lh: float, n: int) -> list[tuple[float, float
 
 def layout(words: list[str], chain: FontChain, size: int, ell: Area | Ellipse, join: str = " ") -> Layout | None:
     """어절 단위로만 끊어서 자리(말풍선 안쪽 또는 타원) 안에 넣는다. 줄 수마다 DP로 줄 길이를 고르게. 안 되면 None.
-    줄마다 그 높이에서 쓸 수 있는 가로 구간의 가운데에 놓는다. join: 단위 사이 ("" = 띄어쓰기 없는 언어)."""
+    줄마다 그 높이에서 쓸 수 있는 가로 구간의 가운데에 놓는다. join: 단위 사이 ("" = 띄어쓰기 없는 언어).
+    한국어도 어절 안에서는 끊지 않는다: 좁은 말풍선이면 짧게 번역하고, 장평을 줄이고, 그래도 안 되면 글자를 줄인다
+    (제품 결정 "좁은 말풍선")."""
     area = as_area(ell)
     space = chain.length(join, size) if join else 0.0
     pre = [0.0]
@@ -511,18 +544,31 @@ def layout_lines(lines: list[str], chain: FontChain, size: int, ell: Area | Elli
 
 
 def at_size(text: str, chain: FontChain, ell: Ellipse, size: int, lang: str = "ko",
-            units: list[str] | None = None) -> Layout | None:
-    """이 크기로만 (사람이 정한 크기, 또는 다시 그릴 때 지난번 크기). 안 들어가면 None."""
+            units: list[str] | None = None, squeeze: bool = False) -> Layout | None:
+    """이 크기로만 (사람이 정한 크기, 또는 다시 그릴 때 지난번 크기). 안 들어가면 None.
+    squeeze: 그대로 안 들어가면 장평을 줄여 본다 (fit과 같은 조건으로 그렸던 크기를 다시 쓸 때)."""
     lines = manual_lines(text)
     if lines:
         return layout_lines(lines, chain, size, ell)
-    return layout(tokens(text, lang, units), chain, size, ell, joiner(lang))
+    words = tokens(text, lang, units)
+    lay = layout(words, chain, size, ell, joiner(lang))
+    if lay is None and squeeze and lang == "ko":
+        lay = _squeezed(layout(words, chain.squeezed(SQUEEZE), size, ell, joiner(lang)))
+    return lay
+
+
+def _squeezed(lay: Layout | None) -> Layout | None:
+    if lay is not None:
+        lay.squeeze = SQUEEZE
+    return lay
 
 
 def fit(text: str, chain: FontChain, ell: Ellipse, max_size: int, min_size: int, lang: str = "ko",
-        units: list[str] | None = None) -> Layout | None:
+        units: list[str] | None = None, squeeze: bool = False) -> Layout | None:
     """들어가는 가장 큰 글자 크기를 찾는다(이분 탐색). 외톨이 줄이 있으면 최대 15%까지 줄여 본다.
-    사람이 나눈 줄이면 줄은 그대로 두고 크기만 찾는다."""
+    사람이 나눈 줄이면 줄은 그대로 두고 크기만 찾는다.
+    squeeze: max_size가 원문 글자 크기일 때. 한국어가 원문 크기로 안 들어가면 장평을 90%로 줄여 보고,
+    글자가 5% 이상 커질 때만 그렇게 한다 (좁고 긴 말풍선: 원문은 세로쓰기라 꽉 찬다)."""
     words = tokens(text, lang, units)
     if not words or max_size < min_size:
         return None
@@ -542,6 +588,10 @@ def fit(text: str, chain: FontChain, ell: Ellipse, max_size: int, min_size: int,
                 lo, lay = mid, m
             else:
                 hi = mid - 1
+    if squeeze and not lines and lang == "ko" and lay.size < max_size:
+        alt = fit(text, chain.squeezed(SQUEEZE), ell, max_size, lay.size + 1, lang, units)
+        if alt is not None and alt.size >= lay.size * SQUEEZE_GAIN:
+            return _squeezed(alt)
     if lines or not lay.has_orphan():
         return lay
     for size in range(lay.size - 1, max(min_size, int(lay.size * ORPHAN_SHRINK)) - 1, -1):
@@ -571,6 +621,8 @@ class Placement:
     role: str = "dialogue"
     size: int | None = None  # 이 크기로만 그린다
     page_size: bool = True  # 페이지 글자 크기 맞추기에 넣는가 (사람이 정한 크기는 넣지 않는다)
+    refit: bool = False  # size가 지난번에 그린 크기일 뿐이면, 그 크기로 안 들어갈 때 넘치게 두지 않고 크기를 다시 찾는다
+    # (글꼴이나 말풍선 모양 찾기가 바뀌면 지난번 크기가 안 들어갈 수 있다)
     lang: str = "ko"  # 번역 언어 (끊는 단위)
     units: list[str] | None = None  # 일본어 문절 (번역할 때 AI가 준 경계)
     vertical: bool = False  # 세로쓰기 (일본어 페이지 만화, 세로로 쓴 효과음)
@@ -644,13 +696,13 @@ _LOCK = threading.Lock()
 def _fit(p: Placement, chain: FontChain, max_size: int, min_size: int):
     if p.vertical:
         return vfit(p.text, chain, p.area(), max_size, min_size, p.units)
-    return fit(p.text, chain, p.area(), max_size, min_size, p.lang, p.units)
+    return fit(p.text, chain, p.area(), max_size, min_size, p.lang, p.units, squeeze=bool(p.target))
 
 
 def _at(p: Placement, chain: FontChain, size: int):
     if p.vertical:
         return vat_size(p.text, p.area(), size, p.units)
-    return at_size(p.text, chain, p.area(), size, p.lang, p.units)
+    return at_size(p.text, chain, p.area(), size, p.lang, p.units, squeeze=bool(p.target))
 
 
 def _forced(p: Placement, chain: FontChain, min_size: int):
@@ -680,6 +732,8 @@ def _typeset(image: np.ndarray, placements: list[Placement], fonts: FontBook, si
     for p in placements:
         chain = fonts.chain(p.role, p.weight)
         fits[p.region_id] = _at(p, chain, p.size) if p.size else _fit(p, chain, cap(p), min_size)
+        if fits[p.region_id] is None and p.size and p.refit:
+            fits[p.region_id] = _fit(p, chain, cap(p), min_size)
     # 원문 크기를 아는 대사는 그 크기(들어가지 않으면 들어가는 만큼)로 그린다: 원작이 이미 크기를 맞춰 두었다.
     # 모르는 대사만 페이지 가운데값에 맞춘다.
     maxes = [f.size for p in placements if (f := fits[p.region_id]) and p.page_size and not p.target]
@@ -707,7 +761,7 @@ def _typeset(image: np.ndarray, placements: list[Placement], fonts: FontBook, si
             box = _vdraw(mask, draw, chain, lay)
             lines = ["".join(c) for c in lay.cols]
         else:
-            box = _draw(draw, p, chain, lay)
+            box = _draw(mask, draw, p, chain, lay)
             lines = lay.lines
         sw = max(2, round(lay.size * p.stroke_ratio)) if stroke else 0
         bbox = _composite(out, np.asarray(mask), box, p.ink, stroke, sw)
@@ -741,20 +795,40 @@ def _composite(out: np.ndarray, mask: np.ndarray, box, ink: Color, stroke: Color
     return (x0 + int(xs.min()), y0 + int(ys.min()), x0 + int(xs.max()) + 1, y0 + int(ys.max()) + 1)
 
 
-def _draw(draw: ImageDraw.ImageDraw, p: Placement, chain: FontChain, lay: Layout):
-    """글자 모양만 mask에 그린다 (색과 테두리는 _composite). 반환: 글자 상자."""
-    size = lay.size
+def _draw(mask: Image.Image, draw: ImageDraw.ImageDraw, p: Placement, chain: FontChain, lay: Layout):
+    """글자 모양만 mask에 그린다 (색과 테두리는 _composite). 장평을 줄인 배치는 줄마다 따로 그려 가로로 줄인다.
+    반환: 글자 상자."""
+    size, k = lay.size, lay.squeeze
     x0 = y0 = 10**9
     x1 = y1 = -(10**9)
     for i, line in enumerate(lay.lines):
         y = lay.top + i * lay.line_height + (lay.line_height - size) / 2
-        x = (lay.xs[i] if lay.xs else p.area().cx) - chain.length(line, size) / 2
+        width = chain.length(line, size)
+        x = (lay.xs[i] if lay.xs else p.area().cx) - width * k / 2
+        if k == 1:
+            for face, run in chain.runs(line):
+                f = face.at(size)
+                draw.text((x, y), run, font=f, fill=255)
+                bx = draw.textbbox((x, y), run, font=f)
+                x0, y0, x1, y1 = min(x0, bx[0]), min(y0, bx[1]), max(x1, bx[2]), max(y1, bx[3])
+                x += f.getlength(run)
+            continue
+        pad = size  # 글자가 기준 상자 밖으로 조금 나가는 몫
+        tile = Image.new("L", (int(np.ceil(width)) + 2 * pad, size * 2 + 2 * pad), 0)
+        td = ImageDraw.Draw(tile)
+        tx = float(pad)
         for face, run in chain.runs(line):
             f = face.at(size)
-            draw.text((x, y), run, font=f, fill=255)
-            bx = draw.textbbox((x, y), run, font=f)
-            x0, y0, x1, y1 = min(x0, bx[0]), min(y0, bx[1]), max(x1, bx[2]), max(y1, bx[3])
-            x += f.getlength(run)
+            td.text((tx, pad), run, font=f, fill=255)
+            tx += f.getlength(run)
+        tile = tile.resize((max(1, round(tile.width * k)), tile.height), Image.Resampling.LANCZOS)
+        ox, oy = round(x - pad * k), round(y - pad)
+        under = mask.crop((ox, oy, ox + tile.width, oy + tile.height))
+        mask.paste(ImageChops.lighter(under, tile), (ox, oy))
+        bb = tile.getbbox()
+        if bb:
+            x0, y0 = min(x0, ox + bb[0]), min(y0, oy + bb[1])
+            x1, y1 = max(x1, ox + bb[2]), max(y1, oy + bb[3])
     return (int(x0), int(y0), int(np.ceil(x1)), int(np.ceil(y1)))
 
 
