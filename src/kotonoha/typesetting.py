@@ -37,7 +37,7 @@ Ellipse = tuple[float, float, float, float]  # cx, cy, rx, ry
 JA_SMALL = set("ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ")
 NO_LINE_START = set("、。，．・：；？！ー～…‥⋯）」』】〕〉》,.!?~)]}…·") | JA_SMALL
 NO_LINE_END = set("（「『【〔〈《([{")
-LINE_HEIGHT = 1.18
+LINE_HEIGHT = 1.28  # 줄 간격 = 글자 크기 × 이 값 (1.18은 촘촘해 읽기 어려웠다, 2026-12-07)
 ORPHAN_MAX_CHARS = 2  # 이 길이 이하의 어절이 혼자 한 줄이면 외톨이
 ORPHAN_SHRINK = 0.85  # 외톨이를 피하려고 이만큼까지 줄여 본다
 SQUEEZE = 0.9  # 한국어 장평: 원문 크기에 못 미칠 때 글자 폭을 이만큼까지 좁혀 본다 (정발 식자에서 흔한 90%)
@@ -468,6 +468,18 @@ def _spans(area: Area, top: float, lh: float, n: int) -> list[tuple[float, float
     return [area.hspan(top + i * lh, top + (i + 1) * lh) for i in range(n)]
 
 
+def _axis(area: Area, spans: list[tuple[float, float] | None], widths: list[float]) -> list[float]:
+    """줄들이 같이 쓰는 가운데 x. 줄마다 그 높이의 가로 구간 가운데에 두면 말풍선 테두리가 들쭉날쭉할 때
+    줄끼리 어긋나 보인다(ブラよろ 63쪽 「이대로 / 시골에」). 모든 줄이 제 구간 안에 드는 범위에서 기준점에 가장
+    가까운 x 하나를 쓰고, 그런 x가 없을 때만 줄마다 제 구간 가운데에 둔다."""
+    mids = [(s[0] + s[1]) / 2 if s else area.cx for s in spans]
+    lo = max((s[0] + w / 2 for s, w in zip(spans, widths, strict=True) if s), default=area.cx)
+    hi = min((s[1] - w / 2 for s, w in zip(spans, widths, strict=True) if s), default=area.cx)
+    if lo > hi:
+        return mids
+    return [min(max(area.cx, lo), hi)] * len(spans)
+
+
 def layout(words: list[str], chain: FontChain, size: int, ell: Area | Ellipse, join: str = " ") -> Layout | None:
     """어절 단위로만 끊어서 자리(말풍선 안쪽 또는 타원) 안에 넣는다. 줄 수마다 DP로 줄 길이를 고르게. 안 되면 None.
     줄마다 그 높이에서 쓸 수 있는 가로 구간의 가운데에 놓는다. join: 단위 사이 ("" = 띄어쓰기 없는 언어).
@@ -517,8 +529,8 @@ def layout(words: list[str], chain: FontChain, size: int, ell: Area | Ellipse, j
             counts.reverse()
             cost = dp[n][n_words]
             if best is None or cost < best[0]:
-                best = (cost, Layout(size, lines, top, lh, None if join else counts,
-                                     [(s[0] + s[1]) / 2 for s in spans]))
+                xs = _axis(area, spans, [chain.length(ln, size) for ln in lines])
+                best = (cost, Layout(size, lines, top, lh, None if join else counts, xs))
     return None if best is None else best[1]
 
 
@@ -540,7 +552,7 @@ def layout_lines(lines: list[str], chain: FontChain, size: int, ell: Area | Elli
     for line, s in zip(lines, spans, strict=True):
         if s is None or chain.length(line, size) > s[1] - s[0]:
             return None
-    return Layout(size, lines, top, lh, xs=[(s[0] + s[1]) / 2 for s in spans])
+    return Layout(size, lines, top, lh, xs=_axis(area, spans, [chain.length(ln, size) for ln in lines]))
 
 
 def at_size(text: str, chain: FontChain, ell: Ellipse, size: int, lang: str = "ko",
@@ -813,6 +825,48 @@ def _ink_center(path: str, index: int, ref: str) -> float:
     return (size * 3 // 2 - (b[1] + b[3]) / 2) / size if b else 0.35
 
 
+def _cell(ch: str) -> bool:
+    """네모 칸 글자: 한글 음절·자모, 한자, 가나. 글꼴이 칸 안에서 균형을 잡아 두었다."""
+    o = ord(ch)
+    return 0xAC00 <= o <= 0xD7A3 or 0x1100 <= o <= 0x11FF or 0x3130 <= o <= 0x318F or 0x3040 <= o <= 0x30FF \
+        or 0x4E00 <= o <= 0x9FFF or 0x3400 <= o <= 0x4DBF
+
+
+def line_frame(chain: FontChain, line: str, size: int) -> tuple[float, float]:
+    """줄을 가운데 맞출 때 쓰는 폭: 줄 첫 글자의 펜 위치에서 왼쪽·오른쪽 끝까지 (장평 1 기준).
+
+    네모 칸 글자는 칸을 그대로 쓴다. 그래서 음절 수가 같은 줄끼리는 칸이 정확히 포개진다(「이대로 / 시골에」의 'ㅣ'까지).
+    잉크 끝으로 맞추면 「이」는 ㅇ에서, 「시」는 ㅅ에서 잉크가 시작해 줄마다 칸이 2~3px 어긋났다(2026-12-07).
+    줄 앞뒤의 문장부호·기호·라틴 글자는 칸 안이 비어 있어서(「⋯.」 「!!」 「」」) 실제 잉크 끝까지 잘라 낸다."""
+    if not line:
+        return (0.0, 0.0)
+    adv = sum(f.at(size).getlength(run) for f, run in chain.runs(line))
+    ink_l, ink_r = _ink_span(chain, line, size)
+    return (0.0 if _cell(line[0]) else ink_l, adv if _cell(line[-1]) else ink_r)
+
+
+def _ink_span(chain: FontChain, line: str, size: int) -> tuple[float, float]:
+    """줄 첫 글자의 펜 위치에서 잉크 왼쪽·오른쪽 끝까지 (장평 1 기준)."""
+    x, left, right = 0.0, None, None
+    for face, run in chain.runs(line):
+        span = _run_ink(str(face.path), face.index, size, run)
+        if span:
+            left = x + span[0] if left is None else min(left, x + span[0])
+            right = x + span[1] if right is None else max(right, x + span[1])
+        x += face.at(size).getlength(run)
+    return (x / 2, x / 2) if left is None else (left, right)
+
+
+@lru_cache(maxsize=4096)
+def _run_ink(path: str, index: int, size: int, run: str) -> tuple[int, int] | None:
+    """펜 위치에서 잉크 왼쪽·오른쪽 끝까지. Pillow의 getbbox는 가로로는 글자 칸(advance)을 돌려줘서 직접 그려 잰다."""
+    f = _pil_font(path, index, size)
+    im = Image.new("L", (int(f.getlength(run)) + 4 * size, 3 * size), 0)
+    ImageDraw.Draw(im).text((2 * size, 2 * size), run, font=f, fill=255, anchor="ls")
+    bb = im.getbbox()
+    return None if bb is None else (bb[0] - 2 * size, bb[2] - 2 * size)
+
+
 def _draw(mask: Image.Image, draw: ImageDraw.ImageDraw, p: Placement, chain: FontChain, lay: Layout):
     """글자 모양만 mask에 그린다 (색과 테두리는 _composite). 장평을 줄인 배치는 줄마다 따로 그려 가로로 줄인다.
     반환: 글자 상자."""
@@ -823,7 +877,8 @@ def _draw(mask: Image.Image, draw: ImageDraw.ImageDraw, p: Placement, chain: Fon
     for i, line in enumerate(lay.lines):
         y = lay.top + (i + 0.5) * lay.line_height + rise  # 기준선: 글자 모양 가운데가 줄 가운데에 오게
         width = chain.length(line, size)
-        x = (lay.xs[i] if lay.xs else p.area().cx) - width * k / 2
+        left, right = line_frame(chain, line, size)
+        x = (lay.xs[i] if lay.xs else p.area().cx) - (left + right) / 2 * k
         if k == 1:
             for face, run in chain.runs(line):
                 f = face.at(size)

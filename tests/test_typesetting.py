@@ -322,9 +322,9 @@ def test_narrow_bubble_squeezes_the_width_before_shrinking_and_never_breaks_insi
     for text, ell in [("구급차 도착했습니다!!", (300, 300, 60, 160)), ("아니 그러니까 정말로 괜찮다니까요", (300, 300, 120, 150))]:
         words = text.split()
         assert all(w in words for ln in fit(text, chain, ell, 38, 9, squeeze=True).lines for w in ln.split())
-    # 원문 크기로 들어가면 그대로, 5% 넘게 커지지 않으면 그대로 (26 → 27뿐)
+    # 원문 크기로 들어가면 그대로, 5% 넘게 커지지 않으면 그대로 (27 → 28뿐)
     assert fit("내일 세탁소에 가", chain, (300, 300, 160, 120), 35, 9, squeeze=True).squeeze == 1
-    assert fit("아니 그러니까 정말로 괜찮다니까요", chain, (300, 300, 150, 50), 40, 9, squeeze=True).squeeze == 1
+    assert fit("아니 그러니까 정말로 괜찮다니까요", chain, (300, 300, 170, 50), 40, 9, squeeze=True).squeeze == 1
     # 식자 전체 흐름: 원문 크기를 아는 대사만 장평을 줄이고, 그린 글자 폭이 그만큼 좁다
     img = np.full((600, 600, 3), 255, np.uint8)
     known = typeset(img, [Placement(1, "무리야……", narrow, target=35)], book, (60, 9)).placed[0]
@@ -395,3 +395,50 @@ def test_vertical_cell_ink_is_centered_on_its_cell(asset):
         _vcell(im, ImageDraw.Draw(im), cell, 150, 150, 80, chain)
         b = im.getbbox()
         assert abs((b[1] + b[3]) / 2 - 150) <= 80 * 0.03, cell
+
+
+def _line_ink_centers(img: np.ndarray, n: int) -> list[float]:
+    ink = (img < 128).any(axis=2)
+    rows = np.nonzero(ink.any(axis=1))[0]
+    bands, start = [], rows[0]
+    for a, b in zip(rows, list(rows[1:]) + [None], strict=True):
+        if b is None or b - a > 3:
+            bands.append((start, a + 1))
+            start = b
+    assert len(bands) == n
+    out = []
+    for y0, y1 in bands:
+        xs = np.nonzero(ink[y0:y1].any(axis=0))[0]
+        out.append((xs.min() + xs.max() + 1) / 2)
+    return out
+
+
+def test_lines_share_one_center_axis_in_a_bubble_with_a_jagged_edge(book):
+    # 줄마다 그 높이의 가로 구간 가운데에 두면 들쭉날쭉한 테두리를 따라 줄이 어긋났다 (ブラよろ 63쪽 「이대로 / 시골에」)
+    from kotonoha.typesetting import Area
+
+    mask = np.zeros((400, 400), bool)
+    mask[:, 40:360] = True
+    mask[180:220, 300:] = False  # 가운데 줄 높이에서만 오른쪽 테두리가 안으로 들어왔다 (줄 높이 51, 세 줄은 123~277)
+    area = Area(0, 0, mask, 200, 200)
+    img = np.full((400, 400, 3), 255, np.uint8)
+    res = typeset(img, [Placement(1, "이대로\n시골에\n돌아가고", area, size=40)], book, (40, 9))
+    assert not res.overflow
+    cs = _line_ink_centers(res.image, 3)
+    assert max(cs) - min(cs) <= 2
+
+
+def test_lines_are_centered_by_their_cells_with_end_punctuation_trimmed_to_ink(book):
+    # 한글은 글자 칸으로 맞춘다: 음절 수가 같은 줄은 칸이 포개져 「이대로 / 시골에」의 첫 'ㅣ'가 같은 자리에 온다.
+    # 잉크 끝으로 맞추면 「이」(ㅇ에서 시작)와 「시」(ㅅ에서 시작)가 3px 어긋났다 (2026-12-07)
+    img = np.full((400, 600, 3), 255, np.uint8)
+    res = typeset(img, [Placement(1, "이대로\n시골에", (300, 200, 260, 160), size=57)], book, (57, 9))
+    ink = (res.image < 128).any(axis=2)
+    rows = np.nonzero(ink.any(axis=1))[0]
+    mid = (rows.min() + rows.max()) // 2
+    stems = [int(np.argmax(ink[a:b, :300].sum(axis=0))) for a, b in [(rows.min(), mid), (mid, rows.max() + 1)]]
+    assert abs(stems[0] - stems[1]) <= 1
+    # 줄 끝의 칸 안이 빈 문장부호(「」」)는 잉크 끝까지 잘라 낸다: 칸 폭으로 맞추면 잉크가 한쪽으로 쏠린다
+    res = typeset(img, [Placement(1, "가나다라\n가나」", (300, 200, 260, 160), size=40)], book, (40, 9))
+    cs = _line_ink_centers(res.image, 2)
+    assert abs(cs[0] - cs[1]) <= 3

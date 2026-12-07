@@ -270,21 +270,15 @@ export function ImportSheet({ paths, onClose, onDone }: { paths: string[]; onClo
   const [choice, setChoice] = useState<Choice | null>(null); // null: 설정의 기본 조합
   const current: Choice = choice ?? { preset: conn?.custom ? "" : (conn?.preset ?? "balanced"), custom: conn?.custom ?? null };
   const [comparing, setComparing] = useState(false);
-  // 시험 번역에서 멈출지는 사용자가 고르고, 고른 것을 다음 가져오기에도 쓴다 (처음에는 멈춘다)
-  const [pilot, setPilotState] = useState(() => {
-    try {
-      return localStorage.getItem("import-pilot") !== "off";
-    } catch {
-      return true;
-    }
-  });
+  // 시험 번역에서 멈출지는 사용자가 고르고, 고른 것을 다음 가져오기에도 쓴다 (처음에는 멈춘다). 앱 설정에 둔다:
+  // 앱 창은 켤 때마다 주소(포트)가 바뀌고 브라우저 저장소를 남기지 않아서 localStorage로는 잊힌다
+  const [picked, setPicked] = useState<boolean | null>(null);
+  const pilot = picked ?? conn?.pilot ?? true;
   const setPilot = (on: boolean) => {
-    setPilotState(on);
-    try {
-      localStorage.setItem("import-pilot", on ? "on" : "off");
-    } catch {
-      /* 저장 못 해도 괜찮다 */
-    }
+    setPicked(on);
+    api("/connect", { method: "PATCH", json: { pilot: on } })
+      .then(() => qc.invalidateQueries({ queryKey: ["connect"] }))
+      .catch(() => {}); // 저장 못 해도 이번 가져오기에는 고른 대로 쓴다
   };
   const [targets, setTargets] = useState<Lang[]>(["ko"]);
   const toggle = (l: Lang) => setTargets(targets.includes(l) ? targets.filter((x) => x !== l) : [...targets, l]);
