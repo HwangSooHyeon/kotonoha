@@ -46,6 +46,7 @@ from . import bible as B
 from .ai import (
     FLAG_PARTICLE,
     FLAG_REDO,
+    FLAG_REFUSED,
     FLAG_STALE,
     FLAG_UNTRANSLATED,
     PageInput,
@@ -57,11 +58,21 @@ from .ai import (
 )
 from .ai.provider import BadOutput, Provider, Refused, Transient
 from .canvas import Canvas
-from .cleaning import BUBBLE_ERASE_V, Brush, BubbleMask, CleanResult, Inpaint, RegionClean, RegionToClean, clean
+from .cleaning import (
+    BUBBLE_ERASE_V,
+    GLYPH_ERASE_V,
+    Brush,
+    BubbleMask,
+    CleanResult,
+    Inpaint,
+    RegionClean,
+    RegionToClean,
+    clean,
+)
 from .export import export, out_name
 from .i18n import tr
 from .importing import Bundle, ImportError_, read_bundle
-from .korean import keeps_voice, particle_errors, rename
+from .korean import fix_particles, keeps_voice, particle_errors, rename
 from .library import (
     CANCELLED,
     DONE,
@@ -340,6 +351,8 @@ class JobPipeline:
                                   label=self._unit_label(p))
             if step := self._page_edit(p, i, len(todo), need):
                 return step
+        if step := self._retry_step():
+            return step
         if pilot:  # 시험분을 다 그렸다: 확인을 기다린다
             return self._step("pilot", len(todo), len(todo), None, lambda: self.lib.pause(self.job_id, "pilot"))
         if not job.exported:
@@ -363,9 +376,17 @@ class JobPipeline:
         for i, p in enumerate(pages, 1):
             if step := self._page_edit(p, i, len(pages), need):
                 return step
+        if step := self._retry_step():
+            return step
         if job.status == DONE and not job.exported:
             return self._step("export", 1, 1, None, self._export)
         return None
+
+    def _retry_step(self) -> Step | None:
+        """번역에 실패한 대사를 한 번 더 보내게 표시한다 (호출은 없다: 다음 단계들이 그 대사를 번역한다)."""
+        if not self.lib.has_retry(self.job_id):
+            return None
+        return self._step("retry", 1, 1, None, lambda: self.lib.retry_failed(self.job_id))
 
     def _unit_label(self, p: JobCanvas) -> str:
         """웹툰 스트립이면 몇 번째 창인지 (진행 표시)."""
@@ -700,11 +721,14 @@ class JobPipeline:
 
     @staticmethod
     def _check_particles(job: Job, bible: dict, results) -> None:
+        """이름 뒤 조사: 꼴이 정해지면 받침에 맞춰 고치고, 정할 수 없는 것만 표시한다."""
         if job.spec.target == "ko":
             names = B.names(bible)
             for r in results:
-                if r.translation and particle_errors(r.translation, names):
-                    r.flags.append(FLAG_PARTICLE)
+                if r.translation:
+                    r.translation = fix_particles(r.translation, names)
+                    if particle_errors(r.translation, names):
+                        r.flags.append(FLAG_PARTICLE)
 
     def _translate_regions(self, p: JobCanvas, region_ids: list[int]) -> None:
         """번역한 페이지에서 영역 몇 개만 번역한다 (사람이 그려 넣거나 합친 영역, 다시 번역). 같은 페이지의 다른
@@ -762,15 +786,17 @@ class JobPipeline:
         updates = {}
         for k, (line, hs) in enumerate(batch, 1):
             r = line.result
-            flags = [f for f in r.flags if f not in (FLAG_STALE, FLAG_PARTICLE)]
+            flags = [f for f in r.flags if f not in (FLAG_STALE, FLAG_REFUSED, FLAG_PARTICLE)]
             if k in got:
                 text, memo = got[k][0], got[k][1] or r.memo
+                if job.spec.target == "ko":
+                    text = fix_particles(text, names)
                 for ch in hs:  # 번역 메모 속 옛 이름도 (메모는 화면 언어 글이라 글자만 바꿔도 된다)
                     if ch.kind == B.NAME:
                         memo = rename(memo, ch.before, ch.after)
             else:  # 거절되거나 빠짐: 옛 번역문을 두고 표시
                 text, memo = r.translation, r.memo
-                flags.append(FLAG_STALE)
+                flags += [FLAG_STALE, FLAG_REFUSED] if self.tr.last_refused else [FLAG_STALE]
             if job.spec.target == "ko" and particle_errors(text, names):
                 flags.append(FLAG_PARTICLE)
             updates[line.region_id] = (text, memo, flags)
@@ -800,24 +826,38 @@ class JobPipeline:
         for k, (line, why) in enumerate(batch, 1):
             r = line.result
             items.append(ReviseItem(k, line.page, r.speaker, r.addressee, r.source_text, r.translation))
+            if why.get("kind") == "bible":  # 설정집 반영에 실패해 옛 번역문이 남은 대사 (작업 끝에 한 번 더)
+                edits.append(f"#{k}: this line was translated with an older version of the series bible. Bring it in "
+                             "line with the current bible (names, terms, speech levels and forms of address) and "
+                             "keep everything else.")
+                continue
             edits.append(f"#{k}: the speaker was corrected to {name(r.speaker)} (the current translation was written as "
                          f"if {name(why.get('was', ''))} said it). Re-translate it in {name(r.speaker)}'s voice, with "
                          f"{name(r.speaker)}'s speech level and form of address toward {name(r.addressee)}.")
         got = self.tr.revise(items, B.for_story(cur, story), edits)
         names = B.names(cur)
         updates = {}
-        for k, (line, _) in enumerate(batch, 1):
+        for k, (line, why) in enumerate(batch, 1):
             r = line.result
-            flags = [f for f in r.flags if f not in (FLAG_REDO, FLAG_PARTICLE)]
+            flags = [f for f in r.flags if f not in (FLAG_REDO, FLAG_STALE, FLAG_REFUSED, FLAG_PARTICLE)]
             if k in got:
                 text, memo = got[k][0], got[k][1] or r.memo
+                if job.spec.target == "ko":
+                    text = fix_particles(text, names)
             else:  # 거절되거나 빠짐: 옛 번역문을 두고 표시 (다시 보내지는 않는다)
                 text, memo = r.translation, r.memo
-                flags.append(FLAG_REDO)
+                flags.append(FLAG_STALE if why.get("kind") == "bible" else FLAG_REDO)
+                if self.tr.last_refused:
+                    flags.append(FLAG_REFUSED)
             if job.spec.target == "ko" and particle_errors(text, names):
                 flags.append(FLAG_PARTICLE)
             updates[line.region_id] = (text, memo, flags)
         changed = self.lib.save_revision(job.id, updates, job.bible_version, clear_redo=True)
+        if any(why.get("kind") == "bible" for _, why in batch):
+            self.note(tr("실패한 대사 다시 번역: {n}개 가운데 {c}개가 바뀌었습니다.",
+                         "Failed lines retried: {c} of {n} changed.", "失敗したセリフを再翻訳: {n}個のうち{c}個が変わりました。",
+                         n=len(batch), c=changed))
+            return
         self.note(tr("화자 반영: 대사 {n}개 가운데 {c}개가 바뀌었습니다.", "Speakers applied: {c} of {n} lines changed.",
                      "話者を反映: セリフ{n}個のうち{c}個が変わりました。", n=len(batch), c=changed))
 
@@ -991,10 +1031,11 @@ def treatment_of(r: RegionResult, target: str, chosen: str = "", bubble: bool = 
 def clean_key(replaced: list[RegionRec], brush: BrushRec | None, whole: dict[int, Box] | None = None) -> str:
     """지우기의 입력: 지울 영역(꼬리표, 글자 마스크, 상자)과 붓. 같으면 지운 결과도 같다.
     whole: 말풍선을 통째로 지울 영역(꼬리표 → 말풍선 상자). 그 방식의 판과 말풍선 모델이 있는지도 넣는다
-    (말풍선 모델을 나중에 받으면 다시 지운다). 통째로 지울 영역이 없으면 예전과 같은 키다."""
+    (말풍선 모델을 나중에 받으면 다시 지운다). 나머지는 글자 마스크로 지우는 방식의 판을 넣는다 (바뀌면 다시 지운다)."""
     whole = whole or {}
     sam = not assets.missing(assets.SAM) if whole else None
-    data = [[r.tag, r.glyph_file, list(r.box)] + ([list(whole[r.tag]), BUBBLE_ERASE_V, sam] if r.tag in whole else [])
+    data = [[r.tag, r.glyph_file, list(r.box)]
+            + ([list(whole[r.tag]), BUBBLE_ERASE_V, sam] if r.tag in whole else [GLYPH_ERASE_V])
             for r in replaced] + [[brush.file, brush.x, brush.y] if brush else None]
     return hashlib.sha1(json.dumps(data).encode()).hexdigest()
 

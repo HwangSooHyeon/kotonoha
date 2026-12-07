@@ -49,7 +49,11 @@ def test_clean_key_changes_when_the_bubble_erase_changes(monkeypatch):
     regs = [SimpleNamespace(tag=1, glyph_file="g1", box=(10, 10, 50, 50)),
             SimpleNamespace(tag=2, glyph_file="g2", box=(60, 60, 90, 90))]
     plain = clean_key(regs, None)
-    assert clean_key(regs, None, {}) == plain  # 통째로 지울 영역이 없으면 예전 키 그대로
+    assert clean_key(regs, None, {}) == plain
+    from kotonoha import pipeline
+    monkeypatch.setattr(pipeline, "GLYPH_ERASE_V", 3)
+    assert clean_key(regs, None) != plain  # 글자 마스크로 지우는 방식이 바뀌었다: 다시 지운다
+    monkeypatch.setattr(pipeline, "GLYPH_ERASE_V", 2)
     have = [False]
     monkeypatch.setattr(assets, "missing", lambda files: [] if have[0] else list(files))
     without = clean_key(regs, None, {2: (55, 55, 95, 95)})

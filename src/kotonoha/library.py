@@ -32,13 +32,14 @@ from pathlib import Path, PurePosixPath
 import numpy as np
 from PIL import Image
 
-from .ai import MissingRegion, ModelChoice, RegionResult
+from .ai import FLAG_REDO, FLAG_REFUSED, FLAG_STALE, FLAG_UNTRANSLATED, MissingRegion, ModelChoice, RegionResult
 from .ai.provider import Completion
 from .export import ExportOptions
 from .importing import read_bundle, strips
 from .vision import Box, DetectedRegion, GlyphMask
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
+FAILED_FLAGS = {FLAG_UNTRANSLATED, FLAG_STALE, FLAG_REDO}  # 번역에 실패한 대사 (작업 끝에 한 번 다시 보낸다)
 
 # 번역 작업 상태
 QUEUED = "queued"  # 대기열에서 차례를 기다림
@@ -218,6 +219,9 @@ ALTER TABLE canvas ADD COLUMN parts TEXT;                                -- 웹�
     4: """
 ALTER TABLE work ADD COLUMN export TEXT NOT NULL DEFAULT '{}';           -- 내보내기 설정 (작품마다 기억, export.ExportOptions)
 ALTER TABLE job ADD COLUMN prev_output TEXT;                             -- 설정을 바꾸기 전 출력: 다 그린 페이지를 여기서 다시 꺼낸다
+""",
+    5: """
+ALTER TABLE translation ADD COLUMN retried INTEGER NOT NULL DEFAULT 0;   -- 번역 실패를 작업 끝에 한 번 다시 보냈다 (다시 실패해도 또 보내지 않는다)
 """,
 }
 
@@ -969,9 +973,10 @@ class Library:
                     pages.add(r["canvas_id"])
                 # font_size=0: 새로 배치할 글 (다시 그릴 때 넘치면 더 짧은 번역을 받아도 되는 것은 이것뿐)
                 db.execute("UPDATE translation SET text=?, memo=?, flags=?, bible_version=?, "
-                           "font_size=CASE WHEN ? THEN 0 ELSE font_size END, redo=CASE WHEN ? THEN '' ELSE redo END "
-                           "WHERE job_id=? AND region_id=?",
-                           (text, memo, json.dumps(flags), version, fresh, clear_redo, job_id, rid))
+                           "font_size=CASE WHEN ? THEN 0 ELSE font_size END, redo=CASE WHEN ? THEN '' ELSE redo END, "
+                           "retried=CASE WHEN ? THEN retried ELSE 0 END WHERE job_id=? AND region_id=?",
+                           (text, memo, json.dumps(flags), version, fresh, clear_redo, bool(FAILED_FLAGS & set(flags)),
+                            job_id, rid))
             db.executemany("UPDATE job_canvas SET rendered_at=NULL WHERE job_id=? AND canvas_id=?",
                            [(job_id, cid) for cid in pages])
             if pages:
@@ -1020,12 +1025,44 @@ class Library:
             out.setdefault(r["canvas_id"], []).append(r["id"])
         return out
 
+    def has_retry(self, job_id: int) -> bool:
+        """한 번 더 보낼 실패한 대사가 있는가 (retry_failed)."""
+        rows = self._all("SELECT t.flags FROM translation t JOIN region r ON r.id=t.region_id WHERE t.job_id=? "
+                         "AND t.retried=0 AND t.redo='' AND r.removed=0 AND r.pending=0 AND t.flags!='[]'", (job_id,))
+        return any(FAILED_FLAGS & (f := set(json.loads(r["flags"]))) and FLAG_REFUSED not in f for r in rows)
+
+    def retry_failed(self, job_id: int) -> int:
+        """번역에 실패한 대사(번역되지 않음, 설정집 반영 안 됨, 다시 번역 안 됨)를 한 번 더 번역하게 한다. 응답이
+        빠지거나 형식이 깨진 것만: 내용 때문에 거절된 것은 다시 보내지 않는다 (제품 결정 "오류와 한도"). 실패마다
+        한 번만: 다시 실패하면 표시를 두고 끝낸다. 번역문이 없는 대사는 이미지와 함께 새로 번역하고, 번역문이 있는
+        대사는 그 번역문을 고쳐 받는다(redo_lines, 실패하면 그대로 둔다). 반환: 다시 보낼 대사 수."""
+        with self._tx() as db:
+            rows = db.execute(
+                "SELECT t.region_id, t.flags FROM translation t JOIN region r ON r.id=t.region_id "
+                "WHERE t.job_id=? AND t.retried=0 AND t.redo='' AND r.removed=0 AND r.pending=0", (job_id,)).fetchall()
+            n = 0
+            for r in rows:
+                flags = set(json.loads(r["flags"]))
+                if not FAILED_FLAGS & flags or FLAG_REFUSED in flags:  # 내용 때문에 거절된 것은 다시 보내지 않는다
+                    continue
+                if FLAG_UNTRANSLATED in flags:  # 번역문이 없다: 이미지와 함께 새로
+                    redo = {"kind": "translate"}
+                elif FLAG_REDO in flags:
+                    redo = {"kind": "speaker", "was": ""}
+                else:  # 옛 설정집으로 번역한 것: 실패하면 옛 번역문을 둔다
+                    redo = {"kind": "bible"}
+                db.execute("UPDATE translation SET redo=?, retried=1 WHERE job_id=? AND region_id=?",
+                           (json.dumps(redo), job_id, r["region_id"]))
+                n += 1
+        return n
+
     def redo_lines(self, job_id: int) -> list[tuple[StaleLine, dict]]:
-        """화자를 고쳐서 다시 번역할 대사 (이미지 없이). 반환: (대사, 까닭)."""
+        """화자를 고쳐서, 또는 설정집 반영에 실패해서 다시 번역할 대사 (이미지 없이). 반환: (대사, 까닭)."""
         rows = self._all(
             "SELECT t.*, r.tag, r.canvas_id, c.idx, jc.story FROM translation t JOIN region r ON r.id=t.region_id "
             "JOIN canvas c ON c.id=r.canvas_id JOIN job_canvas jc ON jc.job_id=t.job_id AND jc.canvas_id=c.id "
-            "WHERE t.job_id=? AND t.redo LIKE '%\"speaker\"%' ORDER BY c.idx, r.tag", (job_id,))
+            "WHERE t.job_id=? AND (t.redo LIKE '%\"speaker\"%' OR t.redo LIKE '%\"bible\"%') ORDER BY c.idx, r.tag",
+            (job_id,))
         return [(StaleLine(r["region_id"], r["canvas_id"], r["idx"] + 1, r["bible_version"], r["story"], _result(r)),
                  json.loads(r["redo"])) for r in rows]
 
@@ -1035,7 +1072,7 @@ class Library:
         사람이 정한 화자도 둔다. 그 페이지를 다시 그리게 한다."""
         with self._tx() as db:
             for rid, r in results.items():
-                old = db.execute("SELECT speaker, addressee, edit FROM translation WHERE job_id=? AND region_id=?",
+                old = db.execute("SELECT speaker, addressee, edit, retried FROM translation WHERE job_id=? AND region_id=?",
                                  (job_id, rid)).fetchone()
                 edit = json.loads(old["edit"]) if old else {}
                 speaker, addressee = ((old["speaker"], old["addressee"]) if old and edit.get("speaker")
@@ -1043,11 +1080,12 @@ class Library:
                 db.execute("DELETE FROM translation WHERE job_id=? AND region_id=?", (job_id, rid))
                 db.execute(
                     "INSERT INTO translation(job_id, region_id, is_text, reading_order, kind, tone, speaker, "
-                    "speaker_confidence, addressee, source_text, text, memo, flags, bible_version, refs, edit) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "speaker_confidence, addressee, source_text, text, memo, flags, bible_version, refs, edit, retried) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (job_id, rid, int(r.is_text), r.reading_order, r.kind, r.tone, speaker, r.speaker_confidence,
                      addressee, r.source_text, r.translation, r.memo, json.dumps(r.flags), bible_version,
-                     _refs(r), json.dumps({k: v for k, v in edit.items() if k != "text"}, ensure_ascii=False)))
+                     _refs(r), json.dumps({k: v for k, v in edit.items() if k != "text"}, ensure_ascii=False),
+                     int(bool(old and old["retried"]) and bool(FAILED_FLAGS & set(r.flags)))))
             db.execute("UPDATE job_canvas SET rendered_at=NULL WHERE job_id=? AND canvas_id=?", (job_id, canvas_id))
             db.execute("UPDATE job SET exported_at=NULL, updated_at=? WHERE id=?", (time.time(), job_id))
 

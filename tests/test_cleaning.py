@@ -350,3 +350,82 @@ def test_sam_finds_the_bubble():
     assert e is not None
     full = e.fill.full(img.shape[:2])
     assert full[100:201, 95:146].all() and not full[5:20, 5:20].any()
+
+
+def _box_over_art_with_missed_dots():
+    """글자 상자 왼쪽이 말풍선 밖 그림(회색)에 걸쳤다. 분할 마스크는 세로 줄임표의 마지막 점 둘을 놓쳤다 (ブラよろ 44쪽)."""
+    img = np.full((200, 200, 3), 255, np.uint8)
+    img[:, :60] = 140  # 그림
+    img[:, 60:63] = 0  # 말풍선 외곽선
+    dots = [(100, 40 + 12 * k) for k in range(6)]
+    for x, y in dots:
+        img[y : y + 4, x : x + 4] = 0
+    img[50:72, 108:128] = 150  # 말풍선 안 회색 무늬와 그 속의 점: 글자 곁이지만 둘레가 바탕이 아니라 남긴다
+    img[58:62, 110:114] = 0
+    img[112:115, 122:125] = 0  # 말풍선 안이지만 글자에서 먼 점: 글자의 일부가 아니다
+    mask = np.zeros((200, 200), bool)
+    for x, y in dots[:4]:
+        mask[y : y + 4, x : x + 4] = True
+    return img, RegionToClean((20, 30, 130, 120), GlyphMask(0, 0, mask)), dots
+
+
+def test_dots_the_segmenter_missed_are_erased_even_when_the_box_overlaps_art():
+    img, r, dots = _box_over_art_with_missed_dots()
+    out = clean(img, [r], inpaint=lambda im, m: im).image
+    for x, y in dots:
+        assert out[y : y + 4, x : x + 4].min() > 200, (x, y)
+    assert out[58:62, 110:114].max() < 60 and out[112:115, 122:125].max() < 60  # 무늬 속 점, 글자에서 먼 점
+    assert (out[:, 60:63] < 60).all()  # 외곽선
+
+
+def test_source_left_just_outside_the_box_is_wiped_but_thin_outline_pieces_stay():
+    # 감지 상자가 줄임표 끝을 잘라 먹었다: 상자 바로 밑의 점 둘은 분할도 상자 안 잉크 규칙도 못 본다
+    import cv2
+
+    img = np.full((240, 200, 3), 255, np.uint8)
+    img[40:100, 90:110] = 0  # 글자 (분할이 잡음)
+    dots = [(97, 106), (97, 116)]
+    for x, y in dots:
+        img[y : y + 5, x : x + 5] = 0
+    cv2.ellipse(img, (100, 70), (40, 60), 0, 20, 70, (0, 0, 0), 2)  # 말풍선 외곽선 조각: 가늘고 휘었다
+    seg = np.zeros((240, 200), bool)
+    seg[40:100, 90:110] = True
+    res = clean(img, [RegionToClean((88, 38, 112, 102), GlyphMask(0, 0, seg))], inpaint=lambda c, m: c)
+    out = res.image
+    for x, y in dots:
+        assert out[y : y + 5, x : x + 5].min() > 200, (x, y)
+    arc = np.zeros((240, 200), np.uint8)
+    cv2.ellipse(arc, (100, 70), (40, 60), 0, 20, 70, 1, 2)
+    assert (out[arc > 0] < 128).mean() > 0.9  # 외곽선 조각은 남는다
+    changed = res.changed_mask()
+    assert all(changed[y + 2, x + 2] for x, y in dots)  # 바꾼 픽셀에 들어간다 (다시 그릴 때 조각에 담긴다)
+
+
+def test_residue_keeps_outline_like_pieces_and_marks_on_patterned_ground():
+    import cv2
+
+    from kotonoha.cleaning import residue
+
+    img = np.full((240, 240, 3), 255, np.uint8)
+    erased = np.zeros((240, 240), bool)
+    erased[60:140, 100:120] = True  # 지운 곳 (이미 흰색)
+    cv2.ellipse(img, (110, 100), (24, 50), 0, 180, 270, (0, 0, 0), 4)  # 굵어도 휜 외곽선 조각: 제 상자를 못 채운다
+    img[60:90, 128:134] = 0  # 굵어도 길쭉한 선 (6×30): 앞서 지우며 끊긴 칸 테두리 조각
+    img[48:54, 121:123] = 0  # 짧고 가는 획 (2×6): 덩어리지지만 가늘다
+    img[110:140, 126:146] = 150  # 회색 무늬 속의 점: 둘레가 바탕이 아니다
+    img[120:126, 128:134] = 0
+    assert residue(img, (100, 60, 120, 140), GlyphMask(0, 0, erased), (0, 0, 0)) is None
+    img[142:148, 106:112] = 0  # 지운 곳 바로 밑의 점은 남은 원문
+    left = residue(img, (100, 60, 120, 140), GlyphMask(0, 0, erased), (0, 0, 0))
+    assert left is not None and left[142:148, 106:112].all() and not left[:140].any()
+
+
+def test_residue_is_also_wiped_after_a_whole_bubble_erase(monkeypatch):
+    from kotonoha import cleaning
+
+    seen = []
+    real = cleaning.residue
+    monkeypatch.setattr(cleaning, "residue", lambda *a: seen.append(a[1]) or real(*a))
+    img = _bubble_page()
+    clean(img, [RegionToClean((60, 60, 180, 210), None, (50, 30, 190, 270))], inpaint=lambda c, m: c)
+    assert seen == [(60, 60, 180, 210)]

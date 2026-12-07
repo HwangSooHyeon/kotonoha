@@ -270,7 +270,22 @@ export function ImportSheet({ paths, onClose, onDone }: { paths: string[]; onClo
   const [choice, setChoice] = useState<Choice | null>(null); // null: 설정의 기본 조합
   const current: Choice = choice ?? { preset: conn?.custom ? "" : (conn?.preset ?? "balanced"), custom: conn?.custom ?? null };
   const [comparing, setComparing] = useState(false);
-  const [pilot, setPilot] = useState(true);
+  // 시험 번역에서 멈출지는 사용자가 고르고, 고른 것을 다음 가져오기에도 쓴다 (처음에는 멈춘다)
+  const [pilot, setPilotState] = useState(() => {
+    try {
+      return localStorage.getItem("import-pilot") !== "off";
+    } catch {
+      return true;
+    }
+  });
+  const setPilot = (on: boolean) => {
+    setPilotState(on);
+    try {
+      localStorage.setItem("import-pilot", on ? "on" : "off");
+    } catch {
+      /* 저장 못 해도 괜찮다 */
+    }
+  };
   const [targets, setTargets] = useState<Lang[]>(["ko"]);
   const toggle = (l: Lang) => setTargets(targets.includes(l) ? targets.filter((x) => x !== l) : [...targets, l]);
   useEffect(() => {

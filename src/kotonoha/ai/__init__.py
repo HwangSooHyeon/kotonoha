@@ -39,6 +39,7 @@ FLAG_TEXT_ONLY = "text_only"  # 이미지 없이 대사만 번역됨: 화자와 
 FLAG_UNTRANSLATED = "untranslated"  # 번역되지 않음 (거절 또는 응답 누락)
 FLAG_STALE = "bible_stale"  # 설정집을 고친 것이 반영되지 않음 (다시 번역 호출이 거절되거나 응답이 빠짐)
 FLAG_PARTICLE = "particle"  # 이름 뒤 조사가 받침에 맞지 않아 보임
+FLAG_REFUSED = "refused"  # 내용 때문에 거절됨: 원문(또는 옛 번역문)을 두고, 다시 보내지 않는다 (우회 재시도 안 함)
 FLAG_REDO = "redo_failed"  # 화자를 고쳤지만 다시 번역하지 못함 (거절 또는 응답 누락): 번역문을 직접 확인
 
 
@@ -219,6 +220,7 @@ class Translator:
         self.translation = translation or PRESETS["balanced"][1]
         self.sleep = sleep
         self.calls: list[Completion] = []
+        self.last_refused = False  # 마지막 revise가 내용 때문에 거절되었다 (부른 쪽이 "거절됨"으로 표시)
 
     # ---------- 호출 ----------
     def _call(self, system: str, content: list[Block], schema: dict, choice: ModelChoice) -> Completion:
@@ -289,6 +291,7 @@ class Translator:
             return PageTranslation({r.id: _untranslated(r) for r in targets})
         result.calls.append(out)
         self._merge(result, out.output, page, known, with_missing=only is None)
+        refused = False
         if missing := [r for r in targets if r.id not in result.regions]:
             note = f"Answer only for these region ids: {[r.id for r in missing]}."
             try:
@@ -300,11 +303,13 @@ class Translator:
                 )
                 result.calls.append(out)
                 self._merge(result, out.output, page, {r.id for r in missing}, with_missing=False)
-            except (Refused, BadOutput):
+            except Refused:
+                refused = True
+            except BadOutput:
                 pass
         for r in targets:
             if r.id not in result.regions:
-                result.regions[r.id] = _untranslated(r)
+                result.regions[r.id] = _untranslated(r, refused)
         return result
 
     def _page_content(
@@ -364,6 +369,7 @@ class Translator:
     def _text_only(self, page: PageInput, bible: dict, targets: list[RegionInput]) -> PageTranslation:
         """페이지가 거절되면 대사만 한 번 더 (원문 그대로, 같은 모델). 다시 거절되면 번역되지 않음으로 둔다."""
         result = PageTranslation({})
+        refused = False
         system = prompts.text_only_system(self.source, self.target, self.display, bible)
         lines = "\n".join(f"#{r.id} [{r.kind_hint}] {json.dumps(r.ocr_text, ensure_ascii=False)}" for r in targets)
         content: list[Block] = [{"type": "text", "text": f"Page {page.number} dialogue (OCR):\n{lines}"}]
@@ -373,11 +379,13 @@ class Translator:
             self._merge(result, out.output, page, {r.id for r in targets}, with_missing=False)
             for r in result.regions.values():
                 r.flags.append(FLAG_TEXT_ONLY)
-        except (Refused, BadOutput):
+        except Refused:
+            refused = True
+        except BadOutput:
             pass
         for r in targets:
             if r.id not in result.regions:
-                result.regions[r.id] = _untranslated(r)
+                result.regions[r.id] = _untranslated(r, refused)
         return result
 
     # ---------- 설정집을 고친 뒤 ----------
@@ -389,6 +397,7 @@ class Translator:
         system = prompts.revise_system(self.source, self.target, self.display, bible)
         out: dict[int, tuple[str, str]] = {}
         todo = list(items)
+        self.last_refused = False
         for _ in range(2):
             lines = "\n".join(
                 f"#{i.id} (page {i.page}) {i.speaker or '?'} → {i.addressee or '?'}\n"
@@ -399,7 +408,10 @@ class Translator:
             text = "Edits:\n" + "\n".join(f"- {e}" for e in edits) + "\n\nLines:\n" + lines
             try:
                 c = self._call(system, [{"type": "text", "text": text}], prompts.REVISE_SCHEMA, self.translation)
-            except (Refused, BadOutput):
+            except Refused:
+                self.last_refused = True
+                break
+            except BadOutput:
                 break
             wanted = {i.id for i in todo}
             for x in c.output.get("items", []):
@@ -449,5 +461,6 @@ def _strs(v) -> list[str]:
     return [x for x in v if isinstance(x, str) and x] if isinstance(v, list) else []
 
 
-def _untranslated(r: RegionInput) -> RegionResult:
-    return RegionResult(r.id, True, 0, "dialogue", "normal", "", "low", "", r.ocr_text, "", "", [FLAG_UNTRANSLATED])
+def _untranslated(r: RegionInput, refused: bool = False) -> RegionResult:
+    flags = [FLAG_UNTRANSLATED, FLAG_REFUSED] if refused else [FLAG_UNTRANSLATED]
+    return RegionResult(r.id, True, 0, "dialogue", "normal", "", "low", "", r.ocr_text, "", "", flags)

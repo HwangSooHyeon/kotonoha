@@ -182,9 +182,10 @@ def build_mask(img: np.ndarray, r: RegionToClean, pad: int = 4) -> tuple[GlyphMa
         glyph[gy : gy + r.glyph.mask.shape[0], gx : gx + r.glyph.mask.shape[1]] = r.glyph.mask
         inner = (bx0 - x0, by0 - y0, bx1 - x0, by1 - y0)
         glyph = _inside_box(glyph, inner)
-        if _flat_ring(roi, bg):  # 고른 바탕(말풍선, 설명 칸): 분할이 놓친 가는 획(――, ……)도 상자 안 잉크면 지운다
-            extra = _inklike(area, ink, bg)  # 상자 밖까지 보고, 상자 밖으로 이어지는 덩어리(외곽선)는 뺀다
-            glyph |= _inside_box(extra, inner, INK_INSIDE_SHARE)
+        # 분할이 놓친 가는 획(――, ……): 상자 안 잉크 덩어리 (상자 밖까지 보고, 상자 밖으로 이어지는 외곽선은 뺀다).
+        # 고른 바탕(말풍선, 설명 칸)이면 모두 지우고, 상자가 그림에 걸쳤으면 글자 곁의 바탕 위 덩어리만 지운다
+        extra = _inside_box(_inklike(area, ink, bg), inner, INK_INSIDE_SHARE)
+        glyph |= extra if _flat_ring(roi, bg) else _strays_on_plain(extra, glyph, area, bg)
     else:
         glyph[by0 - y0 : by1 - y0, bx0 - x0 : bx1 - x0] = _heuristic_glyphs(roi, ink)
     if stroke is not None:  # 글자 주변 15px 안의 테두리색 픽셀까지
@@ -194,6 +195,42 @@ def build_mask(img: np.ndarray, r: RegionToClean, pad: int = 4) -> tuple[GlyphMa
     ink_c = tuple(int(v) for v in ink)
     stroke_c = tuple(int(v) for v in stroke) if stroke is not None else None
     return GlyphMask(x0, y0, mask), ink_c, stroke_c, bg
+
+
+STRAY_REACH = 10  # 글자에서 이 픽셀 안에 있는 잉크 덩어리만 (놓친 점이 이어지면 차례로 따라간다)
+STRAY_RING = 4  # 덩어리 둘레를 보는 두께
+STRAY_PLAIN = 0.75  # 둘레(글자 획은 빼고)의 이 비율 이상이 바탕색이어야 바탕 위 덩어리
+
+
+def _strays_on_plain(extra: np.ndarray, glyph: np.ndarray, area: np.ndarray, bg: np.ndarray) -> np.ndarray:
+    """분할이 놓친 덩어리 가운데 글자 곁에 있고 둘레가 바탕인 것 (말풍선 밖 그림에 걸친 상자의 줄임표 끝 점:
+    ブラよろ 44쪽). 그림 속 선이나 스크린톤은 둘레가 바탕이 아니라 남는다."""
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(extra.astype(np.uint8), connectivity=8)
+    if n <= 1:
+        return np.zeros_like(glyph)
+    h, w = labels.shape
+    plain = np.abs(area - bg).max(axis=2) <= NEAR_BG
+    ink = (extra > 0) | (glyph > 0)
+    out = glyph > 0
+    ring_k = np.ones((2 * STRAY_RING + 1, 2 * STRAY_RING + 1), np.uint8)
+    reach_k = np.ones((2 * STRAY_REACH + 1, 2 * STRAY_REACH + 1), np.uint8)
+    on_plain = {}
+    for i in range(1, n):  # 둘레가 바탕인가는 덩어리마다 한 번: 둘레를 포함하는 작은 사각형에서
+        x, y, cw, ch = (int(v) for v in stats[i, :4])
+        x0, y0, x1, y1 = max(0, x - STRAY_RING), max(0, y - STRAY_RING), min(w, x + cw + STRAY_RING), min(h, y + ch + STRAY_RING)
+        c = labels[y0:y1, x0:x1] == i
+        ring = (cv2.dilate(c.astype(np.uint8), ring_k) > 0) & ~ink[y0:y1, x0:x1]
+        if ring.any() and plain[y0:y1, x0:x1][ring].mean() >= STRAY_PLAIN:
+            on_plain[i] = (y0, y1, x0, x1)
+    while on_plain:
+        near = cv2.dilate(out.astype(np.uint8), reach_k) > 0
+        took = [i for i, (y0, y1, x0, x1) in on_plain.items() if (near[y0:y1, x0:x1] & (labels[y0:y1, x0:x1] == i)).any()]
+        if not took:
+            break
+        for i in took:
+            y0, y1, x0, x1 = on_plain.pop(i)
+            out[y0:y1, x0:x1] |= labels[y0:y1, x0:x1] == i
+    return (out & ~(glyph > 0)).astype(np.uint8)
 
 
 INSIDE_SHARE = 0.5  # 글자 픽셀 덩어리 가운데 글자 상자 안쪽이 이 비율보다 적으면 글자로 보지 않는다
@@ -261,7 +298,7 @@ def clean(img: np.ndarray, regions: list[RegionToClean], inpaint: Inpaint | None
             whole = (bubble_fill(work, r.box, r.bubble, segment) if segment else None) \
                 or bubble_erase(work, r.box, r.bubble, r.glyph)
         if whole is not None:
-            out.regions.append(_erase_bubble(work, whole, keep, lama))
+            out.regions.append(_wipe_residue(work, r.box, _erase_bubble(work, whole, keep, lama), keep))
             continue
         m, ink, stroke, _ = build_mask(work, r)
         if keep is not None:
@@ -270,7 +307,8 @@ def clean(img: np.ndarray, regions: list[RegionToClean], inpaint: Inpaint | None
         if not m.mask.any():
             out.regions.append(RegionClean(m, "none", ink, stroke))
             continue
-        out.regions.append(RegionClean(m, _fill(work, m, ink, lama), ink, stroke))
+        done = RegionClean(m, _fill(work, m, ink, lama), ink, stroke)
+        out.regions.append(_wipe_residue(work, r.box, done, keep))
     if brush is not None:
         rest = brush.full(img.shape[:2], ERASE) & ~out.changed_mask()
         n, labels, stats, _ = cv2.connectedComponentsWithStats(rest.astype(np.uint8), connectivity=8)
@@ -447,7 +485,8 @@ SAM_TEXT_COVER = 0.6  # 잡은 모양이 글자 상자의 이 비율은 덮어�
 SAM_LEAK = 0.15  # 잡은 모양의 이 비율 넘게 (조금 넓힌) 말풍선 상자 밖이면 믿지 않는다
 OUTLINE_MAX = 8  # 외곽선 두께는 이 픽셀까지 본다
 OUTLINE_SEEN = 0.3  # 가장자리 첫 겹의 어두운 비율이 이보다 낮으면 잡은 모양이 외곽선 안쪽에서 멈춘 것이다
-BUBBLE_ERASE_V = 2  # 말풍선 안 효과음 지우기 방식의 판 (바뀌면 지난번 지운 결과를 다시 쓰지 않는다, pipeline.clean_key)
+GLYPH_ERASE_V = 2  # 글자 마스크로 지우기(build_mask)의 판. 2: 그림에 걸친 상자에서도 놓친 점을 지우고, 지운 뒤 남은 원문을 지운다
+BUBBLE_ERASE_V = 3  # 말풍선 안 효과음 지우기 방식의 판 (바뀌면 지난번 지운 결과를 다시 쓰지 않는다, pipeline.clean_key) 3: 지운 뒤 남은 원문
 
 
 def _largest(m: np.ndarray) -> np.ndarray:
@@ -537,6 +576,89 @@ def lazy_sam() -> BubbleMask:
         return holder[0](crop, boxes, point)
 
     return segment
+
+
+# ---------- 지운 뒤 남은 원문 ----------
+# 지운 다음 영역 둘레를 다시 본다. 지운 곳 곁에 남은 잉크 덩어리 가운데 둘레가 바탕이고, 굵고 덩어리진 것(놓친 점,
+# 획 조각)은 원문이 남은 것으로 보고 지운다. 말풍선 외곽선이나 칸 테두리 조각은 가늘거나, 휘었거나(제 상자 넓이의
+# 40%를 못 채운다), 길쭉해서 남긴다. 샘플 25쪽에서 선 조각을 잘못 지운 것은 0개였다.
+RESIDUE_PAD = 30  # 글자 상자 밖으로 이만큼까지 본다 (감지 상자가 글자 끝을 조금 잘라 먹은 경우)
+RESIDUE_SOLID = 0.4  # 덩어리가 제 상자 넓이의 이 비율 이상을 채워야 (가늘게 휜 외곽선 조각은 못 채운다)
+RESIDUE_LONG = 4  # 긴 변이 짧은 변의 이 배수를 넘으면 선 조각 (앞서 지우며 끊긴 칸 테두리: ブラよろ 40쪽 41×6)
+RESIDUE_THICK = 1.5  # 획 가운데에서 가장자리까지 이 픽셀 이상 (굵기 3px 이상: 1~2px 선과 JPEG 잡티는 남긴다)
+
+
+def residue(work: np.ndarray, box: Box, erased: GlyphMask, ink: Color) -> np.ndarray | None:
+    """지운 뒤 남은 원문 픽셀 (work 크기 bool, 가장자리 안티에일리어싱 포함). 없으면 None.
+    지운 곳에서 STRAY_REACH 안에 있는 것부터 차례로 따라간다 (줄임표 점이 이어지면 끝까지)."""
+    h, w = work.shape[:2]
+    bx0, by0, bx1, by1 = (round(v) for v in box)
+    x0, y0 = max(0, bx0 - RESIDUE_PAD), max(0, by0 - RESIDUE_PAD)
+    x1, y1 = min(w, bx1 + RESIDUE_PAD), min(h, by1 + RESIDUE_PAD)
+    if x1 <= x0 or y1 <= y0:
+        return None
+    er = erased.full((h, w))[y0:y1, x0:x1]
+    if not er.any():
+        return None
+    area = work[y0:y1, x0:x1].astype(np.int16)
+    bg = np.median(area[er], axis=0)
+    dark = _inklike(area, np.array(ink), bg)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(dark, connectivity=8)
+    if n <= 1:
+        return None
+    plain = np.abs(area - bg).max(axis=2) <= NEAR_BG
+    ring_k = np.ones((2 * STRAY_RING + 1,) * 2, np.uint8)
+    cands = {}
+    for i in range(1, n):
+        cx, cy, cw, ch, a = (int(v) for v in st[i])
+        if a < cw * ch * RESIDUE_SOLID or max(cw, ch) > RESIDUE_LONG * min(cw, ch):
+            continue
+        if cx == 0 or cy == 0 or cx + cw == dark.shape[1] or cy + ch == dark.shape[0]:
+            continue  # 보는 창 밖으로 이어진다 (긴 외곽선, 칸 테두리)
+        c = lab[cy : cy + ch, cx : cx + cw] == i
+        if cv2.distanceTransform(np.pad(c, 1).astype(np.uint8), cv2.DIST_L2, 3).max() < RESIDUE_THICK:
+            continue
+        sx0, sy0 = max(0, cx - STRAY_RING), max(0, cy - STRAY_RING)
+        sx1, sy1 = min(dark.shape[1], cx + cw + STRAY_RING), min(dark.shape[0], cy + ch + STRAY_RING)
+        comp = lab[sy0:sy1, sx0:sx1] == i
+        ring = (cv2.dilate(comp.astype(np.uint8), ring_k) > 0) & (dark[sy0:sy1, sx0:sx1] == 0)
+        if ring.any() and plain[sy0:sy1, sx0:sx1][ring].mean() >= STRAY_PLAIN:
+            cands[i] = (sy0, sy1, sx0, sx1)
+    reach_k = np.ones((2 * STRAY_REACH + 1,) * 2, np.uint8)
+    found = np.zeros(dark.shape, bool)
+    while cands:
+        near = cv2.dilate((er | found).astype(np.uint8), reach_k) > 0
+        took = [i for i, (sy0, sy1, sx0, sx1) in cands.items()
+                if (near[sy0:sy1, sx0:sx1] & (lab[sy0:sy1, sx0:sx1] == i)).any()]
+        if not took:
+            break
+        for i in took:
+            sy0, sy1, sx0, sx1 = cands.pop(i)
+            found[sy0:sy1, sx0:sx1] |= lab[sy0:sy1, sx0:sx1] == i
+    if not found.any():
+        return None
+    full = np.zeros((h, w), bool)
+    full[y0:y1, x0:x1] = (cv2.dilate(found.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & (plain | found | (dark == 0))
+    return full
+
+
+def _wipe_residue(work: np.ndarray, box: Box, done: RegionClean, keep: np.ndarray | None) -> RegionClean:
+    """지운 영역 곁에 남은 원문을 바탕색으로 칠하고, 바꾼 픽셀에 더한다."""
+    left = residue(work, box, done.mask, done.ink)
+    if left is None:
+        return done
+    if keep is not None:
+        left &= ~keep
+    ys, xs = np.nonzero(left)
+    if not len(ys):
+        return done
+    erased = done.mask.full(work.shape[:2])
+    bg = np.median(work[erased & ~left], axis=0) if (erased & ~left).any() else np.array([255, 255, 255])
+    work[left] = bg.astype(np.uint8)
+    both = erased | left
+    ys, xs = np.nonzero(both)
+    y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+    return RegionClean(GlyphMask(int(x0), int(y0), both[y0:y1, x0:x1]), done.method, done.ink, done.stroke)
 
 
 def _erase_bubble(work: np.ndarray, e: BubbleErase, keep: np.ndarray | None, lama: Callable[[], Inpaint]

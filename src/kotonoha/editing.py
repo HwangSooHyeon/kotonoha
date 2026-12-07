@@ -18,7 +18,7 @@ from __future__ import annotations
 import numpy as np
 
 from . import cleaning
-from .ai import FLAG_PARTICLE, FLAG_REDO, FLAG_SPEAKER, FLAG_STALE, FLAG_TEXT_ONLY, FLAG_UNTRANSLATED
+from .ai import FLAG_PARTICLE, FLAG_REDO, FLAG_REFUSED, FLAG_SPEAKER, FLAG_STALE, FLAG_TEXT_ONLY, FLAG_UNTRANSLATED
 from .bible import names, normalize
 from .i18n import tr
 from .korean import particle_errors
@@ -33,7 +33,7 @@ MIN_AREA = 8  # 그려 넣는 상자의 가장 짧은 변 (원본 픽셀)
 MAX_STROKES = 200
 
 # 사람이 고치면 풀리는 검토 필요 표시
-_TEXT_FLAGS = {FLAG_UNTRANSLATED, FLAG_TEXT_ONLY, FLAG_STALE, FLAG_REDO, FLAG_PARTICLE}
+_TEXT_FLAGS = {FLAG_UNTRANSLATED, FLAG_REFUSED, FLAG_TEXT_ONLY, FLAG_STALE, FLAG_REDO, FLAG_PARTICLE}
 _SPEAKER_FLAGS = {FLAG_SPEAKER, FLAG_TEXT_ONLY}
 _REVIEW_FLAGS = _TEXT_FLAGS | _SPEAKER_FLAGS | {FLAG_OVERFLOW}
 

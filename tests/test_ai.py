@@ -7,6 +7,7 @@ import pytest
 
 from kotonoha.ai import (
     ANALYSIS_MAX_IMAGES,
+    FLAG_REFUSED,
     FLAG_SPEAKER,
     FLAG_TEXT_ONLY,
     FLAG_UNTRANSLATED,
@@ -67,7 +68,8 @@ def test_refused_page_is_retried_once_as_text_only_without_image():
 def test_refused_twice_leaves_source_untranslated():
     fake = FakeProvider(Refused("no"), Refused("no"))
     res = Translator(fake, "ja", "ko").translate_page(page(), {})
-    assert all(r.flags == [FLAG_UNTRANSLATED] and r.translation == "" for r in res.regions.values())
+    # 내용 때문에 거절됨: 작업 끝에 다시 보내지 않게 따로 표시한다 (제품 결정 "오류와 한도": 우회 재시도 안 함)
+    assert all(r.flags == [FLAG_UNTRANSLATED, FLAG_REFUSED] and r.translation == "" for r in res.regions.values())
     assert len(fake.requests) == 2
 
 
