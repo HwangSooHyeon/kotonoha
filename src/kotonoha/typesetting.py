@@ -492,6 +492,15 @@ def layout(words: list[str], chain: FontChain, size: int, ell: Area | Ellipse, j
         pre.append(pre[-1] + chain.length(w, size))
     lh = size * LINE_HEIGHT
     n_words = len(words)
+    # 줄 길이는 줄 전체를 그대로 잰다. 어절 폭의 합 + 띄어쓰기는 어림일 뿐이다: HarfBuzz(raqm)가 있는 Pillow
+    # (Linux·Windows 배포본)는 줄을 한 번에 조판해서 합보다 몇 px 넓을 수 있고, 그대로 그리면 말풍선을 넘친다.
+    exact: dict[tuple[int, int], float] = {}
+
+    def line_len(s: int, k: int) -> float:
+        if (s, k) not in exact:
+            exact[s, k] = chain.length(join.join(words[s:k]), size)
+        return exact[s, k]
+
     best: tuple[float, Layout] | None = None
     for n in range(1, n_words + 1):
         top = _band_top(area, n * lh)
@@ -510,7 +519,10 @@ def layout(words: list[str], chain: FontChain, size: int, ell: Area | Ellipse, j
                         continue
                     if s > 0 and (words[s][0] in NO_LINE_START or words[s - 1][-1] in NO_LINE_END):
                         continue  # 금칙: 줄 첫머리 닫는 문장부호 / 줄 끝 여는 괄호
-                    width = pre[k] - pre[s] + space * (k - s - 1)
+                    rough = pre[k] - pre[s] + space * (k - s - 1)
+                    if rough > avail[j - 1] * 1.1 + size:  # 어림으로도 한참 넘치면 재지 않는다
+                        continue
+                    width = line_len(s, k)
                     if width > avail[j - 1]:
                         continue
                     c = dp[j - 1][s] + ((avail[j - 1] - width) / max(avail[j - 1], 1)) ** 2

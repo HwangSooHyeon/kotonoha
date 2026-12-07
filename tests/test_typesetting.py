@@ -8,6 +8,7 @@ from kotonoha.typesetting import (
     NO_LINE_START,
     ORPHAN_SHRINK,
     FontBook,
+    FontChain,
     Placement,
     anchor_ellipse,
     as_area,
@@ -49,6 +50,30 @@ def test_lines_break_only_between_words_and_fit_the_bubble(book, text, ell):
     assert " ".join(lay.lines).split() == text.split()  # 어절이 그대로, 순서대로
     for i, line in enumerate(lay.lines):
         assert line[0] not in NO_LINE_START or i == 0
+        y0, y1 = lay.top + i * lay.line_height, lay.top + (i + 1) * lay.line_height
+        lo, hi = as_area(ell).hspan(y0, y1)
+        assert chain.length(line, lay.size) <= hi - lo + 1e-6
+
+
+class _Shaped(FontChain):
+    """줄을 한 번에 조판하면 어절 폭의 합보다 넓어지는 글꼴 (HarfBuzz가 있는 Pillow에서 실제로 생긴다, CI Linux)."""
+
+    def squeezed(self, k: float) -> FontChain:
+        return _Shaped(self.faces, k)
+
+    def length(self, text: str, size: int) -> float:
+        inner = sum(1 for i, c in enumerate(text) if c == " " and 0 < i < len(text) - 1)
+        return super().length(text, size) + 0.15 * size * inner
+
+
+@pytest.mark.parametrize("text", SENTENCES)
+@pytest.mark.parametrize("ell", ELLIPSES)
+def test_lines_are_measured_whole_not_as_a_sum_of_words(book, text, ell):
+    chain = _Shaped(book.chain("dialogue").faces)
+    lay = fit(text, chain, ell, 60, 14)
+    if lay is None:
+        return
+    for i, line in enumerate(lay.lines):
         y0, y1 = lay.top + i * lay.line_height, lay.top + (i + 1) * lay.line_height
         lo, hi = as_area(ell).hspan(y0, y1)
         assert chain.length(line, lay.size) <= hi - lo + 1e-6
