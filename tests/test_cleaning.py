@@ -164,20 +164,23 @@ def test_sfx_in_a_bubble_is_replaced():
     assert treatment_of(sfx, "ko", "ignore", bubble=True) == "ignore"  # 사람이 고른 것이 먼저
 
 
-def test_bubble_with_only_punctuation_is_left_as_drawn():
-    # 「!!」 「？」 「……」은 어느 언어로도 같다: 지우고 다시 쓰면 원문보다 작아지기만 한다
-    from kotonoha.ai import RegionResult
-    from kotonoha.pipeline import treatment_of
+def test_bubble_with_only_marks_is_sized_by_the_height_of_the_marks():
+    # 「！！」: 획 굵기로 재면 세로획이 가늘어 원문보다 훨씬 작게 나온다 (ブラよろ 44쪽 9.5px). 기호 높이로 잰다
+    import numpy as np
 
-    def line(src, kind="dialogue"):
-        return RegionResult(1, True, 1, kind, "shout", "", "", "", src, src, "")
+    from kotonoha.pipeline import MARK_HEIGHT, marks_size, source_target
+    from kotonoha.vision import DetectedRegion, GlyphMask
 
-    for src in ("！！", "!!", "？", "……", "!?", " ♡ "):
-        assert treatment_of(line(src), "ko", bubble=True) == "ignore", src
-    assert treatment_of(line("！！", "sfx"), "ko", bubble=True) == "ignore"
-    assert treatment_of(line("７月―"), "ko", bubble=True) == "replace"
-    assert treatment_of(line("はい!!"), "ko", bubble=True) == "replace"
-    assert treatment_of(line("！！"), "ko", "replace", bubble=True) == "replace"  # 사람이 고르면 바꿔 쓴다
+    side = np.zeros((40, 30), bool)  # 높이 36의 「!」 둘이 옆으로 (세로쓰기의 가로 묶음)
+    for x in (4, 20):
+        side[2:28, x:x + 5] = True
+        side[32:38, x:x + 5] = True
+    det = DetectedRegion((0, 0, 30, 40), "bubble_text", 0.9, None, "！！", GlyphMask(0, 0, side))
+    assert source_target(det, (2000, 1400, 3), 12) == round(36 / MARK_HEIGHT)
+    stacked = np.zeros((80, 10), bool)  # 위아래로 쌓인 둘: 하나의 높이로
+    stacked[2:38, 2:8] = stacked[42:78, 2:8] = True
+    assert marks_size(stacked, "!!", True) == 38 / MARK_HEIGHT
+    assert marks_size(side, "はい!!", True) is None and marks_size(side, "……", True) is None
 
 
 def _ellipse(shape, center=(120, 150), axes=(71, 121)):

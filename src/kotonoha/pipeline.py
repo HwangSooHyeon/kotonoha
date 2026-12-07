@@ -951,14 +951,8 @@ def _restore(out: Path, rel: PurePosixPath, dest: Path) -> bool:
     return True
 
 
-def symbols_only(text: str) -> bool:
-    """글자 없이 문장 부호·기호만 있는 말 (「!!」 「？」 「……」 「♡」). 어느 언어로도 같으니 원문을 그대로 둔다
-    (번역해서 다시 쓰면 원문보다 작아지기만 했다: ブラよろ 44쪽 「!!」)."""
-    return bool(text.strip()) and not any(c.isalnum() for c in text)
-
-
 def _treatment(r: RegionResult, target: str, bubble: bool = False) -> str:
-    if not r.is_text or already_target(r.source_text, target) or symbols_only(r.source_text):
+    if not r.is_text or already_target(r.source_text, target):
         return "ignore"
     if FLAG_UNTRANSLATED in r.flags or not r.translation:
         return "keep"
@@ -1028,9 +1022,27 @@ def _upright(box: Box) -> bool:
     return (box[3] - box[1]) >= (box[2] - box[0])
 
 
+MARKS = set("!?！？‼⁇⁈⁉")
+MARK_HEIGHT = 0.78  # 본명조·본고딕에서 「!」 「?」의 높이 ÷ 글자 크기
+
+
+def marks_size(glyph: np.ndarray | None, text: str, upright: bool) -> float | None:
+    """느낌표·물음표만 있는 말(「!!」 「？」)의 원문 글자 크기: 기호의 높이로 잰다. 획 굵기로 재면 세로획이 가늘어서
+    원문보다 훨씬 작게 나온다 (ブラよろ 44쪽 「！！」: 9.5 → 46). 세로쓰기에서 위아래로 쌓였으면 하나의 높이로."""
+    marks = [c for c in text if not c.isspace()]
+    if not marks or any(c not in MARKS for c in marks) or glyph is None or not glyph.any():
+        return None
+    ys, xs = np.nonzero(glyph)
+    h, w = np.ptp(ys) + 1, np.ptp(xs) + 1
+    if upright and len(marks) > 1 and w < h / len(marks):
+        h /= len(marks)
+    return float(h / MARK_HEIGHT)
+
+
 def source_target(det: DetectedRegion, image_shape, min_size: int) -> int | None:
     """원문 글자 크기를 따른 번역문 최대 크기 (원문 방향은 상자 모양으로 본다: 세로로 길면 세로쓰기)."""
-    s = source_size(_glyph_in_box(det), _upright(det.box), det.ocr_text)
+    g, upright = _glyph_in_box(det), _upright(det.box)
+    s = marks_size(g, det.ocr_text, upright) or source_size(g, upright, det.ocr_text)
     if s is None:
         return None
     top = round(min(image_shape[:2]) * SOURCE_SIZE_MAX)

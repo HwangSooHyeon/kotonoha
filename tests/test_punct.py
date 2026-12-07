@@ -16,12 +16,14 @@ def test_korean_ellipsis_is_three_middle_dots_with_a_period_only_at_the_end_of_a
     assert ellipses("「그만……」", "ko") == "「그만⋯.」"
     assert ellipses("……", "ko") == "⋯"  # 말없음 말풍선
     assert ellipses("사실은・・・ 내가", "ko") == "사실은⋯ 내가"
+    assert ellipses("！！", "ko") == "!!" and ellipses("뭐？……", "ko") == "뭐?⋯."
 
 
 def test_japanese_and_english_follow_their_own_conventions():
     assert ellipses("無理だ…", "ja") == ellipses("無理だ...", "ja") == "無理だ……"
     assert ellipses("No way……", "en") == ellipses("No way⋯", "en") == "No way..."
     assert ellipses("無理だ…", "zz") == "無理だ…"
+    assert ellipses("！？", "ja") == "！？" and ellipses("What？！", "en") == "What?!"
 
 
 def test_translations_from_claude_use_the_target_conventions():
