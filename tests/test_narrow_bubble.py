@@ -110,3 +110,28 @@ def test_speech_level_check_sees_endings_before_a_vocative_and_ignores_nouns_in_
     assert not keeps_voice("이대로 시골에 돌아가고 싶어어어어!!", "시골 갈래!!", [])
     assert not keeps_voice("무리야⋯.", "무리.", [])
     assert keeps_voice("이대로 시골에 돌아가고 싶어어어어!!", "시골 가고 싶어어어!!", [])
+
+
+def test_regions_that_are_not_replaced_are_protected_from_cleaning(tmp_path, monkeypatch):
+    from kotonoha import pipeline
+
+    canvas, img, det = narrow_page(tmp_path)
+    other = DetectedRegion((40.0, 40.0, 90.0, 60.0), "bubble_text", 0.9, None, "OK", None)
+    untranslated = DetectedRegion((40.0, 700.0, 90.0, 720.0), "bubble_text", 0.9, None, "…", None)
+    page = PageInput(1, img, [RegionInput(1, det.box, "bubble_text", det.ocr_text, 0),
+                              RegionInput(2, other.box, "bubble_text", "OK", 0)])
+    res = {1: RegionResult(**region(1, translation="구급차!!", source_text=det.ocr_text)),
+           2: RegionResult(**region(2, translation="OK", source_text="OK"))}
+    seen = {}
+    real = pipeline.clean
+    monkeypatch.setattr(pipeline, "clean", lambda *a, **k: seen.setdefault("protect", a[5]) and real(*a, **k))
+    render_page(canvas, img, [det, other], page, res, "ko", FontBook.korean, Translator(FakeProvider({"items": []}),
+                "ja", "ko"), no_inpaint, styles={2: RegionStyle(treatment="ignore")}, others=[untranslated])
+    assert sorted(r.box for r in seen["protect"]) == sorted([other.box, untranslated.box])
+
+
+def test_a_size_the_person_chose_is_not_sent_for_shorter_words(tmp_path):
+    # 짧은 말도 사람이 정한 크기로 그리니 커지지 않는다: 물어도 늘 버리므로 묻지 않는다
+    fake = FakeProvider({"items": [{"id": 1, "translation": "구급차 왔습니다!!"}]})
+    rep = render(tmp_path, "구급차 도착했습니다!!", fake, RegionStyle(size=20))
+    assert fake.requests == [] and rep.translation == "구급차 도착했습니다!!"

@@ -482,9 +482,9 @@ def _axis(area: Area, spans: list[tuple[float, float] | None], widths: list[floa
 
 def layout(words: list[str], chain: FontChain, size: int, ell: Area | Ellipse, join: str = " ") -> Layout | None:
     """어절 단위로만 끊어서 자리(말풍선 안쪽 또는 타원) 안에 넣는다. 줄 수마다 DP로 줄 길이를 고르게. 안 되면 None.
-    줄마다 그 높이에서 쓸 수 있는 가로 구간의 가운데에 놓는다. join: 단위 사이 ("" = 띄어쓰기 없는 언어).
-    한국어도 어절 안에서는 끊지 않는다: 좁은 말풍선이면 짧게 번역하고, 장평을 줄이고, 그래도 안 되면 글자를 줄인다
-    (제품 결정 "좁은 말풍선")."""
+    줄들은 한 가운데 축에 맞춘다 (_axis: 모든 줄이 들어가는 축이 없을 때만 줄마다 제 구간의 가운데).
+    join: 단위 사이 ("" = 띄어쓰기 없는 언어). 한국어도 어절 안에서는 끊지 않는다: 좁은 말풍선이면 장평을 줄이고,
+    그래도 원문 크기의 80% 밑이면 짧은 번역을 받고, 그래도 안 되면 글자를 줄인다 (제품 결정 "좁은 말풍선")."""
     area = as_area(ell)
     space = chain.length(join, size) if join else 0.0
     pre = [0.0]
@@ -492,8 +492,8 @@ def layout(words: list[str], chain: FontChain, size: int, ell: Area | Ellipse, j
         pre.append(pre[-1] + chain.length(w, size))
     lh = size * LINE_HEIGHT
     n_words = len(words)
-    # 줄 길이는 줄 전체를 그대로 잰다. 어절 폭의 합 + 띄어쓰기는 어림일 뿐이다: HarfBuzz(raqm)가 있는 Pillow
-    # (Linux·Windows 배포본)는 줄을 한 번에 조판해서 합보다 몇 px 넓을 수 있고, 그대로 그리면 말풍선을 넘친다.
+    # 줄 길이는 줄 전체를 그대로 잰다. 어절 폭의 합 + 띄어쓰기는 어림일 뿐이다: HarfBuzz(raqm)가 켜진 Pillow
+    # (시스템에 libfribidi가 있는 Linux, 예: CI)는 줄을 한 번에 조판해서 합보다 몇 px 넓을 수 있고, 그대로 그리면 말풍선을 넘친다.
     exact: dict[tuple[int, int], float] = {}
 
     def line_len(s: int, k: int) -> float:

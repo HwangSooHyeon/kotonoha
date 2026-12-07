@@ -866,7 +866,8 @@ class JobPipeline:
         job = self.lib.job(self.job_id)
         canvas, img, _ = self._load(c)
         trs = self.lib.translations(self.job_id, c.id)
-        regs = [r for r in self.lib.regions(c.id) if r.id in trs]
+        every = self.lib.regions(c.id)
+        regs = [r for r in every if r.id in trs]
         page = PageInput(c.idx + 1, img, [RegionInput(r.tag, r.box, r.kind_hint, r.ocr_text, 0) for r in regs])
         results = {r.tag: trs[r.id].result for r in regs}
         # 다시 그릴 때(설정집이나 결과를 고친 뒤) 그대로인 대사는 지난번 크기로 그리고 더 짧은 번역을 다시 받지
@@ -878,7 +879,9 @@ class JobPipeline:
         replaced = [r for r in regs if treatment_of(results[r.tag], job.spec.target, styles[r.tag].treatment,
                                                     in_bubble(r.box, r.bubble_box)) == "replace"]
         whole = {r.tag: bb for r in replaced if (bb := _bubble_of(dets[r.tag], results[r.tag])) is not None}
-        key = clean_key(replaced, b, whole)
+        done = {r.id for r in replaced}
+        kept = [r for r in every if r.id not in done]
+        key = clean_key(replaced, b, whole, kept)
         jc = self.lib.job_canvas(self.job_id, c.id)
         reuse = self._reuse(jc, img, [trs[r.id] for r in replaced]) if jc.clean_key == key else None
         vertical = self.vertical(job.spec.target)
@@ -886,7 +889,7 @@ class JobPipeline:
         outcome, reports = render_page(
             canvas, img, [dets[r.tag] for r in regs], page, results, job.spec.target,
             lambda: self.fonts(job.spec.target, vertical), self.tr, self.inpaint, styles, brush, reuse, vertical,
-            self.segment, bible,
+            self.segment, bible, [dets[r.tag] if r.tag in dets else self.lib.detected(r) for r in kept if r.id not in trs],
         )
         staged = []
         if outcome.cleaned is not None:
@@ -1028,15 +1031,18 @@ def treatment_of(r: RegionResult, target: str, chosen: str = "", bubble: bool = 
     return _treatment(r, target, bubble)
 
 
-def clean_key(replaced: list[RegionRec], brush: BrushRec | None, whole: dict[int, Box] | None = None) -> str:
+def clean_key(replaced: list[RegionRec], brush: BrushRec | None, whole: dict[int, Box] | None = None,
+              kept: list[RegionRec] | None = None) -> str:
     """지우기의 입력: 지울 영역(꼬리표, 글자 마스크, 상자)과 붓. 같으면 지운 결과도 같다.
+    kept: 바꾸지 않는 영역 (지우기가 건드리지 않게 지키는 글자). 이것이 바뀌어도 다시 지운다.
     whole: 말풍선을 통째로 지울 영역(꼬리표 → 말풍선 상자). 그 방식의 판과 말풍선 모델이 있는지도 넣는다
     (말풍선 모델을 나중에 받으면 다시 지운다). 나머지는 글자 마스크로 지우는 방식의 판을 넣는다 (바뀌면 다시 지운다)."""
     whole = whole or {}
     sam = not assets.missing(assets.SAM) if whole else None
     data = [[r.tag, r.glyph_file, list(r.box)]
             + ([list(whole[r.tag]), BUBBLE_ERASE_V, sam] if r.tag in whole else [GLYPH_ERASE_V])
-            for r in replaced] + [[brush.file, brush.x, brush.y] if brush else None]
+            for r in replaced] + [[brush.file, brush.x, brush.y] if brush else None] \
+        + [[r.tag, r.glyph_file, list(r.box)] for r in kept or []]
     return hashlib.sha1(json.dumps(data).encode()).hexdigest()
 
 
@@ -1222,16 +1228,19 @@ def render_page(
     vertical: bool = False,
     segment: BubbleMask | None = None,
     bible: dict | None = None,
+    others: list[DetectedRegion] | None = None,
 ) -> tuple[PageOutcome, list[RegionReport]]:
     """지우기 → 식자(넘치면 짧게 다시) → 주석. img는 바꾸지 않는다.
 
     styles: 영역 번호 → 사람이 고친 처리 방식·배치와 지난번 크기. brush: 마스크 붓.
     reuse: 지난번 지운 결과 (지울 영역과 붓이 그대로일 때. 영역 순서는 교체할 영역의 페이지 순서).
+    others: 이 페이지에서 번역하지 않은 영역 (지우기가 그 글자를 건드리지 않게).
     bible: 그 이야기의 설정집 (대사를 줄일 때 말투·이름을 지키게)."""
     styles = styles or {}
     plain = RegionStyle()
     reports: dict[int, RegionReport] = {}
     replace: list[tuple[RegionInput, DetectedRegion, RegionResult]] = []
+    kept: list[DetectedRegion] = list(others or [])
     annotate: list[tuple[RegionInput, DetectedRegion, RegionResult]] = []
     for ri, det in zip(page.regions, regions, strict=True):
         res = results[ri.id]
@@ -1242,13 +1251,15 @@ def render_page(
         )
         if t == "replace":
             replace.append((ri, det, res))
-        elif t == "annotate":
-            annotate.append((ri, det, res))
+        else:
+            kept.append(det)
+            if t == "annotate":
+                annotate.append((ri, det, res))
     if not replace and not annotate and brush is None:
         return PageOutcome(c.name, img, img, None, []), list(reports.values())
 
     cleaned = reuse or clean(img, [RegionToClean(det.box, det.glyph, _bubble_of(det, res)) for _, det, res in replace],
-                             inpaint, brush, segment)
+                             inpaint, brush, segment, [RegionToClean(d.box, d.glyph) for d in kept])
     image = cleaned.image
     typesets: list[TypesetResult] = []
     max_size, min_size = default_sizes(img.shape)
@@ -1277,8 +1288,10 @@ def render_page(
         # 넘치거나, 좁은 말풍선에서 원문 크기보다 많이 작아진 대사: 더 짧은 번역을 한 번에 받는다 (제품 결정 "좁은 말풍선").
         # 말투·이름을 지켰고 (좁은 말풍선은) 충분히 커질 때만 쓴다. 지난번 크기로 다시 그릴 때는 다시 묻지 않는다.
         drawn = {pl.region_id: pl.size for pl in first.placed}
+        # 사람이 크기를 정한 대사는 좁아도 묻지 않는다: 짧은 말도 그 크기로 그리니 커지지 않아 늘 버린다
         asks = [p for p in placements if styles.get(p.region_id, plain).may_shorten
-                and (p.region_id in first.overflow or _narrow(p, drawn.get(p.region_id), target))]
+                and (p.region_id in first.overflow
+                     or (not styles.get(p.region_id, plain).size and _narrow(p, drawn.get(p.region_id), target)))]
         if asks and _shorten(asks, first.overflow, {ri.id: res for ri, _, res in replace}, image, book,
                              (max_size, min_size), target, tr, bible, reports):
             first = typeset(image, placements, book, (max_size, min_size))
