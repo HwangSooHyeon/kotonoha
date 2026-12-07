@@ -332,6 +332,32 @@ export default function App() {
     window.addEventListener("kotonoha:settings", on);
     return () => window.removeEventListener("kotonoha:settings", on);
   }, []);
+  // 작업 알림(notify.py)을 누르면: 끝난 작업은 결과 보기, 시험 번역 확인·실패·로그인·한도는 작품 화면(그 카드가 있다)
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ jobId: number; workId: number; kind: string }>).detail;
+      if (!d) return;
+      setView(d.kind === "done" ? { kind: "viewer", jobId: d.jobId, workId: d.workId } : { kind: "work", id: d.workId });
+    };
+    window.addEventListener("kotonoha:open-job", on);
+    return () => window.removeEventListener("kotonoha:open-job", on);
+  }, []);
+  // Windows·Linux: 창이 앞에 있는지 엔진에 알린다 (앞에 있으면 작업 알림을 띄우지 않는다. macOS는 앱이 직접 안다)
+  useEffect(() => {
+    type FrontApi = { api?: { app_front?: (front: boolean) => unknown } };
+    const tell = (front: boolean) => (window.pywebview as FrontApi | undefined)?.api?.app_front?.(front);
+    const focus = () => tell(true);
+    const blur = () => tell(false);
+    const ready = () => tell(document.hasFocus());
+    window.addEventListener("focus", focus);
+    window.addEventListener("blur", blur);
+    window.addEventListener("pywebviewready", ready);
+    return () => {
+      window.removeEventListener("focus", focus);
+      window.removeEventListener("blur", blur);
+      window.removeEventListener("pywebviewready", ready);
+    };
+  }, []);
   // 띠의 검색: 서재의 작품을 제목·지은이로 거른다. 다른 화면에서 치면 서재로 간다.
   const [query, setQuery] = useState("");
   const search = (q: string) => {

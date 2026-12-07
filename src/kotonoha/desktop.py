@@ -368,6 +368,10 @@ def main(argv: list[str] | None = None) -> int:
     titlebar.attach(window)
     drop_ready = attach_window(state, window)
     attach_watch(window, self_test)
+    if state.runner is not None and not self_test:
+        from . import notify
+
+        notify.attach(window, state.runner.runner.events, state.lib)  # 끝남·실패·확인할 때 알림 (OS 알림)
     if state.runner is not None:
         state.runner.start()
     if state.editor is not None:
