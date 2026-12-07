@@ -331,6 +331,7 @@ export type Connect = {
   ui_lang: "" | "ko" | "en" | "ja";
   reduce_transparency: boolean;
   check_updates: boolean;
+  pilot: boolean;
   claude: {
     installed: boolean;
     version?: string;

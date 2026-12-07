@@ -29,7 +29,9 @@ from kotonoha import assets
 
 # 글꼴 라이선스 원문 (OFL은 글꼴과 함께 배포해야 한다)
 LICENSE_URLS = {
-    "Pretendard-OFL.txt": "https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/LICENSE.txt",
+    "NotoSerifKR-OFL.txt": "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/LICENSE",
+    "NotoSansKR-OFL.txt": "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/LICENSE",
+    "BlackHanSans-OFL.txt": "https://raw.githubusercontent.com/google/fonts/5026800714d07231937d92eb4cceabf06e05d74e/ofl/blackhansans/OFL.txt",
     "ComicNeue-OFL.txt": "https://raw.githubusercontent.com/google/fonts/5026800714d07231937d92eb4cceabf06e05d74e/ofl/comicneue/OFL.txt",
 }
 

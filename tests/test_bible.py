@@ -129,3 +129,17 @@ def test_renaming_carries_the_new_name_into_bible_text_with_particles():
 def test_particle_check_looks_past_quotes():
     assert particle_errors("'하룬'라고 불러", ["하룬"]) == [("하룬", "라고")]
     assert particle_errors("「하룬」이라고 불러", ["하룬"]) == []
+
+
+def test_wrong_particles_after_names_are_fixed_when_the_form_is_certain():
+    from kotonoha.korean import fix_particles
+
+    names = ["하룬", "하루토", "카일"]
+    assert fix_particles("하룬는 어디 있어? 하룬를 봤어", names) == "하룬은 어디 있어? 하룬을 봤어"
+    assert fix_particles("하루토은 하룬와 하루토과", names) == "하루토는 하룬과 하루토와"
+    assert fix_particles("카일으로 정했어. '하룬'라고 불러", names) == "카일로 정했어. '하룬'이라고 불러"
+    assert fix_particles("하룬가 왔어. 하룬예요. 하루토이에요", names) == "하룬이 왔어. 하룬이에요. 하루토예요"
+    # 받침 뒤 「야」: 부름(하룬아)인지 「이다」(하룬이야)인지 정할 수 없다 — 두고 표시
+    assert fix_particles("하룬야!", names) == "하룬야!" and particle_errors("하룬야!", names)
+    ok = ["하룬은 어디 있어?", "하룬이가 왔어", "하룬 씨는?", "하룬아!", "하루토야!", "카일로 정했어", "마하룬는"]
+    assert all(fix_particles(t, names) == t for t in ok)

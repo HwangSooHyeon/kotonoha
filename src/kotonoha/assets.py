@@ -73,14 +73,62 @@ LAMA = _hf(
     "models/lama/lama-manga-dynamic.onnx",
     "de31ffa5ba26916b8ea35319f6c12151ff9654d4261bccf0583a69bb095315f9", 206291843, "Apache-2.0",
 )
-_PRETENDARD = "https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/public/static"
-PRETENDARD_SEMIBOLD = Asset(
-    "fonts/Pretendard-SemiBold.otf", f"{_PRETENDARD}/Pretendard-SemiBold.otf",
-    "c89bc43027dc7cde5726e96223376f8eec09302b2fc1f8147fd5b57cfc376118", 1583704, "OFL-1.1",
+# 말풍선 안 효과음을 지울 때 말풍선 모양을 잡는다: SAM 2.1 hiera-small (int8, Meta, Apache-2.0).
+# 그래프(.onnx)와 가중치(.onnx_data)가 나뉘어 있고, 그래프가 가중치 파일을 이 이름으로 찾으므로 같은 폴더에 둔다.
+# 무료로 쓸 수 있는 SAM 계열 12가지를 견준 결과 (research/2026-12-07-bubble-segmentation.md)
+_SAM = ("onnx-community/sam2.1-hiera-small-ONNX", "e0218acf80c8609ba2c7e53ef9666927653193fa")
+SAM_ENCODER = _hf(
+    *_SAM, "onnx/vision_encoder_int8.onnx", "models/sam2/vision_encoder_int8.onnx",
+    "7100280540d274d3b05551b452f8ee09254fcd98e0ec10f0696bf704a147291b", 577249, "Apache-2.0",
 )
-PRETENDARD_EXTRABOLD = Asset(
-    "fonts/Pretendard-ExtraBold.otf", f"{_PRETENDARD}/Pretendard-ExtraBold.otf",
-    "c35fe941b7568d52a96010561540e47f9d3948dfde66ba25bc1908233e0a40cd", 1568512, "OFL-1.1",
+SAM_ENCODER_DATA = _hf(
+    *_SAM, "onnx/vision_encoder_int8.onnx_data", "models/sam2/vision_encoder_int8.onnx_data",
+    "95f8bf65fb498976bd76e7dc2fd3c7fc0dd1bd2dd38b939fbad2621666cb0967", 59730848, "Apache-2.0",
+)
+SAM_DECODER = _hf(
+    *_SAM, "onnx/prompt_encoder_mask_decoder_int8.onnx", "models/sam2/prompt_encoder_mask_decoder_int8.onnx",
+    "f627de5d0067bb0cecd4dedc47e3a402e0d746f9f46edd9169cd7bf3d5d0b638", 289885, "Apache-2.0",
+)
+SAM_DECODER_DATA = _hf(
+    *_SAM, "onnx/prompt_encoder_mask_decoder_int8.onnx_data", "models/sam2/prompt_encoder_mask_decoder_int8.onnx_data",
+    "95ffcc679712b94e038428fc7d4875bcfd9e42b068bd833f166db3526dfcb07c", 8662016, "Apache-2.0",
+)
+SAM = [SAM_ENCODER, SAM_ENCODER_DATA, SAM_DECODER, SAM_DECODER_DATA]
+# 한국어 식자 (2026-12-07): 본명조(Noto Serif KR) 다섯 굵기 + 굵은 대사용 본고딕(Noto Sans KR) 두 굵기. 원문 획 굵기를 재서
+# 가장 가까운 굵기를 고른다 (typesetting.FontBook.korean). 효과음·주석은 검은고딕(Black Han Sans). 모두 OFL-1.1
+_NOTO = "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c"
+NOTO_SERIF_KR_LIGHT = Asset(
+    "fonts/NotoSerifKR-Light.otf", f"{_NOTO}/Serif/SubsetOTF/KR/NotoSerifKR-Light.otf",
+    "8430b8df32d70c54260027c45aee579840839da514d2b234bcd7c2c77bea7fa8", 7838800, "OFL-1.1",
+)
+NOTO_SERIF_KR_REGULAR = Asset(
+    "fonts/NotoSerifKR-Regular.otf", f"{_NOTO}/Serif/SubsetOTF/KR/NotoSerifKR-Regular.otf",
+    "5ea012e15cb7eacc1f680aee1703f3b164791b1443ea3e52b65080cca5d179cf", 7669020, "OFL-1.1",
+)
+NOTO_SERIF_KR_MEDIUM = Asset(
+    "fonts/NotoSerifKR-Medium.otf", f"{_NOTO}/Serif/SubsetOTF/KR/NotoSerifKR-Medium.otf",
+    "4635a54699624f9235ff4511e932dd8229edce678bdb00d43f46b4668b151062", 7769336, "OFL-1.1",
+)
+NOTO_SERIF_KR_SEMIBOLD = Asset(
+    "fonts/NotoSerifKR-SemiBold.otf", f"{_NOTO}/Serif/SubsetOTF/KR/NotoSerifKR-SemiBold.otf",
+    "a63051d299d7219132a98ff3c2b76a62022344e50e9f3b50fdb9b0ee4560f583", 7610748, "OFL-1.1",
+)
+NOTO_SERIF_KR_BOLD = Asset(
+    "fonts/NotoSerifKR-Bold.otf", f"{_NOTO}/Serif/SubsetOTF/KR/NotoSerifKR-Bold.otf",
+    "263408609ef416d597718ea91055379867d3e7086fa32f049996995d4e715e55", 7910236, "OFL-1.1",
+)
+NOTO_SANS_KR_BOLD = Asset(
+    "fonts/NotoSansKR-Bold.otf", f"{_NOTO}/Sans/SubsetOTF/KR/NotoSansKR-Bold.otf",
+    "5a6ceb287ed2fc6cfc6213144ebea68cbd94b20fc9eb873d8486493bf02d9bda", 4816044, "OFL-1.1",
+)
+NOTO_SANS_KR_BLACK = Asset(
+    "fonts/NotoSansKR-Black.otf", f"{_NOTO}/Sans/SubsetOTF/KR/NotoSansKR-Black.otf",
+    "a9977a588488d2a7f544bb2b589b01bed071dca64a4655d438696301b527884b", 5033248, "OFL-1.1",
+)
+BLACK_HAN_SANS = Asset(
+    "fonts/BlackHanSans-Regular.ttf",
+    "https://raw.githubusercontent.com/google/fonts/5026800714d07231937d92eb4cceabf06e05d74e/ofl/blackhansans/BlackHanSans-Regular.ttf",
+    "31960809284026681774a8e52dc19ebcad26cf69b0ad9d560f288296fbb52739", 998424, "OFL-1.1",
 )
 
 # 한국어 원문 인식 (0단계 검증 5): PP-OCRv5 줄 감지 + 한국어 인식
@@ -120,18 +168,21 @@ COMIC_NEUE_BOLD = Asset(
 )
 
 # 원문 언어 → 그 파이프라인에 필요한 파일
-FOR_JA = [DETECTOR, BABERU_VISION, BABERU_PREFILL, BABERU_STEP, BABERU_VOCAB, TEXT_MASK, LAMA]
-FOR_KO = [DETECTOR, PPOCR_DET, PPOCR_KO_REC, PPOCR_KO_DICT, TEXT_MASK, LAMA]
+FOR_JA = [DETECTOR, BABERU_VISION, BABERU_PREFILL, BABERU_STEP, BABERU_VOCAB, TEXT_MASK, LAMA, *SAM]
+FOR_KO = [DETECTOR, PPOCR_DET, PPOCR_KO_REC, PPOCR_KO_DICT, TEXT_MASK, LAMA, *SAM]
 SOURCE = {"ja": FOR_JA, "ko": FOR_KO}
 # 번역 언어 → 식자에 필요한 글꼴
-FOR_KO_TYPESETTING = [PRETENDARD_SEMIBOLD, PRETENDARD_EXTRABOLD]
+FOR_KO_TYPESETTING = [
+    NOTO_SERIF_KR_LIGHT, NOTO_SERIF_KR_REGULAR, NOTO_SERIF_KR_MEDIUM, NOTO_SERIF_KR_SEMIBOLD, NOTO_SERIF_KR_BOLD,
+    NOTO_SANS_KR_BOLD, NOTO_SANS_KR_BLACK, BLACK_HAN_SANS,
+]
 FOR_JA_TYPESETTING = [GENEI_ANTIQUE_N, GENEI_ANTIQUE_P]
 FOR_EN_TYPESETTING = [COMIC_NEUE_REGULAR, COMIC_NEUE_BOLD]
 TYPESETTING = {"ko": FOR_KO_TYPESETTING, "ja": FOR_JA_TYPESETTING, "en": FOR_EN_TYPESETTING}
 ALL = list(dict.fromkeys(FOR_JA + FOR_KO + FOR_KO_TYPESETTING + FOR_JA_TYPESETTING + FOR_EN_TYPESETTING))
 
 
-BASE = [DETECTOR, TEXT_MASK, LAMA]  # 원문 언어와 상관없이 쓰는 것
+BASE = [DETECTOR, TEXT_MASK, LAMA, *SAM]  # 원문 언어와 상관없이 쓰는 것
 # 묶음: 받기·지우기 단위. 화면에는 이 순서로 보인다
 PACKS: dict[str, list[Asset]] = {
     "base": BASE,

@@ -165,7 +165,7 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
     from .importplan import commit_import, plan_import
     from .jobs import enqueue, unique_output
     from .library import CANCELLED, DONE, PAUSED, PILOT_PAGES, PILOT_PENDING, RUNNING, BibleConflict, JobSpec, Library
-    from .pipeline import FLAG_OVERFLOW, RegionStyle, ellipse_box, placement, treatment_of
+    from .pipeline import FLAG_OVERFLOW, RegionStyle, ellipse_box, in_bubble, placement, treatment_of
     from .previews import Previews, brush_png
 
     lib: Library = st.lib
@@ -711,7 +711,7 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             t = trs.get(r.id)
             res = t.result if t else None
             style = RegionStyle.of(t) if t else RegionStyle()
-            treatment = treatment_of(res, job.spec.target, style.treatment) if res else ""
+            treatment = treatment_of(res, job.spec.target, style.treatment, in_bubble(r.box, r.bubble_box)) if res else ""
             ell = placement(treatment, r.box, r.bubble_box, style.box, shape) if res and shape else None
             if treatment == "annotate" and not style.box and t and t.text_bbox:  # 그린 자리 (빈 쪽을 골랐다)
                 x0, y0, x1, y1 = t.text_bbox

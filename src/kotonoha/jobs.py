@@ -27,7 +27,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .ai.provider import AuthRequired, LimitReached, Provider, Transient
-from .cleaning import Inpaint, lazy_lama
+from .cleaning import BubbleMask, Inpaint, lazy_lama, lazy_sam
 from .export import output_path
 from .i18n import tr
 from .library import CANCELLED, DONE, FAILED, PAUSED, RUNNING, WAITING, Job, JobSpec, Library
@@ -149,6 +149,7 @@ class Runner:
         vision: Callable[[str], object] | None = None,
         fonts: Callable[[str, bool], FontBook] | None = None,
         inpaint: Inpaint | None = None,
+        segment: BubbleMask | None = None,
         events: EventBus | None = None,
         auto_resume: bool = True,
         clock: Callable[[], float] = time.time,
@@ -167,6 +168,7 @@ class Runner:
         self._visions: dict[str, object] = {}
         self._fonts: dict[tuple[str, bool], FontBook] = {}
         self.inpaint = inpaint or lazy_lama()
+        self.segment = segment or lazy_sam()  # 말풍선 안 효과음을 지울 때 말풍선 모양
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._sleep = sleep or self._wait
@@ -248,7 +250,7 @@ class Runner:
 
     def pipeline(self, job_id: int, note: Callable[[str], None]) -> JobPipeline:
         return JobPipeline(self.lib, job_id, self.provider, self._vision, self._fonts_book, self.inpaint, note,
-                           self.fetch_assets)
+                           self.fetch_assets, self.segment)
 
     def _run_job(self, job_id: int) -> str | None:
         def note(msg: str) -> None:

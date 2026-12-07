@@ -100,7 +100,7 @@ const M = msgs({
     modelsTitle: "모델과 글꼴",
     modelsLead: "번역에 쓰는 파일이에요. 받은 파일은 앱 데이터 폴더에 있어요. 지운 묶음은 그 언어를 번역할 때 다시 받아요.",
     packs: {
-      base: "공통: 글자 감지 · 글자 분할 · 지우기(LaMa)",
+      base: "공통: 글자 감지 · 글자 분할 · 지우기(LaMa) · 말풍선 모양(SAM 2.1)",
       src_ja: "일본어 원문 인식",
       src_ko: "한국어 원문 인식",
       font_ko: "한국어 글꼴",
@@ -208,7 +208,7 @@ const M = msgs({
     modelsTitle: "Models and fonts",
     modelsLead: "Files used for translating, kept in the app data folder. A removed pack is downloaded again when you translate that language.",
     packs: {
-      base: "Common: text detection · text mask · cleaning (LaMa)",
+      base: "Common: text detection · text mask · cleaning (LaMa) · bubble shape (SAM 2.1)",
       src_ja: "Japanese text recognition",
       src_ko: "Korean text recognition",
       font_ko: "Korean fonts",
@@ -314,7 +314,7 @@ const M = msgs({
     modelsTitle: "モデルとフォント",
     modelsLead: "翻訳に使うファイルです。アプリのデータフォルダーにあります。削除したものは、その言語を翻訳するときに再びダウンロードします。",
     packs: {
-      base: "共通: 文字の検出 · 文字マスク · 消去 (LaMa)",
+      base: "共通: 文字の検出 · 文字マスク · 消去 (LaMa) · 吹き出しの形 (SAM 2.1)",
       src_ja: "日本語の文字認識",
       src_ko: "韓国語の文字認識",
       font_ko: "韓国語フォント",
@@ -348,7 +348,9 @@ const CREDITS: [string, string, string][] = [
   ["PP-OCRv5", "Apache-2.0", "https://github.com/PaddlePaddle/PaddleOCR"],
   ["comic-text-mask", "MIT", "https://huggingface.co/DeWoke/comic-text-mask-onnx"],
   ["LaMa (manga)", "Apache-2.0", "https://huggingface.co/ogkalu/lama-manga-onnx-dynamic"],
-  ["Pretendard", "OFL-1.1", "https://github.com/orioncactus/pretendard"],
+  ["SAM 2.1 hiera-small (Meta, onnx-community)", "Apache-2.0", "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX"],
+  ["Noto Serif KR · Noto Sans KR (본명조·본고딕)", "OFL-1.1", "https://github.com/notofonts/noto-cjk"],
+  ["Black Han Sans (검은고딕)", "OFL-1.1", "https://fonts.google.com/specimen/Black+Han+Sans"],
   ["源暎アンチック (GenEi Antique)", "OFL-1.1", "https://okoneya.jp/font/genei-antique.html"],
   ["Comic Neue", "OFL-1.1", "https://comicneue.com"],
   ["ONNX Runtime", "MIT", "https://onnxruntime.ai"],

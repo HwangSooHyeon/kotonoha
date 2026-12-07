@@ -270,3 +270,12 @@ def test_estimate_counts_the_analysis_once_and_scales_translation_by_pages(tmp_p
     r = cmp.results[0]
     r.state, r.calls, r.cost_usd, r.analysis_cost, r.wall_s, r.analysis_wall = "done", 4, 0.1859, 0.1716, 212.1, 113.6
     assert cmp.estimate(r) == {"cost_usd": 0.23, "wall_s": 508, "calls": 13}  # 같은 조합 10쪽 실제: $0.24
+
+
+def test_pilot_choice_is_kept_in_settings(data_dir):
+    # 가져오기 화면의 "시험 번역에서 멈추기": 앱 창은 켤 때마다 주소가 바뀌어 브라우저 저장소로는 잊힌다
+    conn = C.Connection(keys=MemoryKeys(), status=lambda: {"installed": False, "logged_in": False})
+    assert conn.to_dict()["pilot"] is True  # 처음에는 멈춘다
+    conn.update(pilot=False)
+    assert C.Settings.load().pilot is False
+    assert C.Connection(keys=MemoryKeys(), status=dict).to_dict()["pilot"] is False

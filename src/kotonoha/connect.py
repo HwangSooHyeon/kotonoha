@@ -66,7 +66,7 @@ PRESET_IDS = ("quality", "balanced", "economy")
 
 
 # ---------- 설정 ----------
-PREFS = ("connection", "preset", "custom", "notice_seen", "ui_lang", "reduce_transparency", "check_updates")
+PREFS = ("connection", "preset", "custom", "notice_seen", "ui_lang", "reduce_transparency", "check_updates", "pilot")
 
 
 @dataclass
@@ -78,6 +78,7 @@ class Settings:
     ui_lang: str = ""  # 화면 언어 ko | en | ja. 비어 있으면 운영체제 언어
     reduce_transparency: bool = False  # 투명도 줄이기 (유리 효과 대신 불투명한 바탕)
     check_updates: bool = True  # 켤 때 새 버전 확인 (GitHub Releases)
+    pilot: bool = True  # 가져올 때 새 이야기는 시험 번역에서 멈춘다 (가져오기 화면에서 마지막에 고른 것)
     extra: dict = field(default_factory=dict)
 
     @staticmethod
@@ -517,6 +518,7 @@ class Connection:
             "connection": s.connection, "preset": s.preset or rec, "recommended": rec, "custom": s.custom,
             "notice_seen": s.notice_seen, "ready": self.ready(), "claude": claude,
             "ui_lang": s.ui_lang, "reduce_transparency": s.reduce_transparency, "check_updates": s.check_updates,
+            "pilot": s.pilot,
             "api_key": {"saved": bool(key), "hint": key_hint(key)}, "presets": presets(),
             "install": self.installer.to_dict(), "login": self.login.to_dict(), "assets": self.download.to_dict(),
         }
@@ -540,7 +542,7 @@ class Connection:
             if changes["ui_lang"] not in ("", "ko", "en", "ja"):
                 raise ValueError(f"bad ui_lang {changes['ui_lang']}")
             s.ui_lang = changes["ui_lang"]
-        for k in ("reduce_transparency", "check_updates"):
+        for k in ("reduce_transparency", "check_updates", "pilot"):
             if k in changes:
                 setattr(s, k, bool(changes[k]))
         s.save()

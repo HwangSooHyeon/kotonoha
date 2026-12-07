@@ -23,18 +23,21 @@ TODO: 표지·판권 페이지 인식 단계. TODO(M8): 번역과 지우기를 �
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import io
 import json
 import math
 import os
 import re
+import statistics
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
 
+import cv2
 import numpy as np
 from PIL import Image
 
@@ -43,21 +46,33 @@ from . import bible as B
 from .ai import (
     FLAG_PARTICLE,
     FLAG_REDO,
+    FLAG_REFUSED,
     FLAG_STALE,
     FLAG_UNTRANSLATED,
     PageInput,
     RegionInput,
     RegionResult,
     ReviseItem,
+    ShortenItem,
     Translator,
 )
 from .ai.provider import BadOutput, Provider, Refused, Transient
 from .canvas import Canvas
-from .cleaning import Brush, CleanResult, Inpaint, RegionClean, RegionToClean, clean
+from .cleaning import (
+    BUBBLE_ERASE_V,
+    GLYPH_ERASE_V,
+    Brush,
+    BubbleMask,
+    CleanResult,
+    Inpaint,
+    RegionClean,
+    RegionToClean,
+    clean,
+)
 from .export import export, out_name
 from .i18n import tr
 from .importing import Bundle, ImportError_, read_bundle
-from .korean import particle_errors, rename
+from .korean import fix_particles, keeps_voice, particle_errors, rename
 from .library import (
     CANCELLED,
     DONE,
@@ -73,7 +88,20 @@ from .library import (
     TranslationRec,
 )
 from .library import Brush as BrushRec
-from .typesetting import Ellipse, FontBook, Placement, TypesetResult, anchor_ellipse, default_sizes, typeset
+from .typesetting import (
+    SOURCE_SIZE_MAX,
+    Ellipse,
+    FontBook,
+    Placement,
+    TypesetResult,
+    anchor_ellipse,
+    as_area,
+    bubble_area,
+    default_sizes,
+    source_size,
+    stroke_width,
+    typeset,
+)
 from .vision import Box, DetectedRegion, GlyphMask
 
 # 종류별 기본 처리 방식 (product-decisions "텍스트 처리")
@@ -168,6 +196,62 @@ def capacity(ellipse, size: int, target: str = "ko") -> int:
     return max(2, int(math.pi * rx * ry * 0.55 / (size * size * 1.18) * CHARS_PER_CELL.get(target, 1.0)))
 
 
+def line_capacity(ellipse, size: int, target: str = "ko") -> int:
+    """타원의 가장 넓은 줄에 이 크기로 몇 글자 들어가는가. 식자는 어절 안에서 끊지 않으므로, 이보다 긴 어절이 있으면
+    글자를 줄인다 (제품 결정 "좁은 말풍선": AI에게 알려서 짧은 낱말을 고르게 한다)."""
+    l0, r0 = as_area(ellipse).hext()
+    return max(1, int((r0 - l0) / size * CHARS_PER_CELL.get(target, 1.0)))
+
+
+SHORTEN_WHEN = 0.8  # 원문 크기를 아는 가로쓰기 대사가 원문 크기의 이 비율보다 작게 들어가면 더 짧은 번역을 받아 본다
+SHORTEN_GAIN = 1.15  # 짧게 받은 번역이 이만큼 이상 커질 때만 쓴다
+
+
+SHORTEN_MIN_LINE = 3  # 한 줄에 이보다 적게 들어가는 말풍선은 줄여 달라고 하지 않는다 (「무리야……」 2자: 한국어로는 못 줄였다)
+
+
+def _narrow(p: Placement, size: int | None, target: str) -> bool:
+    """좁은 말풍선 때문에 원문보다 많이 작아졌고, 한 줄보다 긴 어절이 있어 짧은 말로 바꾸면 커질 수 있는 대사
+    (효과음·주석·세로쓰기는 빼고)."""
+    if not (size and p.target and not p.vertical and target != "ja" and p.role in ("dialogue", "shout")
+            and size < p.target * SHORTEN_WHEN):
+        return False
+    line = line_capacity(p.area(), p.target, target)
+    return line >= SHORTEN_MIN_LINE and any(len(w) > line for w in p.text.split())
+
+
+def _shorten(asks: list[Placement], overflow: list[int], results: dict[int, RegionResult], image: np.ndarray,
+             book: FontBook, sizes: tuple[int, int], target: str, tr: Translator, bible: dict | None,
+             reports: dict[int, RegionReport]) -> bool:
+    """더 짧은 번역을 한 번에 받아, 쓸 만한 것만 배치에 넣는다. 하나라도 바꿨으면 True.
+    한국어는 높임·이름·조사를 지켰는지 본다 (줄이다가 말투가 바뀌면 버린다)."""
+    min_size = sizes[1]
+    items = []
+    for p in asks:
+        res = results[p.region_id]
+        over = p.region_id in overflow
+        line = line_capacity(p.area(), p.target, target) if p.target and not p.vertical and target != "ja" else 0
+        items.append(ShortenItem(p.region_id, p.text, capacity(p.ellipse, min_size, target) if over else len(p.text),
+                                 line, res.source_text, res.speaker, res.addressee))
+    shorter = tr.shorten(items, B.excerpt(bible, list(results.values())) if bible else None)
+    names = B.names(bible) if bible else []
+    changed = False
+    for p in asks:
+        new = shorter.get(p.region_id)
+        if not new or new == p.text or (target == "ko" and not keeps_voice(p.text, new, names)):
+            continue
+        if p.region_id not in overflow:  # 좁은 말풍선: 실제로 충분히 커질 때만
+            trial = dataclasses.replace(p, text=new, units=None)
+            before = typeset(image, [p], book, sizes).placed
+            after = typeset(image, [trial], book, sizes).placed
+            if not after or not before or after[0].size < before[0].size * SHORTEN_GAIN:
+                continue
+        p.text, p.units = new, None
+        reports[p.region_id].translation = new
+        changed = True
+    return changed
+
+
 def hint_size(image_shape) -> int:
     """글자 수 기준 크기: 최대·최소 크기의 중간(기하평균). 최대 크기 기준이면 세로로 긴 말풍선에서
     너무 적게 나와 AI가 문장을 잘라 버린다(M1 실제 원고 시험: 30자 대사에 14자 기준 → 끝이 잘림)."""
@@ -207,8 +291,10 @@ class JobPipeline:
         inpaint: Inpaint | None = None,
         note: Note = print,
         fetch_assets: Callable[[list], None] | None = None,
+        segment: BubbleMask | None = None,
     ):
-        """fetch_assets: 빠진 모델·글꼴 파일을 받는 함수 (앱). None이면 받지 않는다 (시험, 명령줄은 미리 받는다)."""
+        """fetch_assets: 빠진 모델·글꼴 파일을 받는 함수 (앱). None이면 받지 않는다 (시험, 명령줄은 미리 받는다).
+        segment: 말풍선 모양을 잡는 모델 (cleaning.bubble_fill). None이면 규칙으로만 지운다."""
         self.lib, self.job_id = lib, job_id
         self.fetch_assets = fetch_assets
         job = lib.job(job_id)
@@ -216,6 +302,7 @@ class JobPipeline:
         spec = job.spec
         self.tr = Translator(provider, self.rec.source_lang, spec.target, spec.display, spec.analysis, spec.translation)
         self.vision, self.fonts, self.inpaint, self.note = vision, fonts, inpaint, note
+        self.segment = segment
         self._bundle: Bundle | None = None
 
     # ---------- 다음 단계 고르기 ----------
@@ -264,6 +351,8 @@ class JobPipeline:
                                   label=self._unit_label(p))
             if step := self._page_edit(p, i, len(todo), need):
                 return step
+        if step := self._retry_step():
+            return step
         if pilot:  # 시험분을 다 그렸다: 확인을 기다린다
             return self._step("pilot", len(todo), len(todo), None, lambda: self.lib.pause(self.job_id, "pilot"))
         if not job.exported:
@@ -287,9 +376,17 @@ class JobPipeline:
         for i, p in enumerate(pages, 1):
             if step := self._page_edit(p, i, len(pages), need):
                 return step
+        if step := self._retry_step():
+            return step
         if job.status == DONE and not job.exported:
             return self._step("export", 1, 1, None, self._export)
         return None
+
+    def _retry_step(self) -> Step | None:
+        """번역에 실패한 대사를 한 번 더 보내게 표시한다 (호출은 없다: 다음 단계들이 그 대사를 번역한다)."""
+        if not self.lib.has_retry(self.job_id):
+            return None
+        return self._step("retry", 1, 1, None, lambda: self.lib.retry_failed(self.job_id))
 
     def _unit_label(self, p: JobCanvas) -> str:
         """웹툰 스트립이면 몇 번째 창인지 (진행 표시)."""
@@ -624,11 +721,14 @@ class JobPipeline:
 
     @staticmethod
     def _check_particles(job: Job, bible: dict, results) -> None:
+        """이름 뒤 조사: 꼴이 정해지면 받침에 맞춰 고치고, 정할 수 없는 것만 표시한다."""
         if job.spec.target == "ko":
             names = B.names(bible)
             for r in results:
-                if r.translation and particle_errors(r.translation, names):
-                    r.flags.append(FLAG_PARTICLE)
+                if r.translation:
+                    r.translation = fix_particles(r.translation, names)
+                    if particle_errors(r.translation, names):
+                        r.flags.append(FLAG_PARTICLE)
 
     def _translate_regions(self, p: JobCanvas, region_ids: list[int]) -> None:
         """번역한 페이지에서 영역 몇 개만 번역한다 (사람이 그려 넣거나 합친 영역, 다시 번역). 같은 페이지의 다른
@@ -686,15 +786,17 @@ class JobPipeline:
         updates = {}
         for k, (line, hs) in enumerate(batch, 1):
             r = line.result
-            flags = [f for f in r.flags if f not in (FLAG_STALE, FLAG_PARTICLE)]
+            flags = [f for f in r.flags if f not in (FLAG_STALE, FLAG_REFUSED, FLAG_PARTICLE)]
             if k in got:
                 text, memo = got[k][0], got[k][1] or r.memo
+                if job.spec.target == "ko":
+                    text = fix_particles(text, names)
                 for ch in hs:  # 번역 메모 속 옛 이름도 (메모는 화면 언어 글이라 글자만 바꿔도 된다)
                     if ch.kind == B.NAME:
                         memo = rename(memo, ch.before, ch.after)
             else:  # 거절되거나 빠짐: 옛 번역문을 두고 표시
                 text, memo = r.translation, r.memo
-                flags.append(FLAG_STALE)
+                flags += [FLAG_STALE, FLAG_REFUSED] if self.tr.last_refused else [FLAG_STALE]
             if job.spec.target == "ko" and particle_errors(text, names):
                 flags.append(FLAG_PARTICLE)
             updates[line.region_id] = (text, memo, flags)
@@ -724,24 +826,38 @@ class JobPipeline:
         for k, (line, why) in enumerate(batch, 1):
             r = line.result
             items.append(ReviseItem(k, line.page, r.speaker, r.addressee, r.source_text, r.translation))
+            if why.get("kind") == "bible":  # 설정집 반영에 실패해 옛 번역문이 남은 대사 (작업 끝에 한 번 더)
+                edits.append(f"#{k}: this line was translated with an older version of the series bible. Bring it in "
+                             "line with the current bible (names, terms, speech levels and forms of address) and "
+                             "keep everything else.")
+                continue
             edits.append(f"#{k}: the speaker was corrected to {name(r.speaker)} (the current translation was written as "
                          f"if {name(why.get('was', ''))} said it). Re-translate it in {name(r.speaker)}'s voice, with "
                          f"{name(r.speaker)}'s speech level and form of address toward {name(r.addressee)}.")
         got = self.tr.revise(items, B.for_story(cur, story), edits)
         names = B.names(cur)
         updates = {}
-        for k, (line, _) in enumerate(batch, 1):
+        for k, (line, why) in enumerate(batch, 1):
             r = line.result
-            flags = [f for f in r.flags if f not in (FLAG_REDO, FLAG_PARTICLE)]
+            flags = [f for f in r.flags if f not in (FLAG_REDO, FLAG_STALE, FLAG_REFUSED, FLAG_PARTICLE)]
             if k in got:
                 text, memo = got[k][0], got[k][1] or r.memo
+                if job.spec.target == "ko":
+                    text = fix_particles(text, names)
             else:  # 거절되거나 빠짐: 옛 번역문을 두고 표시 (다시 보내지는 않는다)
                 text, memo = r.translation, r.memo
-                flags.append(FLAG_REDO)
+                flags.append(FLAG_STALE if why.get("kind") == "bible" else FLAG_REDO)
+                if self.tr.last_refused:
+                    flags.append(FLAG_REFUSED)
             if job.spec.target == "ko" and particle_errors(text, names):
                 flags.append(FLAG_PARTICLE)
             updates[line.region_id] = (text, memo, flags)
         changed = self.lib.save_revision(job.id, updates, job.bible_version, clear_redo=True)
+        if any(why.get("kind") == "bible" for _, why in batch):
+            self.note(tr("실패한 대사 다시 번역: {n}개 가운데 {c}개가 바뀌었습니다.",
+                         "Failed lines retried: {c} of {n} changed.", "失敗したセリフを再翻訳: {n}個のうち{c}個が変わりました。",
+                         n=len(batch), c=changed))
+            return
         self.note(tr("화자 반영: 대사 {n}개 가운데 {c}개가 바뀌었습니다.", "Speakers applied: {c} of {n} lines changed.",
                      "話者を反映: セリフ{n}個のうち{c}個が変わりました。", n=len(batch), c=changed))
 
@@ -750,7 +866,8 @@ class JobPipeline:
         job = self.lib.job(self.job_id)
         canvas, img, _ = self._load(c)
         trs = self.lib.translations(self.job_id, c.id)
-        regs = [r for r in self.lib.regions(c.id) if r.id in trs]
+        every = self.lib.regions(c.id)
+        regs = [r for r in every if r.id in trs]
         page = PageInput(c.idx + 1, img, [RegionInput(r.tag, r.box, r.kind_hint, r.ocr_text, 0) for r in regs])
         results = {r.tag: trs[r.id].result for r in regs}
         # 다시 그릴 때(설정집이나 결과를 고친 뒤) 그대로인 대사는 지난번 크기로 그리고 더 짧은 번역을 다시 받지
@@ -758,14 +875,21 @@ class JobPipeline:
         styles = {r.tag: RegionStyle.of(trs[r.id]) for r in regs}
         b = self.lib.brush(c.id)
         brush = Brush(b.x, b.y, self.lib.brush_mask(b)) if b else None
-        replaced = [r for r in regs if treatment_of(results[r.tag], job.spec.target, styles[r.tag].treatment) == "replace"]
-        key = clean_key(replaced, b)
+        dets = {r.tag: self.lib.detected(r) for r in regs}
+        replaced = [r for r in regs if treatment_of(results[r.tag], job.spec.target, styles[r.tag].treatment,
+                                                    in_bubble(r.box, r.bubble_box)) == "replace"]
+        whole = {r.tag: bb for r in replaced if (bb := _bubble_of(dets[r.tag], results[r.tag])) is not None}
+        done = {r.id for r in replaced}
+        kept = [r for r in every if r.id not in done]
+        key = clean_key(replaced, b, whole, kept)
         jc = self.lib.job_canvas(self.job_id, c.id)
         reuse = self._reuse(jc, img, [trs[r.id] for r in replaced]) if jc.clean_key == key else None
         vertical = self.vertical(job.spec.target)
+        bible = B.for_story(B.normalize(self.lib.bible(job)), jc.story)
         outcome, reports = render_page(
-            canvas, img, [self.lib.detected(r) for r in regs], page, results, job.spec.target,
+            canvas, img, [dets[r.tag] for r in regs], page, results, job.spec.target,
             lambda: self.fonts(job.spec.target, vertical), self.tr, self.inpaint, styles, brush, reuse, vertical,
+            self.segment, bible, [dets[r.tag] if r.tag in dets else self.lib.detected(r) for r in kept if r.id not in trs],
         )
         staged = []
         if outcome.cleaned is not None:
@@ -870,27 +994,172 @@ def _restore(out: Path, rel: PurePosixPath, dest: Path) -> bool:
     return True
 
 
-def _treatment(r: RegionResult, target: str) -> str:
+def _treatment(r: RegionResult, target: str, bubble: bool = False) -> str:
     if not r.is_text or already_target(r.source_text, target):
         return "ignore"
     if FLAG_UNTRANSLATED in r.flags or not r.translation:
         return "keep"
+    if r.kind == "sfx" and bubble:  # 말풍선 안 효과음(전화벨, 외침)은 대사처럼 지우고 바꿔 쓴다
+        return "replace"
     return "replace" if r.kind in REPLACE_KINDS else "annotate" if r.kind in ANNOTATE_KINDS else "replace"
 
 
-def treatment_of(r: RegionResult, target: str, chosen: str = "") -> str:
-    """처리 방식: 사람이 고른 것(chosen)이 먼저다. 번역문이 없으면 교체·주석을 골랐어도 원문을 둔다."""
+IN_BUBBLE = 0.9  # 글자 상자의 이 비율 이상이 말풍선 상자 안이면 말풍선 안 글자로 본다
+
+
+def in_bubble(box: Box, bubble_box: Box | None) -> bool:
+    if bubble_box is None:
+        return False
+    ix = max(0.0, min(box[2], bubble_box[2]) - max(box[0], bubble_box[0]))
+    iy = max(0.0, min(box[3], bubble_box[3]) - max(box[1], bubble_box[1]))
+    area = max(1.0, (box[2] - box[0]) * (box[3] - box[1]))
+    return ix * iy / area >= IN_BUBBLE
+
+
+def _bubble_of(det: DetectedRegion, r: RegionResult) -> Box | None:
+    """말풍선 안을 통째로 지울 효과음이면 그 말풍선 상자 (cleaning.bubble_erase)."""
+    return det.bubble_box if r.kind == "sfx" and in_bubble(det.box, det.bubble_box) else None
+
+
+def treatment_of(r: RegionResult, target: str, chosen: str = "", bubble: bool = False) -> str:
+    """처리 방식: 사람이 고른 것(chosen)이 먼저다. 번역문이 없으면 교체·주석을 골랐어도 원문을 둔다.
+    bubble: 글자가 말풍선 안에 있는가 (in_bubble)."""
     if chosen == "ignore":
         return "ignore"
     if chosen in ("replace", "annotate"):
         return chosen if r.translation else "keep"
-    return _treatment(r, target)
+    return _treatment(r, target, bubble)
 
 
-def clean_key(replaced: list[RegionRec], brush: BrushRec | None) -> str:
-    """지우기의 입력: 지울 영역(꼬리표, 글자 마스크, 상자)과 붓. 같으면 지운 결과도 같다."""
-    data = [[r.tag, r.glyph_file, list(r.box)] for r in replaced] + [[brush.file, brush.x, brush.y] if brush else None]
+def clean_key(replaced: list[RegionRec], brush: BrushRec | None, whole: dict[int, Box] | None = None,
+              kept: list[RegionRec] | None = None) -> str:
+    """지우기의 입력: 지울 영역(꼬리표, 글자 마스크, 상자)과 붓. 같으면 지운 결과도 같다.
+    kept: 바꾸지 않는 영역 (지우기가 건드리지 않게 지키는 글자). 이것이 바뀌어도 다시 지운다.
+    whole: 말풍선을 통째로 지울 영역(꼬리표 → 말풍선 상자). 그 방식의 판과 말풍선 모델이 있는지도 넣는다
+    (말풍선 모델을 나중에 받으면 다시 지운다). 나머지는 글자 마스크로 지우는 방식의 판을 넣는다 (바뀌면 다시 지운다)."""
+    whole = whole or {}
+    sam = not assets.missing(assets.SAM) if whole else None
+    data = [[r.tag, r.glyph_file, list(r.box)]
+            + ([list(whole[r.tag]), BUBBLE_ERASE_V, sam] if r.tag in whole else [GLYPH_ERASE_V])
+            for r in replaced] + [[brush.file, brush.x, brush.y] if brush else None] \
+        + [[r.tag, r.glyph_file, list(r.box)] for r in kept or []]
     return hashlib.sha1(json.dumps(data).encode()).hexdigest()
+
+
+NOTE_SIZE = 1.6  # 배경 글자 주석의 최대 크기 = 최소 글자 크기 × 이 값
+SFX_STROKE = 0.16  # 효과음 덧쓰기의 흰 테두리 두께 (글자 크기 비)
+SFX_BUBBLE_PAD = 0.03  # 말풍선 안 효과음의 여백 (대사의 절반: 효과음은 말풍선을 거의 채운다)
+
+
+def _glyph_in_box(det: DetectedRegion) -> np.ndarray | None:
+    """글자 픽셀 마스크 가운데 이 영역 상자 안쪽 (이웃 글자를 빼고)."""
+    g = det.glyph
+    if g is None:
+        return None
+    x0, y0, x1, y1 = (round(v) for v in det.box)
+    h, w = g.mask.shape
+    cx0, cy0 = max(0, x0 - g.x), max(0, y0 - g.y)
+    cx1, cy1 = min(w, x1 - g.x), min(h, y1 - g.y)
+    if cx1 <= cx0 or cy1 <= cy0:
+        return None
+    return g.mask[cy0:cy1, cx0:cx1]
+
+
+def _upright(box: Box) -> bool:
+    return (box[3] - box[1]) >= (box[2] - box[0])
+
+
+MARKS = set("!?！？‼⁇⁈⁉")
+MARK_HEIGHT = 0.78  # 본명조·본고딕에서 「!」 「?」의 높이 ÷ 글자 크기
+
+
+def marks_size(glyph: np.ndarray | None, text: str, upright: bool) -> float | None:
+    """느낌표·물음표만 있는 말(「!!」 「？」)의 원문 글자 크기: 기호의 높이로 잰다. 획 굵기로 재면 세로획이 가늘어서
+    원문보다 훨씬 작게 나온다 (ブラよろ 44쪽 「！！」: 9.5 → 46). 세로쓰기에서 위아래로 쌓였으면 하나의 높이로."""
+    marks = [c for c in text if not c.isspace()]
+    if not marks or any(c not in MARKS for c in marks) or glyph is None or not glyph.any():
+        return None
+    ys, xs = np.nonzero(glyph)
+    h, w = np.ptp(ys) + 1, np.ptp(xs) + 1
+    if upright and len(marks) > 1 and w < h / len(marks):
+        h /= len(marks)
+    return float(h / MARK_HEIGHT)
+
+
+def source_target(det: DetectedRegion, image_shape, min_size: int) -> int | None:
+    """원문 글자 크기를 따른 번역문 최대 크기 (원문 방향은 상자 모양으로 본다: 세로로 길면 세로쓰기)."""
+    g, upright = _glyph_in_box(det), _upright(det.box)
+    s = marks_size(g, det.ocr_text, upright) or source_size(g, upright, det.ocr_text)
+    if s is None:
+        return None
+    top = round(min(image_shape[:2]) * SOURCE_SIZE_MAX)
+    return max(min_size, min(top, round(s)))
+
+
+REF_STROKE = 0.085  # 보통 대사의 원문 획 두께 ÷ 글자 크기 (ブラよろ 5쪽에서 잰 값: 대사 0.07~0.10, 내레이션 0.05, 굵은 외침 0.12)
+LOUD_SIZE = 1.4  # 원문 글자가 페이지 가운데 크기의 이만큼 이상이면 크게 외치는 글자로 본다
+WEIGHT_RANGE = (0.5, 2.0)  # 획 굵기 비의 범위 (잘못 잰 값이 너무 가늘거나 굵은 글꼴을 고르지 않게)
+
+
+def source_weights(img: np.ndarray, dets: list[DetectedRegion]) -> dict[int, float]:
+    """영역마다 원문 획 굵기(획 두께 ÷ 글자 크기)를 재서 보통 대사(REF_STROKE)에 대한 비로 돌려준다. 키는 id(det).
+    글자 크기는 페이지 가운데값의 85%보다 작게 보지 않는다 ("!!"처럼 짧은 원문은 크기가 작게 재진다)."""
+    gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY) if img.ndim == 3 else img
+    raw: dict[int, tuple[float, float]] = {}
+    for det in dets:
+        g = _glyph_in_box(det)
+        size = source_size(g, _upright(det.box))
+        if g is None or not size:
+            continue
+        x0, y0 = round(det.box[0]), round(det.box[1])
+        roi = gray[y0 : y0 + g.shape[0], x0 : x0 + g.shape[1]]
+        if roi.shape != g.shape:
+            continue
+        if (~g).any() and float(np.median(roi[~g])) < 128:
+            roi = 255 - roi  # 어두운 바탕의 흰 글자
+        if (sw := stroke_width(roi, g)) is not None:
+            raw[id(det)] = (sw, size)
+    if not raw:
+        return {}
+    floor = statistics.median([s for _, s in raw.values()]) * 0.85
+    lo, hi = WEIGHT_RANGE
+    mid = floor / 0.85
+    out = {}
+    for k, (sw, size) in raw.items():
+        w = sw / max(size, floor) / REF_STROKE
+        if size >= mid * LOUD_SIZE:  # 크게 쓴 글자는 획이 크기에 비해 가늘어도 눈에는 굵게 보인다: 기본보다 가늘게 하지 않는다
+            w = max(w, 1.0)
+        out[k] = min(hi, max(lo, w))
+    return out
+
+
+def sfx_placement(rid: int, res: RegionResult, det: DetectedRegion, st: RegionStyle, target: str, image_shape,
+                  min_size: int, bubble: np.ndarray | None = None) -> Placement:
+    """효과음 덧쓰기: 원문 상자 한가운데에, 원문이 세로로 길면 세로로, 원문 글자 크기까지.
+    bubble: 말풍선 안 효과음이면 지운 뒤의 이미지. 말풍선 안쪽에 넣는다 (원문 글자 상자는 붓글씨 외침처럼 말풍선 밖으로
+    나가 있기도 하다). 들어가지 않으면 원문 크기에서 줄인다."""
+    x0, y0, x1, y1 = det.box
+    ell = ((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2)
+    shape = None
+    if bubble is not None and det.bubble_box is not None:
+        bx0, by0, bx1, by1 = det.bubble_box  # 안쪽을 못 찾으면 말풍선 상자에 내접하는 타원 (조금 안쪽)
+        ell = ((bx0 + bx1) / 2, (by0 + by1) / 2, (bx1 - bx0) / 2 * 0.85, (by1 - by0) / 2 * 0.85)
+        shape = bubble_area(bubble, det.box, det.bubble_box, pad=SFX_BUBBLE_PAD)
+    return Placement(rid, res.translation, ell, (0, 0, 0), (255, 255, 255), st.role or "sfx",
+                     st.size or st.pinned or None, page_size=False, refit=not st.size, lang=target,
+                     vertical=_upright_sfx(det.box),
+                     shape=shape, target=sfx_target(det, image_shape, min_size), stroke_ratio=SFX_STROKE)
+
+
+def _upright_sfx(box: Box) -> bool:
+    return (box[3] - box[1]) > (box[2] - box[0]) * 1.2
+
+
+def sfx_target(det: DetectedRegion, image_shape, min_size: int) -> int:
+    """효과음 크기. 효과음은 한 줄(한 열)이 많고 글자 모양이 제각각이라 마스크로 잰 크기가 작게 나오기 쉽다:
+    상자 짧은 변의 70%까지는 키운다."""
+    x0, y0, x1, y1 = det.box
+    return max(source_target(det, image_shape, min_size) or 0, round(min(x1 - x0, y1 - y0) * 0.7), min_size)
 
 
 def note_ellipse(box: Box, image_shape, image: np.ndarray | None = None, avoid: list[Box] = ()) -> Ellipse:
@@ -957,58 +1226,80 @@ def render_page(
     brush: Brush | None = None,
     reuse: CleanResult | None = None,
     vertical: bool = False,
+    segment: BubbleMask | None = None,
+    bible: dict | None = None,
+    others: list[DetectedRegion] | None = None,
 ) -> tuple[PageOutcome, list[RegionReport]]:
     """지우기 → 식자(넘치면 짧게 다시) → 주석. img는 바꾸지 않는다.
 
     styles: 영역 번호 → 사람이 고친 처리 방식·배치와 지난번 크기. brush: 마스크 붓.
-    reuse: 지난번 지운 결과 (지울 영역과 붓이 그대로일 때. 영역 순서는 교체할 영역의 페이지 순서)."""
+    reuse: 지난번 지운 결과 (지울 영역과 붓이 그대로일 때. 영역 순서는 교체할 영역의 페이지 순서).
+    others: 이 페이지에서 번역하지 않은 영역 (지우기가 그 글자를 건드리지 않게).
+    bible: 그 이야기의 설정집 (대사를 줄일 때 말투·이름을 지키게)."""
     styles = styles or {}
     plain = RegionStyle()
     reports: dict[int, RegionReport] = {}
     replace: list[tuple[RegionInput, DetectedRegion, RegionResult]] = []
+    kept: list[DetectedRegion] = list(others or [])
     annotate: list[tuple[RegionInput, DetectedRegion, RegionResult]] = []
     for ri, det in zip(page.regions, regions, strict=True):
         res = results[ri.id]
-        t = treatment_of(res, target, styles.get(ri.id, plain).treatment)
+        t = treatment_of(res, target, styles.get(ri.id, plain).treatment, in_bubble(det.box, det.bubble_box))
         reports[ri.id] = RegionReport(
             ri.id, c.name, list(ri.box), ri.ocr_text, t, res.source_text, res.translation, res.kind, res.tone,
             res.speaker, res.addressee, res.memo, flags=[f for f in res.flags if f != FLAG_OVERFLOW],
         )
         if t == "replace":
             replace.append((ri, det, res))
-        elif t == "annotate":
-            annotate.append((ri, det, res))
+        else:
+            kept.append(det)
+            if t == "annotate":
+                annotate.append((ri, det, res))
     if not replace and not annotate and brush is None:
         return PageOutcome(c.name, img, img, None, []), list(reports.values())
 
-    cleaned = reuse or clean(img, [RegionToClean(det.box, det.glyph) for _, det, _ in replace], inpaint, brush)
+    cleaned = reuse or clean(img, [RegionToClean(det.box, det.glyph, _bubble_of(det, res)) for _, det, res in replace],
+                             inpaint, brush, segment, [RegionToClean(d.box, d.glyph) for d in kept])
     image = cleaned.image
     typesets: list[TypesetResult] = []
     max_size, min_size = default_sizes(img.shape)
     if replace:
         book = fonts()
         placements = []
+        weights = source_weights(img, [det for _, det, _ in replace])
         for (ri, det, res), rc in zip(replace, cleaned.regions, strict=True):
             st = styles.get(ri.id, plain)
             rep = reports[ri.id]
             rep.clean_method, rep.ink, rep.stroke = rc.method, rc.ink, rc.stroke
+            if res.kind == "sfx" and not st.box:
+                # 말풍선 안 효과음: 지운 말풍선 안에 효과음처럼 쓴다 (원문 방향, 원문 크기까지, 흰 테두리:
+                # 붓글씨가 그림 위로 나갔던 자리에서도 읽히게)
+                placements.append(sfx_placement(ri.id, res, det, st, target, img.shape, min_size, bubble=image))
+                continue
             role = st.role or ("shout" if res.tone == "shout" else "dialogue")
+            shape = None if st.box or det.bubble_box is None else bubble_area(image, det.box, det.bubble_box)
             placements.append(Placement(ri.id, res.translation, placement("replace", det.box, det.bubble_box, st.box,
                                                                           img.shape),
-                                        rc.ink, rc.stroke, role, st.size or st.pinned or None, page_size=not st.size,
-                                        lang=target, units=res.segments or None, vertical=vertical))
+                                        rc.ink, rc.stroke, role, st.size or st.pinned or None, page_size=not st.size, refit=not st.size,
+                                        lang=target, units=res.segments or None, vertical=vertical, shape=shape,
+                                        target=None if st.box else source_target(det, img.shape, min_size),
+                                        weight=None if st.role else weights.get(id(det))))
         first = typeset(image, placements, book, (max_size, min_size))
+        # 넘치거나, 좁은 말풍선에서 원문 크기보다 많이 작아진 대사: 더 짧은 번역을 한 번에 받는다 (제품 결정 "좁은 말풍선").
+        # 말투·이름을 지켰고 (좁은 말풍선은) 충분히 커질 때만 쓴다. 지난번 크기로 다시 그릴 때는 다시 묻지 않는다.
+        drawn = {pl.region_id: pl.size for pl in first.placed}
+        # 사람이 크기를 정한 대사는 좁아도 묻지 않는다: 짧은 말도 그 크기로 그리니 커지지 않아 늘 버린다
+        asks = [p for p in placements if styles.get(p.region_id, plain).may_shorten
+                and (p.region_id in first.overflow
+                     or (not styles.get(p.region_id, plain).size and _narrow(p, drawn.get(p.region_id), target)))]
+        if asks and _shorten(asks, first.overflow, {ri.id: res for ri, _, res in replace}, image, book,
+                             (max_size, min_size), target, tr, bible, reports):
+            first = typeset(image, placements, book, (max_size, min_size))
         typesets.append(first)
         image = first.image
         if first.overflow:
-            # 넘치면: 더 짧은 번역을 받아 다시 → 그래도 넘치면 테두리를 둘러 넘치게 그리고 검토 필요 표시
+            # 그래도 넘치면 테두리를 둘러 넘치게 그리고 검토 필요 표시
             over = [p for p in placements if p.region_id in first.overflow]
-            shorter = tr.shorten([(p.region_id, p.text, capacity(p.ellipse, min_size, target)) for p in over
-                                  if styles.get(p.region_id, plain).may_shorten])
-            for p in over:
-                if p.region_id in shorter:
-                    p.text, p.units = shorter[p.region_id], None
-                    reports[p.region_id].translation = p.text
             again = typeset(image, over, book, (max_size, min_size), force=True)
             typesets.append(again)
             image = again.image
@@ -1017,20 +1308,26 @@ def render_page(
                     reports[pl.region_id].flags.append(FLAG_OVERFLOW)
 
     if annotate:
-        # 효과음·배경 글자 주석: 원문은 두고, 옆에 작은 글씨와 흰 테두리로
+        # 효과음: 원문은 두고, 그 한가운데에 원문 방향(세로·가로)과 크기에 맞춰 굵은 흰 테두리로 덧쓴다.
+        # 배경 글자 주석: 원문은 두고, 옆 빈 쪽에 흰 테두리로.
         book = fonts()
-        notes = []
+        overlays, notes = [], []
         avoid = [d.box for d in regions] + [p.bbox for t in typesets for p in t.placed]
         for ri, det, res in annotate:
             st = styles.get(ri.id, plain)
+            if res.kind == "sfx" and not st.box:
+                overlays.append(sfx_placement(ri.id, res, det, st, target, img.shape, min_size))
+                continue
             ell = placement("annotate", det.box, None, st.box, img.shape) if st.box else note_ellipse(
                 det.box, img.shape, image, [b for b in avoid if b != det.box])
             notes.append(Placement(ri.id, res.translation, ell,
                                    (0, 0, 0), (255, 255, 255), st.role or "annotation", st.size or st.pinned or None,
-                                   page_size=not st.size, lang=target, units=res.segments or None))
-        ann = typeset(image, notes, book, (round(min_size * 1.2), min_size), force=True)
-        typesets.append(ann)
-        image = ann.image
+                                   page_size=not st.size, refit=not st.size, lang=target, units=res.segments or None))
+        for group, sizes in ((overlays, (max_size, min_size)), (notes, (round(min_size * NOTE_SIZE), min_size))):
+            if group:
+                ann = typeset(image, group, book, sizes, force=True)
+                typesets.append(ann)
+                image = ann.image
     for t in typesets:
         for pl in t.placed:
             reports[pl.region_id].font_size = pl.size

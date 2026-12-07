@@ -137,16 +137,18 @@ def test_editing_the_text_redraws_without_ai_or_cleaning_again(done, monkeypatch
 def test_layout_edits_size_box_and_reset(done):
     lib, job, _ = done
     c1 = page(lib, job, 0)
+    auto = line(lib, job, c1, 1).font_size
+    fixed = 30 if auto != 30 else 26
     w, _, _ = editor(lib)
-    E.edit_region(lib, job.id, c1.id, 1, {"size": 30, "box": [100, 60, 500, 340]})
+    E.edit_region(lib, job.id, c1.id, 1, {"size": fixed, "box": [100, 60, 500, 340]})
     w.drain(job.id)
     t = line(lib, job, c1, 1)
-    assert t.font_size == 30 and t.edit["size"] == 30 and t.edit["box"] == [100.0, 60.0, 500.0, 340.0]
+    assert t.font_size == fixed and t.edit["size"] == fixed and t.edit["box"] == [100.0, 60.0, 500.0, 340.0]
     assert inside(t.text_bbox, (100, 60, 500, 340))
     E.edit_region(lib, job.id, c1.id, 1, {"reset_layout": True})
     w.drain(job.id)
     t = line(lib, job, c1, 1)
-    assert "size" not in t.edit and "box" not in t.edit and t.font_size != 30
+    assert "size" not in t.edit and "box" not in t.edit and t.font_size == auto
 
 
 def test_ignore_puts_the_original_back_and_auto_brings_the_translation_back(done, tmp_path):
@@ -298,13 +300,13 @@ def test_edit_validation(done):
 def test_reviewed_hides_flags_until_the_text_changes(done):
     lib, job, _ = done
     c3 = page(lib, job, 2)
-    E.edit_region(lib, job.id, c3.id, 1, {"translation": "가" * 120})  # 끊을 수 없어 넘친다
+    E.edit_region(lib, job.id, c3.id, 1, {"translation": "가" * 1000})  # 음절마다 끊어도 넘친다
     w, _, _ = editor(lib)
     w.drain(job.id)
     assert "overflow" in line(lib, job, c3, 1).result.flags
     E.edit_region(lib, job.id, c3.id, 1, {"reviewed": True, "size": 20})
     w.drain(job.id)
     assert line(lib, job, c3, 1).result.flags == []  # 확인한 뒤 다시 그려도 넘침 표시를 붙이지 않는다
-    E.edit_region(lib, job.id, c3.id, 1, {"translation": "나" * 120})
+    E.edit_region(lib, job.id, c3.id, 1, {"translation": "나" * 1000})
     w.drain(job.id)
     assert "overflow" in line(lib, job, c3, 1).result.flags

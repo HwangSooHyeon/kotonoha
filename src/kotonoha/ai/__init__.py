@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from .. import punct
 from . import prompts
 from .provider import BadOutput, Block, Completion, Provider, Refused, Transient
 
@@ -38,6 +39,7 @@ FLAG_TEXT_ONLY = "text_only"  # 이미지 없이 대사만 번역됨: 화자와 
 FLAG_UNTRANSLATED = "untranslated"  # 번역되지 않음 (거절 또는 응답 누락)
 FLAG_STALE = "bible_stale"  # 설정집을 고친 것이 반영되지 않음 (다시 번역 호출이 거절되거나 응답이 빠짐)
 FLAG_PARTICLE = "particle"  # 이름 뒤 조사가 받침에 맞지 않아 보임
+FLAG_REFUSED = "refused"  # 내용 때문에 거절됨: 원문(또는 옛 번역문)을 두고, 다시 보내지 않는다 (우회 재시도 안 함)
 FLAG_REDO = "redo_failed"  # 화자를 고쳤지만 다시 번역하지 못함 (거절 또는 응답 누락): 번역문을 직접 확인
 
 
@@ -107,6 +109,19 @@ class ReviseItem:
     addressee: str
     source_text: str
     translation: str
+
+
+@dataclass
+class ShortenItem:
+    """더 짧게 받을 대사 하나 (이미지 없이). line: 한 줄에 들어가는 글자 수 (좁은 말풍선, 0 = 없음)."""
+
+    id: int
+    translation: str
+    limit: int  # 전체 글자 수 상한
+    line: int = 0
+    source_text: str = ""
+    speaker: str = ""
+    addressee: str = ""
 
 
 @dataclass
@@ -205,6 +220,7 @@ class Translator:
         self.translation = translation or PRESETS["balanced"][1]
         self.sleep = sleep
         self.calls: list[Completion] = []
+        self.last_refused = False  # 마지막 revise가 내용 때문에 거절되었다 (부른 쪽이 "거절됨"으로 표시)
 
     # ---------- 호출 ----------
     def _call(self, system: str, content: list[Block], schema: dict, choice: ModelChoice) -> Completion:
@@ -275,6 +291,7 @@ class Translator:
             return PageTranslation({r.id: _untranslated(r) for r in targets})
         result.calls.append(out)
         self._merge(result, out.output, page, known, with_missing=only is None)
+        refused = False
         if missing := [r for r in targets if r.id not in result.regions]:
             note = f"Answer only for these region ids: {[r.id for r in missing]}."
             try:
@@ -286,11 +303,13 @@ class Translator:
                 )
                 result.calls.append(out)
                 self._merge(result, out.output, page, {r.id for r in missing}, with_missing=False)
-            except (Refused, BadOutput):
+            except Refused:
+                refused = True
+            except BadOutput:
                 pass
         for r in targets:
             if r.id not in result.regions:
-                result.regions[r.id] = _untranslated(r)
+                result.regions[r.id] = _untranslated(r, refused)
         return result
 
     def _page_content(
@@ -330,7 +349,8 @@ class Translator:
             r.mentions, r.terms, r.segments = (_strs(raw.get(k)) for k in _REFS)
             if r.id not in ids or r.id in result.regions:
                 continue
-            r.translation = " ".join(r.translation.split())  # 줄바꿈은 식자가 정한다
+            r.translation = self._tidy(r.translation)  # 줄바꿈은 식자가 정한다
+            r.segments = [punct.ellipses(s, self.target) for s in r.segments]
             if r.is_text and r.speaker_confidence == "low" and r.kind in ("dialogue", "aside"):
                 r.flags.append(FLAG_SPEAKER)
             result.regions[r.id] = r
@@ -349,6 +369,7 @@ class Translator:
     def _text_only(self, page: PageInput, bible: dict, targets: list[RegionInput]) -> PageTranslation:
         """페이지가 거절되면 대사만 한 번 더 (원문 그대로, 같은 모델). 다시 거절되면 번역되지 않음으로 둔다."""
         result = PageTranslation({})
+        refused = False
         system = prompts.text_only_system(self.source, self.target, self.display, bible)
         lines = "\n".join(f"#{r.id} [{r.kind_hint}] {json.dumps(r.ocr_text, ensure_ascii=False)}" for r in targets)
         content: list[Block] = [{"type": "text", "text": f"Page {page.number} dialogue (OCR):\n{lines}"}]
@@ -358,11 +379,13 @@ class Translator:
             self._merge(result, out.output, page, {r.id for r in targets}, with_missing=False)
             for r in result.regions.values():
                 r.flags.append(FLAG_TEXT_ONLY)
-        except (Refused, BadOutput):
+        except Refused:
+            refused = True
+        except BadOutput:
             pass
         for r in targets:
             if r.id not in result.regions:
-                result.regions[r.id] = _untranslated(r)
+                result.regions[r.id] = _untranslated(r, refused)
         return result
 
     # ---------- 설정집을 고친 뒤 ----------
@@ -374,6 +397,7 @@ class Translator:
         system = prompts.revise_system(self.source, self.target, self.display, bible)
         out: dict[int, tuple[str, str]] = {}
         todo = list(items)
+        self.last_refused = False
         for _ in range(2):
             lines = "\n".join(
                 f"#{i.id} (page {i.page}) {i.speaker or '?'} → {i.addressee or '?'}\n"
@@ -384,35 +408,49 @@ class Translator:
             text = "Edits:\n" + "\n".join(f"- {e}" for e in edits) + "\n\nLines:\n" + lines
             try:
                 c = self._call(system, [{"type": "text", "text": text}], prompts.REVISE_SCHEMA, self.translation)
-            except (Refused, BadOutput):
+            except Refused:
+                self.last_refused = True
+                break
+            except BadOutput:
                 break
             wanted = {i.id for i in todo}
             for x in c.output.get("items", []):
                 if x.get("id") in wanted and isinstance(x.get("translation"), str) and x["translation"].strip():
-                    out[x["id"]] = (" ".join(x["translation"].split()), x.get("memo") or "")
+                    out[x["id"]] = (self._tidy(x["translation"]), x.get("memo") or "")
             todo = [i for i in todo if i.id not in out]
             if not todo:
                 break
         return out
 
+    def _tidy(self, text: str) -> str:
+        """한 줄로, 말줄임표는 번역 언어의 표기로 (제품 결정 "문장 부호")."""
+        return punct.ellipses(" ".join(text.split()), self.target)
+
     # ---------- 넘칠 때 ----------
-    def shorten(self, items: list[tuple[int, str, int]]) -> dict[int, str]:
-        """(id, 번역문, 최대 글자 수) → 더 짧은 번역문. 실패하면 빈 dict."""
+    def shorten(self, items: list[ShortenItem], bible: dict | None = None) -> dict[int, str]:
+        """넘치거나 좁은 말풍선에서 많이 작아진 대사 → 더 짧은 번역문. 실패하면 빈 dict.
+        bible: 그 대사들의 인물·호칭 관계·용어 (말투와 이름을 지키게). 받은 쪽이 말투를 한 번 더 검사한다."""
         if not items:
             return {}
-        lines = "\n".join(f"#{i} (max {n} chars): {json.dumps(t, ensure_ascii=False)}" for i, t, n in items)
+        lines = "\n".join(
+            f"#{i.id} {i.speaker or '?'} → {i.addressee or '?'} (max {i.limit} chars"
+            + (f", ≤{i.line} per line" if i.line else "") + ")\n"
+            + (f"  source: {json.dumps(i.source_text, ensure_ascii=False)}\n" if i.source_text else "")
+            + f"  current: {json.dumps(i.translation, ensure_ascii=False)}"
+            for i in items
+        )
         try:
             out = self._call(
-                prompts.shorten_system(self.target),
+                prompts.shorten_system(self.target, bible),
                 [{"type": "text", "text": lines}],
                 prompts.SHORTEN_SCHEMA,
                 self.translation,
             )
         except (Refused, BadOutput, Transient):
             return {}
-        wanted = {i for i, _, _ in items}
+        wanted = {i.id for i in items}
         return {
-            x["id"]: " ".join(x["translation"].split()) for x in out.output.get("items", []) if x.get("id") in wanted
+            x["id"]: self._tidy(x["translation"]) for x in out.output.get("items", []) if x.get("id") in wanted
         }
 
 
@@ -423,5 +461,6 @@ def _strs(v) -> list[str]:
     return [x for x in v if isinstance(x, str) and x] if isinstance(v, list) else []
 
 
-def _untranslated(r: RegionInput) -> RegionResult:
-    return RegionResult(r.id, True, 0, "dialogue", "normal", "", "low", "", r.ocr_text, "", "", [FLAG_UNTRANSLATED])
+def _untranslated(r: RegionInput, refused: bool = False) -> RegionResult:
+    flags = [FLAG_UNTRANSLATED, FLAG_REFUSED] if refused else [FLAG_UNTRANSLATED]
+    return RegionResult(r.id, True, 0, "dialogue", "normal", "", "low", "", r.ocr_text, "", "", flags)

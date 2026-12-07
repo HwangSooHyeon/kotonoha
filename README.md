@@ -35,7 +35,7 @@ Kotonoha는 누구나 외국 작품을 쉽게 읽을 수 있게 하는 것이 �
 | macOS | `Kotonoha-<버전>-macos-arm64.dmg` (서명·공증) | Apple Silicon, macOS 12 이상 |
 | Windows | `…-windows-x64-setup.exe` (설치, 관리자 권한 없음) 또는 `…-portable.zip` | Windows 10·11 64비트, WebView2(Windows 11은 기본 포함) |
 
-- 공통: 메모리 8GB 이상, 디스크 약 1GB(모델·글꼴 약 700MB, 작품 한 권의 번역 기록 20~50MB). GPU는 필요 없다(CPU로 동작).
+- 공통: 메모리 8GB 이상, 디스크 약 1GB(모델·글꼴 약 820MB, 작품 한 권의 번역 기록 20~50MB). GPU는 필요 없다(CPU로 동작).
 - Windows 판은 아직 코드 서명이 없다(SignPath Foundation 신청 예정). SmartScreen 경고가 뜨면 "추가 정보 → 실행"을 누른다.
 - 업데이트: 켤 때 새 버전을 알리고, 누르면 설치 파일을 받아(체크섬 확인) 연다. 번역 중이면 끝난 뒤에 설치한다. 포터블 판은 릴리스 페이지를 연다.
 
@@ -73,7 +73,7 @@ npm --prefix ui run build && uv run kotonoha          # 처음 실행하면 시�
 uv run kotonoha 원고.zip                               # 열면서 바로 가져오기 미리보기
 ```
 
-처음 실행하면 시작하기 화면에서 터미널 없이 준비한다: 화면 언어 → 모델·글꼴 받기(공통 약 430MB + 고른 원문·번역 언어만. 나머지 언어는 처음 번역할 때 받는다) → Claude 연결(Claude Code가 없으면 동의를 받고 공식 설치 프로그램으로 설치하고 브라우저로 로그인, 또는 API 키) → 보내는 데이터와 저작권 안내 → 기본 모델 조합(요금제를 보고 추천). 나중에는 도구 막대의 설정(톱니바퀴)에서 화면 언어, 투명도 줄이기, 업데이트, 연결, 기본 조합, 모델과 글꼴(받기·확인·지우기), 정보(제3자 고지)를 바꾼다.
+처음 실행하면 시작하기 화면에서 터미널 없이 준비한다: 화면 언어 → 모델·글꼴 받기(공통 약 500MB + 고른 원문·번역 언어만. 나머지 언어는 처음 번역할 때 받는다) → Claude 연결(Claude Code가 없으면 동의를 받고 공식 설치 프로그램으로 설치하고 브라우저로 로그인, 또는 API 키) → 보내는 데이터와 저작권 안내 → 기본 모델 조합(요금제를 보고 추천). 나중에는 도구 막대의 설정(톱니바퀴)에서 화면 언어, 투명도 줄이기, 업데이트, 연결, 기본 조합, 모델과 글꼴(받기·확인·지우기), 정보(제3자 고지)를 바꾼다.
 
 서재(작품 목록) → 가져오기 미리보기(작품별·권수 순서, 고칠 수 있음) → 작업 진행 → 결과 보기(원문과 번역 나란히·겹쳐 보기, 검토 필요 표시)로 이어진다. 작품 저장소는 명령줄과 같은 곳을 쓴다.
 
@@ -87,7 +87,7 @@ uv run kotonoha 원고.zip                               # 열면서 바로 가�
 명령줄 번역 (화면 없음):
 
 ```sh
-uv run kotonoha-cli assets fetch          # 모델·글꼴 받기 (약 700MB, 체크섬 확인)
+uv run kotonoha-cli assets fetch          # 모델·글꼴 받기 (약 820MB, 체크섬 확인)
 uv run kotonoha-cli translate 원고.zip     # → 원본 옆 "원고 [ko].zip" + 보고서 JSON (--pilot 0: 시험 번역 없이)
 uv run kotonoha-cli translate 웹툰폴더 --source ko --target ja   # 한→일 웹툰 (--format auto|paged|webtoon, --target ko|ja|en)
 uv run kotonoha-cli jobs                  # 작업 목록과 진행 상황

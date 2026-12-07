@@ -128,22 +128,57 @@ def test_renaming_retranslates_only_the_lines_with_that_name(env):
     assert lib.stale_count(job.id, j.bible_version) == 0 and not lib.staging_dir(job.id).exists()
 
 
-def test_wrong_particle_after_the_new_name_is_flagged(env):
+def test_wrong_particle_after_the_new_name_is_fixed_or_flagged(env):
     _, _, lib = env
     job = finished(env)
     B.apply_edit(lib, rename(lib, job.work_id, "haruto", "하룬"))
     assert run(lib, FakeProvider({"items": [{"id": 1, "translation": "하룬는 어디 있어?", "memo": ""}]})) == "idle"
-    assert FLAG_PARTICLE in text_of(lib, job.id, 0).flags
+    r = text_of(lib, job.id, 0)
+    assert r.translation == "하룬은 어디 있어?" and FLAG_PARTICLE not in r.flags  # 꼴이 정해진다: 고친다
+    B.apply_edit(lib, rename(lib, job.work_id, "haruto", "하윤"))
+    assert run(lib, FakeProvider({"items": [{"id": 1, "translation": "하윤야, 어디 있어?", "memo": ""}]})) == "idle"
+    r = text_of(lib, job.id, 0)
+    assert r.translation == "하윤야, 어디 있어?" and FLAG_PARTICLE in r.flags  # 하윤아/하윤이야: 정할 수 없다
 
 
-def test_refused_revision_keeps_the_old_line_and_flags_it(env):
+def test_refused_revision_keeps_the_old_line_flags_it_and_is_not_sent_again(env):
+    # 내용 때문에 거절: 옛 번역문을 두고 표시만 한다. 작업 끝에 다시 보내지 않는다 (우회 재시도 안 함)
+    from kotonoha.ai import FLAG_REFUSED
+
     _, _, lib = env
     job = finished(env)
     B.apply_edit(lib, rename(lib, job.work_id, "haruto", "하룬"))
-    assert run(lib, FakeProvider(Refused("no"))) == "idle"
+    fake = FakeProvider(Refused("no"))
+    assert run(lib, fake) == "idle"
+    r1 = text_of(lib, job.id, 0)
+    assert r1.translation == "하루토는 어디 있어?" and {FLAG_STALE, FLAG_REFUSED} <= set(r1.flags)
+    assert lib.job(job.id).status == DONE and len(fake.requests) == 1
+
+
+def test_revision_missing_from_the_answer_is_retried_once_at_the_end(env):
+    # 응답에서 빠짐(그 자리에서 한 번 더 물어도): 작업 끝에 한 번 더. 그래도 빠지면 옛 번역문을 두고 끝낸다
+    _, _, lib = env
+    job = finished(env)
+    B.apply_edit(lib, rename(lib, job.work_id, "haruto", "하룬"))
+    none = {"items": []}
+    fake = FakeProvider(none, none, none, none)
+    assert run(lib, fake) == "idle"
     r1 = text_of(lib, job.id, 0)
     assert r1.translation == "하루토는 어디 있어?" and FLAG_STALE in r1.flags
-    assert lib.job(job.id).status == DONE  # 같은 대사를 계속 다시 보내지 않는다
+    assert lib.job(job.id).status == DONE and len(fake.requests) == 4
+    assert "older version of the series bible" in texts(fake.requests[2])
+
+
+def test_revision_retried_at_the_end_can_succeed(env):
+    _, _, lib = env
+    job = finished(env)
+    B.apply_edit(lib, rename(lib, job.work_id, "haruto", "하룬"))
+    none = {"items": []}
+    fake = FakeProvider(none, none, {"items": [{"id": 1, "translation": "하룬은 어디 있어?", "memo": ""}]})
+    assert run(lib, fake) == "idle"
+    r1 = text_of(lib, job.id, 0)
+    assert r1.translation == "하룬은 어디 있어?" and FLAG_STALE not in r1.flags
+    assert lib.job(job.id).status == DONE and len(fake.requests) == 3
 
 
 def test_an_edit_that_touches_no_line_does_not_requeue(env):
@@ -221,8 +256,64 @@ def test_rerendering_does_not_reshorten_unchanged_lines(tmp_path):
     canvas = Canvas(read_bundle(root).images[0])
     img = canvas.image()
     page = PageInput(1, img, [RegionInput(1, dets[0][0].box, "bubble_text", "ABCD", 0)])
-    long = region(1, translation="가" * 120)  # 끊을 수 없는 한 어절: 반드시 넘친다
+    long = region(1, translation="가" * 1000)  # 음절마다 끊어도 들어가지 않는다: 반드시 넘친다
     tr = Translator(FakeProvider(), "ja", "ko")  # 부르면 AssertionError
     _, reports = render_page(canvas, img, dets[0], page, {1: RegionResult(**long)}, "ko", FontBook.korean, tr,
                              no_inpaint, styles={1: RegionStyle(pinned=22)})  # 지난번에 22px로 그림
     assert FLAG_OVERFLOW in reports[0].flags and reports[0].translation == long["translation"]
+
+
+def test_page_translation_fixes_a_wrong_particle_after_a_name(env):
+    root, dets, lib = env
+    job, _ = enqueue(lib, root, JobSpec(pilot=0))
+    p1 = {"regions": [region(1, translation="마유가 하루토을 불렀어", mentions=["haruto"])], "missing_regions": []}
+    assert run(lib, FakeProvider(ANALYSIS, p1, P3), dets) == "idle"
+    r = text_of(lib, job.id, 0)
+    assert r.translation == "마유가 하루토를 불렀어" and FLAG_PARTICLE not in r.flags
+
+
+def test_a_line_left_untranslated_is_sent_again_once_at_the_end(env):
+    # 응답에서 빠진 대사는 그 자리에서 한 번 더 묻고(Translator), 그래도 빠지면 작업 끝에 한 번 더 보낸다
+    from kotonoha.ai import FLAG_UNTRANSLATED
+
+    root, dets, lib = env
+    job, _ = enqueue(lib, root, JobSpec(pilot=0))
+    empty = {"regions": [], "missing_regions": []}
+    fake = FakeProvider(ANALYSIS, empty, empty, P3, P1)
+    assert run(lib, fake, dets) == "idle"
+    r = text_of(lib, job.id, 0)
+    assert r.translation == "하루토는 어디 있어?" and FLAG_UNTRANSLATED not in r.flags
+    assert lib.job(job.id).status == DONE and len(fake.requests) == 5
+
+
+def test_a_line_that_fails_again_at_the_end_is_not_sent_a_third_time(env):
+    from kotonoha.ai import FLAG_UNTRANSLATED
+
+    root, dets, lib = env
+    job, _ = enqueue(lib, root, JobSpec(pilot=0))
+    empty = {"regions": [], "missing_regions": []}
+    fake = FakeProvider(ANALYSIS, empty, empty, P3, empty, empty)
+    assert run(lib, fake, dets) == "idle"
+    assert FLAG_UNTRANSLATED in text_of(lib, job.id, 0).flags
+    assert lib.job(job.id).status == DONE and len(fake.requests) == 6
+
+
+def test_a_page_refused_for_its_content_is_not_sent_again_at_the_end(env):
+    from kotonoha.ai import FLAG_REFUSED, FLAG_UNTRANSLATED
+
+    root, dets, lib = env
+    job, _ = enqueue(lib, root, JobSpec(pilot=0))
+    fake = FakeProvider(ANALYSIS, Refused("no"), Refused("no"), P3)  # 페이지, 대사만 다시: 둘 다 거절
+    assert run(lib, fake, dets) == "idle"
+    assert {FLAG_UNTRANSLATED, FLAG_REFUSED} <= set(text_of(lib, job.id, 0).flags)
+    assert lib.job(job.id).status == DONE and len(fake.requests) == 4
+
+
+def test_revision_retried_at_the_end_also_fixes_the_particle_after_a_name(env):
+    _, _, lib = env
+    job = finished(env)
+    B.apply_edit(lib, rename(lib, job.work_id, "haruto", "하룬"))
+    none = {"items": []}
+    assert run(lib, FakeProvider(none, none, {"items": [{"id": 1, "translation": "하룬는 어디 있어?", "memo": ""}]})) == "idle"
+    r1 = text_of(lib, job.id, 0)
+    assert r1.translation == "하룬은 어디 있어?" and FLAG_PARTICLE not in r1.flags
