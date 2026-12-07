@@ -1,5 +1,6 @@
 """작업 알림: 무엇을 언제 알리고, Dock 수를 어떻게 쌓고 지우는가 (OS 쪽 없이)."""
 
+import inspect
 import sys
 from pathlib import Path
 
@@ -269,6 +270,11 @@ def test_linux_old_libnotify_sends_plain_alerts(lib, tmp_path, monkeypatch):
 )
 def test_click_support_is_chosen_by_libnotify_version(text, ok):
     assert notify.clickable_version(text) is ok
+
+
+def test_a_hung_notify_send_cannot_hang_the_app():
+    src = inspect.getsource(notify._linux_hooks)
+    assert 'subprocess.run(["notify-send", "--version"], capture_output=True, text=True, timeout=5, check=False)' in src
 
 
 def test_linux_without_notify_send_does_not_alert(lib, monkeypatch, tmp_path):

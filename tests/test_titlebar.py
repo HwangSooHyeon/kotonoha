@@ -303,3 +303,40 @@ def test_deleting_keeps_the_bible_unless_asked_and_files_have_entry_points():
     assert "c.kept ? m.keptWork(c.title)" in imp
     # 안내는 띠 아래에 뜬다 (화면 아래의 적용 막대를 가리지 않게)
     assert "top: 60px" in block(".notices") and "bottom" not in block(".notices")
+
+
+def test_fill_fills_the_visible_frame_and_a_second_double_click_restores():
+    from types import SimpleNamespace as NS
+
+    def rect(x, y, w, h):
+        return NS(origin=NS(x=x, y=y), size=NS(width=w, height=h))
+
+    visible = rect(0, 70, 1512, 870)
+
+    class Win:
+        def __init__(self):
+            self.f = rect(100, 200, 900, 600)
+
+        def screen(self):
+            return NS(visibleFrame=lambda: visible)
+
+        def frame(self):
+            return self.f
+
+        def setFrame_display_animate_(self, r, display, animate):
+            # AppKit은 크기를 조금 맞출 수 있다 (최소 크기·반올림): 채울 때 1pt 어긋나게
+            self.f = rect(r.origin.x, r.origin.y + (1 if r is visible else 0), r.size.width, r.size.height)
+
+    w = Win()
+    titlebar._fill(w)
+    assert _xywh(w.f) == (0, 71, 1512, 870)  # 채움 (1pt 어긋남)
+    titlebar._fill(w)
+    assert _xywh(w.f) == (100, 200, 900, 600)  # 되돌림
+    titlebar._fill(w)
+    assert _xywh(w.f) == (0, 71, 1512, 870)  # 다시 채움 (되돌린 뒤에는 앞 크기를 잊었다)
+    titlebar._fill(w)
+    assert _xywh(w.f) == (100, 200, 900, 600)
+
+
+def _xywh(r):
+    return (r.origin.x, r.origin.y, r.size.width, r.size.height)

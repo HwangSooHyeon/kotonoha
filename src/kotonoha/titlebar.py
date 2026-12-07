@@ -180,14 +180,24 @@ def _style(window, zone: DragZone) -> None:
     _style.keep = (on_mouse_down, on_fullscreen, monitor)  # 블록이 사라지지 않게 잡아 둔다
 
 
+def _same_frame(a, b, slack: float = 2.0) -> bool:
+    """AppKit이 크기를 조금 맞춰도(최소 크기·반올림) 같은 자리로 본다."""
+    return all(abs(x - y) <= slack for x, y in zip(_rect(a), _rect(b), strict=True))
+
+
+def _rect(r) -> tuple[float, float, float, float]:
+    return (r.origin.x, r.origin.y, r.size.width, r.size.height)
+
+
 def _fill(w) -> None:
-    """「채우기」: 화면의 쓸 수 있는 곳을 채운다. 이미 채웠으면 채우기 전 크기로 되돌린다."""
+    """「채우기」: 화면의 쓸 수 있는 곳(메뉴 막대와 Dock 사이)을 채운다 (Apple 도움말).
+    이미 채워 있으면 채우기 전 크기로 되돌린다: 이것은 Apple 문서에 없고 이 앱이 정한 것이다 (Finder와 같은지는 기기에서 본다)."""
     screen = w.screen()
     if screen is None:
         return
     full = screen.visibleFrame()
     before = getattr(_fill, "before", {}).get(id(w))
-    if before is not None and w.frame() == full:
+    if before is not None and _same_frame(w.frame(), full):
         w.setFrame_display_animate_(before, True, True)
         _fill.before.pop(id(w), None)
         return

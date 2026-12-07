@@ -1,6 +1,7 @@
 """작품 저장소: 스키마, 대기열 규칙, 상태 바꾸기, 실행기 잠금, 감지 결과 저장."""
 
 import os
+import re
 import time
 
 import numpy as np
@@ -301,9 +302,11 @@ def test_deleting_a_translated_work_keeps_every_piece_another_work_uses(lib, tmp
     rows = {t: lib._one(f"SELECT COUNT(*) FROM {t} WHERE job_id=?", (a.id,))[0]
             for t in ("translation", "call", "job_canvas")}
     assert all(rows.values()), rows  # 번역까지 끝난 작품: 번역·호출 기록이 있다
-    with lib._tx() as db:  # 설정집 화면의 얼굴 (가짜 분석은 장면을 만들지 않는다)
+    with lib._tx() as db:  # 설정집 화면의 얼굴과 빠뜨린 말풍선 보고 (가짜 실행은 둘 다 만들지 않는다)
         db.execute("INSERT INTO scene(work_id, character, canvas_id, tag, face, job_id, created_at) VALUES (?,?,?,?,?,?,?)",
                    (a.work_id, "mayu", lib.canvases(a.bundle_id)[0].id, 1, None, a.id, 0))
+        db.execute("INSERT INTO missing_region(job_id, canvas_id, location_hint, kind, source_text, translation)"
+                   " VALUES (?,?,?,?,?,?)", (a.id, lib.canvases(a.bundle_id)[0].id, "top", "sfx", "ドン", "쾅"))
 
     age_files(lib)
     lib.delete_work(a.work_id, keep_bible=False)
@@ -357,3 +360,4 @@ def test_the_app_sweeps_old_pieces_in_the_background_at_start():
 
     desktop = (Path(__file__).resolve().parents[1] / "src" / "kotonoha" / "desktop.py").read_text(encoding="utf-8")
     assert "threading.Thread(target=_sweep, args=(lib,)" in desktop and "lib.sweep_files()" in desktop
+    assert re.search(r"    if not self_test:\n(?:        [^\n]*\n)*?        threading\.Thread\(target=_sweep", desktop)

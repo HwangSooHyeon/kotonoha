@@ -86,6 +86,7 @@ def test_menus_and_notices_also_move_when_they_close():
     assert "const ref = useExit<HTMLDivElement>(); // 닫힐 때도 움직인다" in lib  # 카드의 오른쪽 클릭 메뉴
     comp = (ui / "components.tsx").read_text(encoding="utf-8")
     assert "const ref = useExit<HTMLButtonElement>(); // 사라질 때도 움직인다" in comp
+    assert re.search(r"<button\n\s*ref=\{ref\}\n\s*type=\"button\"\n\s*className=\{`glass notice", comp)
     assert "if (!notices.length) return null;" not in comp  # 틀이 남아야 마지막 안내의 잔상이 붙는다
     leaving = re.search(r"\.popover\.leaving,\n\.menu\.leaving,\n\.notice\.leaving \{\n  animation: lift-out", CSS)
     assert leaving

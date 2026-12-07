@@ -250,12 +250,42 @@ def test_text_over_a_picture_stays_readable_in_light_mode():
     assert "color-mix(in srgb, var(--bg) 82%, transparent) 75%" in after
     dark = re.search(r"prefers-color-scheme: dark\)\s*\{[^@]*?\.backdrop img\s*\{([^}]*)\}", CSS)
     assert "brightness(0.5)" in dark.group(1)
-    # 그림이 깔린 동안(data-backdrop) 밝은 모드의 흐린 글자를 진하게: 검정 단색 위 맨 위에서도 3:1 이상
-    light = re.search(r"prefers-color-scheme: light\)\s*\{\s*:root\[data-backdrop\]\s*\{([^}]*)\}", CSS)
-    muted = re.search(r"--muted: (#[0-9a-f]{6})", light.group(1)).group(1)
-    assert contrast(muted, over_cover((10, 10, 10), 0.45)) >= 3.0
-    assert contrast(muted, over_cover((20, 20, 90), 0.60)) >= 4.5  # 창 높이 30%쯤
+    # 그림이 깔린 동안(data-backdrop) 밝은 모드의 흐린 글자를 진하게. 뒤에 같은 규칙이 또 있으면 덮이므로 한 번씩만
+    rules = dict(re.findall(r"(:root\[data-backdrop\][^{]*)\{\s*--muted: (#[0-9a-f]{6});\s*\}", CSS))
+    assert CSS.count(":root[data-backdrop]") == len(rules) == 3, rules
+    page, glass, solid = (
+        rules[k]
+        for k in (
+            ":root[data-backdrop] ",
+            ":root[data-backdrop] .glass ",
+            ":root[data-backdrop] :is(.sheet, .menu, .popover) ",
+        )
+    )
+    text = _hex(re.search(r"--text: (#[0-9a-f]{6})", CSS).group(1))
+    black = (0, 0, 0)  # 가장 나쁜 경우: 흐리지 않은 순검정
+    # 그림 바로 위: 맨 위 3:1, 창 높이 30%부터 4.5:1
+    assert contrast(page, over_cover(black, overlay_at(0))) >= 3.0
+    for h in (30, 50, 75):
+        assert contrast(page, over_cover(black, overlay_at(h))) >= 4.5, h
+    # 유리 안: 맨 위부터 4.5:1, 그리고 본문 글자와 구별된다(2:1 이상)
+    for name, color, alpha in (("glass", glass, "--glass"), ("solid", solid, "--glass-strong")):
+        a = float(re.search(alpha + r": rgba\(255, 255, 255, ([0-9.]+)\)", CSS).group(1))
+        surface = [255 * a + c * (1 - a) for c in over_cover(black, overlay_at(0))]
+        assert contrast(color, surface) >= 4.5, name
+        assert contrast(color, text) >= 2.0, name
+    # 화면: 그림이 생기고 없어질 때마다 다시 정하고, 떠날 때 지운다
     assert 'document.documentElement.toggleAttribute("data-backdrop", !!picture);' in BACKDROP
+    assert 'return () => document.documentElement.removeAttribute("data-backdrop");\n  }, [picture]);' in BACKDROP
+
+
+def overlay_at(percent: float) -> float:
+    """.backdrop::after 의 바탕색 덮개 세기를 창 높이 percent% 에서 (CSS의 그라데이션을 읽어 셈)."""
+    m = re.search(
+        r"var\(--bg\) (\d+)%, transparent\), color-mix\(in srgb, var\(--bg\) (\d+)%, transparent\) (\d+)%",
+        block(".backdrop::after"),
+    )
+    top, bottom, stop = int(m.group(1)) / 100, int(m.group(2)) / 100, int(m.group(3))
+    return top + (bottom - top) * min(percent, stop) / stop
 
 
 def _lin(c):
