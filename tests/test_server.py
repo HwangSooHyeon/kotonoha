@@ -363,6 +363,8 @@ def test_bible_files_move_a_series_bible_between_libraries(api, tmp_path):
     bad.write_text('{"format": "other"}', encoding="utf-8")
     st.pick = lambda kind: [str(bad)] if kind == "bible" else []
     assert client.post("/api/bible-file/pick", headers=H).status_code == 422
+    bad.write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")  # 지나치게 깊은 중첩 (200KB)
+    assert client.post("/api/bible-file/pick", headers=H).status_code == 422
 
     # 다른 사람이 고친 파일을 합치기 / 덮어쓰기 (초안만 — 저장은 화면의 미리보기·적용으로)
     other = dict(saved, bibles={"ko": {"characters": [{"id": "eiji", "name_source": "斉藤英二郎", "name_target": "사이토 에이지로"},
@@ -408,3 +410,17 @@ def test_bible_files_move_a_series_bible_between_libraries(api, tmp_path):
 
     # 보관한 설정집 지우기: 서재에 있는 작품은 여기서 못 지운다
     assert client.delete(f"/api/kept-bibles/{r['work_id']}", headers=H).status_code == 404
+
+    # 보관한 설정집은 지우면 사라진다 (작품 기록까지)
+    other_file = tmp_path / "other.kotonoha-bible.json"
+    other_file.write_text(json.dumps(dict(other, work={"title": "다른 만화", "author": ""}), ensure_ascii=False),
+                          encoding="utf-8")
+    st.pick = lambda kind: [str(other_file)]
+    client.post("/api/bible-file/pick", headers=H)
+    k = client.post("/api/bible-file/import", json={"path": str(other_file)}, headers=H).json()
+    assert k["action"] == "kept"
+    assert client.delete(f"/api/kept-bibles/{k['work_id']}", headers=H).json() == {"deleted": k["work_id"]}
+    assert client.get("/api/kept-bibles", headers=H).json() == []
+    with pytest.raises(KeyError):
+        lib.work(k["work_id"])
+    assert client.delete(f"/api/kept-bibles/{k['work_id']}", headers=H).status_code == 404  # 이미 없다

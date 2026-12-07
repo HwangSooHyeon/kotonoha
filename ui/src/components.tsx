@@ -310,25 +310,32 @@ export function NoticeHost() {
     noticeSubs.add(f);
     return () => void noticeSubs.delete(f);
   }, []);
-  if (!notices.length) return null;
+  // 틀은 늘 둔다: 비어도 지워지지 않아야 마지막 안내도 사라지는 움직임(useExit)을 보일 수 있다
   return createPortal(
     <div className="notices" role="status" aria-live="polite">
       {notices.map((n) => (
-        <button
-          key={n.id}
-          type="button"
-          className={`glass notice notice-${n.tone}`}
-          onClick={() => {
-            notices = notices.filter((x) => x.id !== n.id);
-            emitNotices();
-          }}
-        >
-          <Icon name={n.tone === "err" ? "alert" : "check"} size={16} />
-          <span>{n.text}</span>
-        </button>
+        <NoticeItem key={n.id} n={n} />
       ))}
     </div>,
     document.body,
+  );
+}
+
+function NoticeItem({ n }: { n: Notice }) {
+  const ref = useExit<HTMLButtonElement>(); // 사라질 때도 움직인다 (.notice.leaving)
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className={`glass notice notice-${n.tone}`}
+      onClick={() => {
+        notices = notices.filter((x) => x.id !== n.id);
+        emitNotices();
+      }}
+    >
+      <Icon name={n.tone === "err" ? "alert" : "check"} size={16} />
+      <span>{n.text}</span>
+    </button>
   );
 }
 

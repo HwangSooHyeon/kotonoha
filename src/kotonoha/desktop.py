@@ -17,6 +17,7 @@ import argparse
 import json
 import secrets
 import socket
+import sqlite3
 import sys
 import threading
 import time
@@ -86,6 +87,13 @@ def connection_deps() -> dict:
     return out
 
 
+def _sweep(lib) -> None:
+    try:
+        lib.sweep_files()
+    except (OSError, sqlite3.Error) as e:  # 치우기는 다음에 켤 때 다시 해도 된다
+        print(f"sweep_files failed: {e!r}", file=sys.stderr)
+
+
 def make_state(self_test: bool, library: Path | None = None) -> AppState:
     """서재와 작업 실행기. 자체 시험은 임시 저장소에서 실행기 없이."""
     import tempfile
@@ -103,6 +111,9 @@ def make_state(self_test: bool, library: Path | None = None) -> AppState:
 
     hub = Hub()
     lib = Library.open(library)
+    if not self_test:
+        # 작품을 지울 때 막 쓰인 조각 파일은 남겨 둔다(library.FILE_GRACE). 켤 때 뒤에서 오래된 것만 치운다.
+        threading.Thread(target=_sweep, args=(lib,), name="sweep-files", daemon=True).start()
     holder: dict = {}
 
     def changed(what: str) -> None:

@@ -3,12 +3,13 @@
 - 앱이 앞에 있으면 알리지 않는다(작업 목록이 이미 보여 준다).
 - 뒤에 있으면 운영체제 알림으로 띄운다. 알림을 누르면 앱이 앞으로 오고 그 작업을 연다(끝난 작업은 결과 보기,
   나머지는 확인 카드가 있는 작품 화면).
-  - macOS: 알림 센터. Dock 아이콘에 그동안 쌓인 수를 붙이고 앱이 앞으로 오면 지운다. 알림 센터는 서명한 앱 묶음
-    (Kotonoha.app)에서만 쓸 수 있어, 개발 중(파이썬으로 실행)에는 Dock 아이콘을 한 번 튕기는 것으로 대신한다.
+  - macOS: 알림 센터. Dock 아이콘에 그동안 쌓인 수를 붙이고 앱이 앞으로 오면 지운다. 알림 센터는 앱 묶음
+    (Kotonoha.app, 묶음 식별자가 있는 것)에서만 쓸 수 있어, 개발 중(파이썬으로 실행)에는 Dock 아이콘을 한 번 튕기는 것으로 대신한다.
     권한은 처음으로 번역을 시작할 때 묻는다.
   - Windows: 토스트(Windows 런타임, winrt). 앱 이름은 현재 사용자 레지스트리의 AppUserModelId에 적는다.
     작업 표시줄 단추를 앱이 앞으로 올 때까지 깜박인다.
-  - Linux: 데스크톱 알림(notify-send, libnotify). 없으면 알리지 않는다. 누르기는 libnotify 0.7.10 이상에서만.
+  - Linux: 데스크톱 알림(notify-send, libnotify). 없으면 알리지 않는다. 누르기는 libnotify 0.7.10 이상에서만
+    (notify-send --version으로 미리 고른다).
 - 앱이 앞에 있는가: macOS는 앱 활성 알림, Windows·Linux는 화면의 창 focus·blur를 엔진에 알린다(app_front).
 """
 from __future__ import annotations
@@ -79,7 +80,8 @@ def make_alert(lib: Library, job: Job) -> Alert | None:
 class Notifier:
     """작업 상태 알림을 받아, 앱이 뒤에 있을 때만 post로 보내고 badge로 쌓인 수를 알린다.
 
-    post·badge·ask는 OS 쪽(아래 attach)이 준다. 같은 상태를 두 번 알리지 않는다(실행기는 상태를 여러 번 보낼 수 있다).
+    post·badge·ask는 OS 쪽(아래 attach)이 준다. 같은 상태가 잇달아 다시 오면 알리지 않는다(실행기는 상태를 여러 번
+    보낼 수 있다). 다시 돌다가 또 멈추거나 끝나면 다시 알린다.
     """
 
     def __init__(self, lib: Library, post: Callable[[Alert], None], badge: Callable[[int], None],
@@ -135,7 +137,7 @@ def open_job_js(job_id: int, work_id: int, kind: str) -> str:
 
 
 def bundled_app() -> bool:
-    """서명한 앱 묶음으로 실행 중인가 (알림 센터는 묶음 식별자가 있어야 쓸 수 있다)."""
+    """앱 묶음(.app)으로 실행 중인가 (알림 센터는 묶음 식별자가 있어야 쓸 수 있다)."""
     import AppKit
 
     b = AppKit.NSBundle.mainBundle()
@@ -367,6 +369,14 @@ def notify_send_args(a: Alert, *, clickable: bool) -> list[str]:
     return [*args, "--", a.title, a.body]
 
 
+def clickable_version(version_text: str) -> bool:
+    """notify-send --version 출력으로 --action·--wait를 쓸 수 있는지 (libnotify 0.7.10부터). 모르면 쓰지 않는다."""
+    import re
+
+    m = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", version_text)
+    return m is not None and tuple(int(x or 0) for x in m.groups()) >= (0, 7, 10)
+
+
 def _linux_hooks(window):
     import shutil
     import subprocess
@@ -374,17 +384,18 @@ def _linux_hooks(window):
     if shutil.which("notify-send") is None:
         return None
     open_job = _open_in_window(window, window.restore)  # GTK: 최소화를 풀고 앞으로 (present)
-    clickable = [True]
+    try:
+        v = subprocess.run(["notify-send", "--version"], capture_output=True, text=True, timeout=5, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        v = ""
+    # 실패한 뒤 다시 보내지 않는다: 0.7.10부터는 알림 서버가 누르기를 모르면 알림을 띄운 뒤에도 1로 끝나서,
+    # 실패를 보고 다시 보내면 같은 알림이 두 번 뜬다. 그래서 버전으로 미리 고른다.
+    clickable = clickable_version(v)
 
     def send(a: Alert) -> None:
-        if clickable[0]:
-            r = subprocess.run(notify_send_args(a, clickable=True), capture_output=True, text=True, check=False)
-            if r.returncode == 0:
-                if r.stdout.strip() == "default":
-                    open_job(a.job_id, a.work_id, a.kind)
-                return
-            clickable[0] = False  # libnotify 0.7.10 전: --action을 모른다 → 누르기 없이
-        subprocess.run(notify_send_args(a, clickable=False), capture_output=True, check=False)
+        r = subprocess.run(notify_send_args(a, clickable=clickable), capture_output=True, text=True, check=False)
+        if clickable and r.returncode == 0 and r.stdout.strip() == "default":  # 닫기만 하면 아무것도 찍지 않는다
+            open_job(a.job_id, a.work_id, a.kind)
 
     def post(a: Alert) -> None:
         threading.Thread(target=send, args=(a,), daemon=True).start()  # --wait는 알림이 닫힐 때까지 막힌다

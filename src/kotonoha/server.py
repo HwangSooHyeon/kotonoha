@@ -176,6 +176,7 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         BibleConflict,
         JobSpec,
         Library,
+        NotKept,
         WorkBusy,
     )
     from .pipeline import FLAG_OVERFLOW, RegionStyle, ellipse_box, in_bubble, placement, treatment_of
@@ -599,9 +600,12 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
 
     @app.delete("/api/kept-bibles/{work_id}", dependencies=auth)
     def drop_kept_bible(work_id: int) -> dict:
-        if not any(k.work_id == work_id for k in lib.kept_bibles()):
-            raise HTTPException(404, "no kept bible")  # 서재에 있는 작품은 여기서 지우지 않는다
-        lib.delete_work(work_id, keep_bible=False)
+        # 서재에 있는 작품은 여기서 지우지 않는다. 권이 없는지는 지우는 트랜잭션 안에서 다시 본다
+        # (그사이 그 만화를 가져왔으면 방금 가져온 권까지 지우게 된다)
+        try:
+            lib.delete_work(work_id, keep_bible=False, only_kept=True)
+        except (KeyError, NotKept) as e:
+            raise HTTPException(404, "no kept bible") from e
         st.hub.publish("library", {})
         return {"deleted": work_id}
 
@@ -629,7 +633,7 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             if p.stat().st_size > B.FILE_MAX_BYTES:
                 raise ValueError("file is too large")
             return B.read_file(json.loads(p.read_text(encoding="utf-8")))
-        except (OSError, ValueError) as e:  # json.JSONDecodeError도 ValueError
+        except (OSError, ValueError, RecursionError) as e:  # JSONDecodeError도 ValueError, 너무 깊은 중첩은 RecursionError
             raise HTTPException(422, f"not a bible file: {e}") from e
 
     @app.post("/api/bible-file/pick", dependencies=auth)

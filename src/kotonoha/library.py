@@ -237,6 +237,16 @@ class WorkBusy(Exception):
     """작품의 작업이 돌고 있어 지금은 지울 수 없다 (멈추거나 끝난 뒤에)."""
 
 
+class NotKept(Exception):
+    """보관한 설정집만 지우려 했는데 그 작품에 권이 있다 (그사이 그 만화를 가져왔다)."""
+
+
+# 조각 파일은 내용 주소라 여러 작품이 한 파일을 같이 쓴다. 쓰는 쪽은 파일을 먼저 두고(put_file) 그 키를 가리키는
+# 행을 나중에 적으므로, 그 사이에는 어느 행도 그 파일을 가리키지 않는다. 그래서 지우는 쪽은 최근에 쓰이거나
+# 다시 쓰인(put_file이 시각을 새로 찍는다) 파일은 남겨 두고, 앱을 켤 때 sweep_files가 오래된 것만 치운다.
+FILE_GRACE = 600.0  # 초
+
+
 class BibleConflict(Exception):
     """고치는 동안 설정집이 바뀌었다 (다른 묶음의 작품 분석이 끝남 등). 다시 읽고 고쳐야 한다."""
 
@@ -446,6 +456,7 @@ class Library:
         self.root.mkdir(parents=True, exist_ok=True)
         self.files_dir = self.root / "files"
         self._lock = threading.RLock()
+        self._files_lock = threading.Lock()  # 같은 프로세스 안에서 "있나 보고 시각 찍기"와 "오래됐나 보고 지우기"를 나눈다
         self._db = sqlite3.connect(self.root / "library.sqlite3", timeout=30, check_same_thread=False,
                                    isolation_level=None)
         self._db.row_factory = sqlite3.Row
@@ -510,12 +521,45 @@ class Library:
         """내용 주소로 저장한다. 같은 내용은 한 번만 쓰인다. 반환: 파일 키."""
         key = hashlib.sha256(data).hexdigest() + ext
         path = self.files_dir / key[:2] / key
-        if not path.exists():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_name(f".{key}.{os.getpid()}.{threading.get_ident()}.part")
-            tmp.write_bytes(data)
-            os.replace(tmp, path)
+        with self._files_lock:
+            try:
+                os.utime(path)  # 이미 있으면 시각만 새로: 지우는 쪽이 "방금 쓰였다"고 보고 남긴다
+                return key
+            except FileNotFoundError:
+                pass
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".{key}.{os.getpid()}.{threading.get_ident()}.part")
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
         return key
+
+    def _used_files(self, db) -> set[str]:
+        return {r[0] for r in db.execute(
+            "SELECT glyph_file FROM region UNION SELECT brush_file FROM canvas UNION SELECT patch_file FROM job_canvas")}
+
+    def _unlink_old(self, keys, before: float) -> int:
+        """before보다 오래된 조각 파일만 지운다 (그 뒤에 쓰인 것은 누가 막 쓰려는 것일 수 있다). 반환: 지운 수."""
+        n = 0
+        with self._files_lock:
+            for key in keys:
+                path = self.files_dir / key[:2] / key
+                try:
+                    if path.stat().st_mtime < before:
+                        path.unlink()
+                        n += 1
+                except FileNotFoundError:
+                    pass
+        return n
+
+    def sweep_files(self) -> int:
+        """어느 행도 가리키지 않는 오래된 조각 파일을 치운다 (앱을 켤 때 뒤에서). 반환: 지운 수."""
+        if not self.files_dir.is_dir():
+            return 0
+        before = time.time() - FILE_GRACE
+        on_disk = [p.name for p in self.files_dir.glob("*/*") if p.is_file() and not p.name.startswith(".")]
+        with self._lock:
+            used = self._used_files(self._db)
+        return self._unlink_old([k for k in on_disk if k not in used], before)
 
     def read_file(self, key: str) -> bytes:
         return (self.files_dir / key[:2] / key).read_bytes()
@@ -818,16 +862,19 @@ class Library:
             return db.execute("UPDATE job SET hidden=1 WHERE hidden=0 AND status IN (?,?,?)",
                               (DONE, FAILED, CANCELLED)).rowcount
 
-    def delete_work(self, work_id: int, keep_bible: bool = True) -> bool:
+    def delete_work(self, work_id: int, keep_bible: bool = True, only_kept: bool = False) -> bool:
         """작품을 서재에서 지운다: 권·페이지·영역·작업·번역과 앱 저장소의 조각 파일까지.
         원본 파일과 내보낸 결과는 사용자의 파일이라 건드리지 않는다. 작업이 돌고 있으면 WorkBusy.
 
         keep_bible이고 설정집이 있으면 작품 기록(제목·지은이)과 설정집은 남긴다 — 권이 없으니 서재에는 보이지
         않고, 같은 제목의 만화를 다시 가져오면 그 작품에 붙어 설정집을 이어 쓴다. 반환: 설정집을 남겼는가.
-        (얼굴과 근거 장면은 지운 페이지를 가리키므로 함께 지운다. 다시 분석하면 다시 생긴다.)"""
+        (얼굴과 근거 장면은 지운 페이지를 가리키므로 함께 지운다. 다시 분석하면 다시 생긴다.)
+        only_kept: 보관한 설정집만 지운다 — 그사이 권이 생겼으면 아무것도 지우지 않고 NotKept."""
         self.work(work_id)  # 없으면 KeyError
         keep = keep_bible and self.has_bible(work_id)
         with self._tx() as db:
+            if only_kept and db.execute("SELECT 1 FROM bundle WHERE work_id=?", (work_id,)).fetchone():
+                raise NotKept(work_id)
             if db.execute("SELECT 1 FROM job j JOIN bundle b ON b.id=j.bundle_id WHERE b.work_id=? AND j.status=?",
                           (work_id, RUNNING)).fetchone():
                 raise WorkBusy(work_id)
@@ -854,10 +901,9 @@ class Library:
             if not keep:
                 db.execute("DELETE FROM work WHERE id=?", (work_id,))
             # 같은 내용의 조각을 다른 작품이 같이 쓰고 있으면 남긴다 (내용 주소 저장)
-            still = {r[0] for r in db.execute(
-                "SELECT glyph_file FROM region UNION SELECT brush_file FROM canvas UNION SELECT patch_file FROM job_canvas")}
-        for key in files - still:
-            (self.files_dir / key[:2] / key).unlink(missing_ok=True)
+            still = self._used_files(db)
+        # 막 쓰인 것은 다른 작품이 행을 적기 직전일 수 있어 남긴다 (FILE_GRACE, 나중에 sweep_files가 치운다)
+        self._unlink_old(files - still, time.time() - FILE_GRACE)
         for jid in job_ids:
             shutil.rmtree(self.staging_dir(jid), ignore_errors=True)
         return keep

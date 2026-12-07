@@ -44,7 +44,7 @@ def test_labels_fold_to_icons_in_a_narrow_result_view():
 
 
 def test_reduced_motion_keeps_the_sheet_fade_until_it_ends():
-    reduced = CSS[CSS.index("@media (prefers-reduced-motion: reduce)"):]
+    reduced = CSS[CSS.index("@media (prefers-reduced-motion: reduce)") :]
     # 시트의 잔상은 바깥 막의 애니메이션이 끝날 때 지운다: 막이 0.01초면 시트 페이드가 잘린다
     assert re.search(r"\.scrim\.leaving \{\s*animation: scrim-out var\(--dur-fast\)", reduced)
 
@@ -72,3 +72,23 @@ def test_glass_blur_is_written_once_so_the_build_keeps_both_forms():
     # 손으로 쓴 -webkit- 접두사가 있으면 빌드(lightningcss)가 접두사 쪽만 남겨 WebView2(Windows)에서 흐림이 사라진다.
     # 접두사 없는 것만 쓰면 빌드가 둘 다 넣는다.
     assert "-webkit-backdrop-filter" not in CSS
+
+
+def test_only_spinners_move_at_constant_speed():
+    # 곡선은 --ease 하나. 일정한 속도(linear)는 도는 표시(spin·march)에만
+    for m in re.finditer(r"(transition|animation):([^;]*)\blinear\b(?!\()", CSS):
+        assert m.group(1) == "animation" and re.search(r"\b(spin|march)\b", m.group(2)), m.group(0)
+
+
+def test_menus_and_notices_also_move_when_they_close():
+    ui = Path(__file__).parents[1] / "ui" / "src"
+    lib = (ui / "Library.tsx").read_text(encoding="utf-8")
+    assert "const ref = useExit<HTMLDivElement>(); // 닫힐 때도 움직인다" in lib  # 카드의 오른쪽 클릭 메뉴
+    comp = (ui / "components.tsx").read_text(encoding="utf-8")
+    assert "const ref = useExit<HTMLButtonElement>(); // 사라질 때도 움직인다" in comp
+    assert "if (!notices.length) return null;" not in comp  # 틀이 남아야 마지막 안내의 잔상이 붙는다
+    leaving = re.search(r"\.popover\.leaving,\n\.menu\.leaving,\n\.notice\.leaving \{\n  animation: lift-out", CSS)
+    assert leaving
+    reduced = CSS[CSS.index("@media (prefers-reduced-motion: reduce)") :]
+    assert re.search(r"  \.notice,\n(?:  [^\n]*,\n)*  [^\n]*\{\n    animation: fade var\(--dur-fast\)", reduced)
+    assert re.search(r"  \.notice\.leaving \{\n    animation: fade-out", reduced)

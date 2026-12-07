@@ -1,5 +1,8 @@
 """작품 저장소: 스키마, 대기열 규칙, 상태 바꾸기, 실행기 잠금, 감지 결과 저장."""
 
+import os
+import time
+
 import numpy as np
 import pytest
 
@@ -13,6 +16,7 @@ from kotonoha.library import (
     WAITING,
     JobSpec,
     Library,
+    NotKept,
     RunnerBusy,
     WorkBusy,
 )
@@ -183,8 +187,22 @@ def test_jobs_leave_the_job_list_only_when_finished(lib, tmp_path):
     assert not lib.hide_job(a.id)  # 이미 지웠다
     assert lib.job(a.id).status == DONE  # 결과는 그대로
     lib.cancel(b.id)
+    c = job_for(lib, tmp_path, "c")  # 기다리는 작업
+    d = job_for(lib, tmp_path, "d")
+    lib.claim(d.id)  # 도는 작업
     assert lib.hide_finished() == 1 and lib.job(b.id).hidden
-    assert {j.id for j in lib.jobs()} == {a.id, b.id}  # 작품에서는 여전히 보인다
+    assert not lib.job(c.id).hidden and not lib.job(d.id).hidden  # 끝나지 않은 작업은 그대로
+    lib.cancel(c.id)
+    lib.cancel(d.id)
+    lib.hide_finished()
+    assert {j.id for j in lib.jobs()} == {a.id, b.id, c.id, d.id}  # 작품에서는 여전히 보인다
+
+
+def age_files(lib, seconds=3600):
+    """조각 파일을 오래전에 쓴 것으로 (지우기는 막 쓰인 파일을 남긴다: FILE_GRACE)."""
+    t = time.time() - seconds
+    for p in lib.files_dir.glob("*/*"):
+        os.utime(p, (t, t))
 
 
 def test_deleting_a_work_removes_its_records_and_unshared_pieces(lib, tmp_path):
@@ -205,6 +223,7 @@ def test_deleting_a_work_removes_its_records_and_unshared_pieces(lib, tmp_path):
     with pytest.raises(WorkBusy):  # 돌고 있는 작품은 지우지 않는다
         lib.delete_work(a.work_id)
     lib.requeue(a.id)
+    age_files(lib)
     lib.delete_work(a.work_id)
 
     assert [w.title for w in lib.works()] == ["B"]
@@ -243,6 +262,98 @@ def test_deleting_a_work_keeps_its_bible_until_the_same_comic_comes_back(lib, tm
     assert lib.kept_bibles() == []
     assert lib.latest_bibles(a.work_id)["ko"]["characters"][0]["name_target"] == "마유코"
 
+    with pytest.raises(NotKept):  # 보관한 설정집만 지우기: 그사이 권이 생겼으면 아무것도 지우지 않는다
+        lib.delete_work(a.work_id, keep_bible=False, only_kept=True)
+    assert [w.id for w in lib.works()] == [a.work_id] and lib.latest_bible(a.work_id, "ko")
     assert lib.delete_work(a.work_id, keep_bible=False) is False  # 설정집까지 지우기
     assert lib.kept_bibles() == [] and lib.works(kept=True) == []
     assert lib._one("SELECT COUNT(*) FROM bible")[0] == 0
+
+
+@pytest.mark.fonts
+def test_deleting_a_translated_work_keeps_every_piece_another_work_uses(lib, tmp_path):
+    """두 작품을 같은 원고로 끝까지 번역하면 글자 마스크·지운 자리 조각이 같은 파일이 된다 (내용 주소)."""
+    from kotonoha.jobs import Runner
+    from kotonoha.typesetting import FontBook
+
+    from .fakes import BIBLE, PAGE1, PAGE3, FakeProvider, FakeVision, no_inpaint
+
+    a = job_for(lib, tmp_path, "a", work="A")
+    b = job_for(lib, tmp_path, "b", work="B")
+    _, dets = make_bundle(tmp_path / "dets")
+    vision = FakeVision(dets * 2)  # 실행기는 비전을 한 번 만들어 두 작업에 쓴다
+    Runner(lib, FakeProvider(BIBLE, PAGE1, PAGE3, BIBLE, PAGE1, PAGE3), vision=lambda _: vision,
+           fonts=FontBook.for_target, inpaint=no_inpaint).run()
+    assert lib.job(a.id).status == lib.job(b.id).status == DONE
+
+    def used(job):
+        glyphs = lib._all("SELECT glyph_file f FROM region r JOIN canvas c ON c.id=r.canvas_id "
+                          "WHERE c.bundle_id=? AND glyph_file IS NOT NULL", (job.bundle_id,))
+        patches = lib._all("SELECT patch_file f FROM job_canvas WHERE job_id=? AND patch_file IS NOT NULL", (job.id,))
+        return {r["f"] for r in glyphs}, {r["f"] for r in patches}
+
+    a_glyphs, a_patches = used(a)
+    b_glyphs, b_patches = used(b)
+    assert a_glyphs and a_patches and a_glyphs == b_glyphs and a_patches == b_patches  # B가 같이 쓴다
+    own = np.full((5, 5), 77, np.uint8)
+    lib.set_brush(lib.canvases(a.bundle_id)[0].id, 0, 0, own)  # A만 쓰는 조각
+    own_key = lib.brush(lib.canvases(a.bundle_id)[0].id).file
+    rows = {t: lib._one(f"SELECT COUNT(*) FROM {t} WHERE job_id=?", (a.id,))[0]
+            for t in ("translation", "call", "job_canvas")}
+    assert all(rows.values()), rows  # 번역까지 끝난 작품: 번역·호출 기록이 있다
+    with lib._tx() as db:  # 설정집 화면의 얼굴 (가짜 분석은 장면을 만들지 않는다)
+        db.execute("INSERT INTO scene(work_id, character, canvas_id, tag, face, job_id, created_at) VALUES (?,?,?,?,?,?,?)",
+                   (a.work_id, "mayu", lib.canvases(a.bundle_id)[0].id, 1, None, a.id, 0))
+
+    age_files(lib)
+    lib.delete_work(a.work_id, keep_bible=False)
+    for t in ("translation", "call", "missing_region", "job_canvas"):
+        assert lib._one(f"SELECT COUNT(*) FROM {t} WHERE job_id=?", (a.id,))[0] == 0, t
+    assert lib._one("SELECT COUNT(*) FROM scene WHERE work_id=?", (a.work_id,))[0] == 0
+    for key in b_glyphs | b_patches:  # 지우지 않은 작품 B의 조각은 모두 남는다
+        assert (lib.files_dir / key[:2] / key).exists(), key
+    assert not (lib.files_dir / own_key[:2] / own_key).exists()
+
+
+def test_a_piece_written_while_deleting_is_not_lost(lib, tmp_path):
+    """다른 작품이 같은 내용의 조각을 막 저장하고(put_file) 아직 행을 적기 전에 지우기가 끝나도 파일은 남는다."""
+    a = job_for(lib, tmp_path, "a", work="A")
+    b = job_for(lib, tmp_path, "b", work="B")
+    mask = np.full((4, 4), 255, np.uint8)
+    lib.set_brush(lib.canvases(a.bundle_id)[0].id, 0, 0, mask)
+    key = lib.brush(lib.canvases(a.bundle_id)[0].id).file
+    path = lib.files_dir / key[:2] / key
+    age_files(lib)
+    assert lib.put_file(path.read_bytes(), ".png") == key  # B가 같은 조각을 쓰려는 참 (행은 아직)
+    lib.delete_work(a.work_id, keep_bible=False)
+    assert path.exists()
+    with lib._tx() as db:  # 이제 B가 행을 적는다
+        db.execute("UPDATE canvas SET brush_file=?, brush_x=0, brush_y=0 WHERE id=?",
+                   (key, lib.canvases(b.bundle_id)[0].id))
+    assert lib.brush_mask(lib.brush(lib.canvases(b.bundle_id)[0].id)).shape == (4, 4)
+
+
+def test_old_unused_pieces_are_swept_and_fresh_ones_wait(lib, tmp_path):
+    a = job_for(lib, tmp_path, "a", work="A")
+    lib.set_brush(lib.canvases(a.bundle_id)[0].id, 0, 0, np.full((4, 4), 9, np.uint8))
+    key = lib.brush(lib.canvases(a.bundle_id)[0].id).file
+    path = lib.files_dir / key[:2] / key
+    lib.delete_work(a.work_id, keep_bible=False)
+    assert path.exists()  # 막 쓰인 조각은 지우기가 남긴다
+    assert lib.sweep_files() == 0  # 아직 새것
+    age_files(lib)
+    used = lib.put_file(b"in use", ".bin")
+    b = job_for(lib, tmp_path, "b", work="B")
+    lib.set_brush(lib.canvases(b.bundle_id)[0].id, 0, 0, np.full((3, 3), 1, np.uint8))
+    age_files(lib)
+    assert lib.sweep_files() == 2  # 아무도 안 쓰는 오래된 것: A의 붓, 행 없는 used
+    assert not path.exists() and not (lib.files_dir / used[:2] / used).exists()
+    kept = lib.brush(lib.canvases(b.bundle_id)[0].id).file
+    assert (lib.files_dir / kept[:2] / kept).exists()
+
+
+def test_the_app_sweeps_old_pieces_in_the_background_at_start():
+    from pathlib import Path
+
+    desktop = (Path(__file__).resolve().parents[1] / "src" / "kotonoha" / "desktop.py").read_text(encoding="utf-8")
+    assert "threading.Thread(target=_sweep, args=(lib,)" in desktop and "lib.sweep_files()" in desktop

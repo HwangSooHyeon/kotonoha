@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { deleteWork, imageUrl, useWorks, type Job, type Work } from "./api";
 import { useExportBible } from "./Bible";
-import { Button, Icon, notify, Progress, Sheet, StatusChip } from "./components";
+import { Button, Icon, notify, Progress, Sheet, StatusChip, useExit } from "./components";
 import { isActive, jobLine, needsPilotReview } from "./format";
 import { msgs, useT } from "./i18n";
 
@@ -236,7 +236,7 @@ function CardMenu({
   onClose: () => void;
 }) {
   const m = useT(M);
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useExit<HTMLDivElement>(); // 닫힐 때도 움직인다 (.menu.leaving, 다른 메뉴와 같이)
   const [pos, setPos] = useState({ left: x, top: y });
   useEffect(() => {
     const el = ref.current;

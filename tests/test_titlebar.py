@@ -37,6 +37,58 @@ def test_drag_only_on_the_empty_part_of_the_band(x, top, holes, drag):
     assert titlebar.should_drag(x, top, holes) is drag
 
 
+def test_appkit_points_are_measured_from_the_top_for_the_band():
+    # AppKit은 아래에서 잰다: 높이 800인 창의 맨 위 10pt는 y=790
+    assert titlebar.y_from_top(800, 790) == 10 and titlebar.in_band(titlebar.y_from_top(800, 790))
+    assert not titlebar.in_band(titlebar.y_from_top(800, 10))
+    src = inspect.getsource(titlebar._style)
+    assert "should_drag(p.x, y_from_top(w.contentView().frame().size.height, p.y), zone.holes)" in src
+    assert "if event.clickCount() >= 2:" in src
+    assert 'elif action == "fill":' in src and "_fill(w)" in src
+
+
+def run_band(tmp_path, body: str):
+    """ui/src/band.ts를 node로 그대로 불러 body를 돌린다 (react는 ui/node_modules에서)."""
+    import json
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node 없음")
+    script = tmp_path / "band.mts"
+    script.write_text(
+        f'import {{ dragHoles }} from "{(ROOT / "ui" / "src" / "band.ts").as_uri()}";\n{body}\n', encoding="utf-8"
+    )
+    out = subprocess.run(
+        [node, "--experimental-strip-types", "--no-warnings", str(script)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    return json.loads(out.stdout)
+
+
+def test_band_reports_its_controls_as_holes_and_nothing_while_covered(tmp_path):
+    got = run_band(
+        tmp_path,
+        """
+const el = (x, y, w, h) => ({ getBoundingClientRect: () => ({ x, y, width: w, height: h }) });
+let asked = "", cover = "";
+const band = { querySelectorAll: (sel) => { asked = sel; return [el(10, 9, 34, 34), el(0, 0, 0, 0)]; } };
+const open = dragHoles(band, { querySelector: (s) => { cover = s; return null; } });
+const covered = dragHoles(band, { querySelector: () => ({}) });
+console.log(JSON.stringify({ open, covered, asked, cover }));""",
+    )
+    assert got["open"] == [[10, 9, 34, 34]]  # 숨은(크기 0) 것은 빼고 보이는 단추만
+    assert got["covered"] is None  # 시트가 띠를 덮으면 어디서도 끌지 않는다 ([]면 어디서나 끌린다)
+    for sel in ("button", "a", "input", "select", "textarea", "label", '[role="button"]', ".menu", ".popover"):
+        assert sel in [s.strip() for s in got["asked"].split(",")], sel
+    assert ".scrim" in got["cover"]
+    assert "useDragZone(band);" in APP and "ref={band}" in APP
+
+
 def test_band_height_matches_the_screen():
     assert titlebar.BAND == 52
     assert re.search(r"--band:\s*52px", CSS)
@@ -47,7 +99,7 @@ def test_band_height_matches_the_screen():
     [
         (None, "zoom"),
         ("Maximize", "zoom"),
-        ("Fill", "zoom"),
+        ("Fill", "fill"),
         ("Minimize", "minimize"),
         ("None", "none"),
         ("Do Nothing", "none"),
@@ -113,9 +165,10 @@ def test_the_app_window_uses_the_band():
 
 
 def block(selector: str) -> str:
-    m = re.search(r"(?m)^" + re.escape(selector) + r"\s*\{([^}]*)\}", CSS)
-    assert m, selector
-    return m.group(1)
+    # 같은 선택자를 뒤에서 다시 쓰면 앞 규칙을 덮는다 → 맨 위 규칙이 하나뿐이어야 이 검사가 뜻이 있다
+    found = re.findall(r"(?m)^" + re.escape(selector) + r"\s*\{([^}]*)\}", CSS)
+    assert len(found) == 1, (selector, len(found))
+    return found[0]
 
 
 def test_band_has_no_pill_and_leaves_room_for_the_window_buttons():
@@ -170,7 +223,9 @@ def test_icons_sit_on_whole_pixels_inside_buttons():
 def test_jobs_button_uses_the_list_icon():
     activity = (ROOT / "ui" / "src" / "Activity.tsx").read_text(encoding="utf-8")
     assert '<Icon name="jobs"' in activity and 'name="activity"' not in activity
-    assert re.search(r"^\s*jobs: \(", COMPONENTS, re.MULTILINE) and re.search(r"^\s*search: \(", COMPONENTS, re.MULTILINE)
+    assert re.search(r"^\s*jobs: \(", COMPONENTS, re.MULTILINE) and re.search(
+        r"^\s*search: \(", COMPONENTS, re.MULTILINE
+    )
 
 
 def test_scrollbar_has_no_track_and_starts_below_the_band():
@@ -239,7 +294,7 @@ def test_deleting_keeps_the_bible_unless_asked_and_files_have_entry_points():
     assert "onExport={menu.work.has_bible && canPick" in lib_ui  # 카드 메뉴의 설정집 내보내기
     assert "onBibleFile={importBible}" in APP and 'setView({ kind: "bible", workId: r.work_id, file: f })' in APP
     bible_ui = (ROOT / "ui" / "src" / "Bible.tsx").read_text(encoding="utf-8")
-    assert "<BibleFileActions" in bible_ui and "hasCurrent ? mode : \"replace\"" in bible_ui
+    assert "<BibleFileActions" in bible_ui and 'hasCurrent ? mode : "replace"' in bible_ui
     # 파일에서 불러온 것은 초안일 뿐: 설정집이 없을 때도 적용해야 저장된다
     assert "const dirty = !!draft && (server ? !same(draft, server) : true);" in bible_ui
     setup = (ROOT / "ui" / "src" / "Setup.tsx").read_text(encoding="utf-8")

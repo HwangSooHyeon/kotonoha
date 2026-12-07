@@ -132,6 +132,13 @@ body,
 .backdrop.tint::after {
   content: none;
 }
+/* 그림이 깔린 화면의 흐린 글자 (밝은 모드): 어두운 표지·이미지 위에서도 읽히게 진하게 한다. 그림이 가장 진한 맨 위에서도
+   대비 3:1 이상, 창 높이의 30%부터는 4.5:1 이상 (가장 나쁜 경우: 흐리지 않은 검정·남색 단색으로 셈). 그림은 그대로다. */
+@media (prefers-color-scheme: light) {
+  :root[data-backdrop] {
+    --muted: #30343d;
+  }
+}
 @keyframes backdrop-in {
   from {
     opacity: 0;
@@ -547,7 +554,7 @@ img {
   backdrop-filter: blur(28px) saturate(170%);
   border-bottom: 1px solid var(--line);
   opacity: 0;
-  transition: opacity var(--dur-fast) linear;
+  transition: opacity var(--dur-fast) var(--ease);
   pointer-events: none;
 }
 .toolbar.under::before {
@@ -997,7 +1004,8 @@ img {
   animation: sink var(--dur-slow) var(--ease) forwards;
 }
 .popover.leaving,
-.menu.leaving {
+.menu.leaving,
+.notice.leaving {
   animation: lift-out var(--dur) var(--ease) forwards;
 }
 /* 화면 바꾸기 (withTransition) */
@@ -2645,6 +2653,7 @@ textarea.field.insp-text {
   .popover,
   .menu,
   .banner,
+  .notice,
   .edit-tools,
   .edit-bar {
     animation: fade var(--dur-fast) var(--ease);
@@ -2655,7 +2664,8 @@ textarea.field.insp-text {
   }
   .scrim.leaving .sheet,
   .popover.leaving,
-  .menu.leaving {
+  .menu.leaving,
+  .notice.leaving {
     animation: fade-out var(--dur-fast) var(--ease) forwards;
   }
   .btn:active:not(:disabled) {

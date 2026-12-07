@@ -33,6 +33,11 @@ def inset_frame() -> bool:
     return sys.platform == "darwin"
 
 
+def y_from_top(content_height: float, y: float) -> float:
+    """AppKit의 창 좌표(아래에서 잰 y)를 화면 좌표(위에서 잰 y)로."""
+    return content_height - y
+
+
 def in_band(y_from_top: float) -> bool:
     """창 위에서 잰 y가 띠 안인가."""
     return 0 <= y_from_top < BAND
@@ -46,10 +51,13 @@ def should_drag(x: float, y_from_top: float, holes: list | None) -> bool:
 
 
 def double_click_action(pref: str | None) -> str:
-    """제목 막대 두 번 클릭 설정(AppleActionOnDoubleClick) → 'zoom' | 'minimize' | 'none'. 설정이 없으면 확대."""
+    """제목 막대 두 번 클릭 설정(AppleActionOnDoubleClick) → 'zoom' | 'fill' | 'minimize' | 'none'. 설정이 없으면 확대.
+    macOS 15부터 「채우기」(Fill)가 있다: 창이 화면(Dock·메뉴 막대를 뺀 곳)을 채우고, 다시 누르면 되돌아간다."""
     p = (pref or "").strip().lower()
     if p == "minimize":
         return "minimize"
+    if p == "fill":
+        return "fill"
     if p in ("none", "do nothing"):
         return "none"
     return "zoom"
@@ -128,13 +136,15 @@ def _style(window, zone: DragZone) -> None:
         hit = w.contentView().superview().hitTest_(p)
         if hit is not None and hit.isKindOfClass_(AppKit.NSButton):
             return event  # 신호등 (닫기·최소화·확대)
-        if not should_drag(p.x, w.contentView().frame().size.height - p.y, zone.holes):
+        if not should_drag(p.x, y_from_top(w.contentView().frame().size.height, p.y), zone.holes):
             return event
         if event.clickCount() >= 2:
             pref = AppKit.NSUserDefaults.standardUserDefaults().stringForKey_("AppleActionOnDoubleClick")
             action = double_click_action(pref)
             if action == "zoom":
                 w.zoom_(None)
+            elif action == "fill":
+                _fill(w)
             elif action == "minimize":
                 w.miniaturize_(None)
             return None
@@ -168,6 +178,21 @@ def _style(window, zone: DragZone) -> None:
     for name in _WATCHED:
         center.addObserverForName_object_queue_usingBlock_(name, w, None, on_fullscreen)
     _style.keep = (on_mouse_down, on_fullscreen, monitor)  # 블록이 사라지지 않게 잡아 둔다
+
+
+def _fill(w) -> None:
+    """「채우기」: 화면의 쓸 수 있는 곳을 채운다. 이미 채웠으면 채우기 전 크기로 되돌린다."""
+    screen = w.screen()
+    if screen is None:
+        return
+    full = screen.visibleFrame()
+    before = getattr(_fill, "before", {}).get(id(w))
+    if before is not None and w.frame() == full:
+        w.setFrame_display_animate_(before, True, True)
+        _fill.before.pop(id(w), None)
+        return
+    _fill.before = {**getattr(_fill, "before", {}), id(w): w.frame()}
+    w.setFrame_display_animate_(full, True, True)
 
 
 def _band(w, on: bool) -> None:

@@ -1,6 +1,7 @@
 """배경: 표지에서 색을 뽑는 규칙(node로 실제 코드를 돌린다), 화면별 배선, 고른 배경 이미지(서버)."""
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -97,7 +98,9 @@ def test_each_view_gets_its_own_backdrop():
     # 결과 보기는 어느 방식이든 그림 없이 색만 (흑백이면 기본 배경)
     assert 'if (mode === "tint") {' in BACKDROP and "if (!colors) return null;" in BACKDROP
     # 표지는 흑백이면 깔지 않고, 고른 이미지는 흑백이어도 모든 화면에 깐다
-    assert 'const picture = mine ?? (mode === "cover" && cover && colors ?' in BACKDROP
+    assert 'mode === "tint" ? null : (mine ?? (mode === "cover" && cover && colors ?' in BACKDROP
+    # 결과 보기의 색도 고른 이미지가 있으면 그 이미지에서 (표지가 아니라)
+    assert "const colors = useCoverColors(mine ?? (cover ?" in BACKDROP
     assert 'const follow = pref.mode === "cover" && mode !== "none";' in BACKDROP
     assert 'const mine = pref.mode === "image" && pref.image ?' in BACKDROP
 
@@ -224,9 +227,9 @@ def test_unknown_background_setting_falls_back_to_the_cover(tmp_path, monkeypatc
 
 
 def block(sel: str) -> str:
-    m = re.search(r"(?m)^" + re.escape(sel) + r"\s*\{([^}]*)\}", CSS)
-    assert m, sel
-    return m.group(1)
+    found = re.findall(r"(?m)^" + re.escape(sel) + r"\s*\{([^}]*)\}", CSS)
+    assert len(found) == 1, (sel, len(found))  # 뒤에서 다시 쓰면 앞 규칙을 덮는다
+    return found[0]
 
 
 def test_backdrop_sits_behind_everything_and_keeps_text_readable():
@@ -238,3 +241,56 @@ def test_backdrop_sits_behind_everything_and_keeps_text_readable():
     assert dark and "brightness(" in dark.group(1)  # 어두운 모드에서 흰 종이가 떠오르지 않게
     motion = re.search(r"prefers-reduced-motion: reduce\)\s*\{[^@]*?\.backdrop\s*\{([^}]*)\}", CSS)
     assert motion and "animation: none" in motion.group(1)
+
+
+def test_text_over_a_picture_stays_readable_in_light_mode():
+    # 그림을 덮는 바탕색: 위 45% → 아래 82% (이보다 옅으면 글자가 묻힌다)
+    after = block(".backdrop::after")
+    assert "color-mix(in srgb, var(--bg) 45%, transparent)" in after
+    assert "color-mix(in srgb, var(--bg) 82%, transparent) 75%" in after
+    dark = re.search(r"prefers-color-scheme: dark\)\s*\{[^@]*?\.backdrop img\s*\{([^}]*)\}", CSS)
+    assert "brightness(0.5)" in dark.group(1)
+    # 그림이 깔린 동안(data-backdrop) 밝은 모드의 흐린 글자를 진하게: 검정 단색 위 맨 위에서도 3:1 이상
+    light = re.search(r"prefers-color-scheme: light\)\s*\{\s*:root\[data-backdrop\]\s*\{([^}]*)\}", CSS)
+    muted = re.search(r"--muted: (#[0-9a-f]{6})", light.group(1)).group(1)
+    assert contrast(muted, over_cover((10, 10, 10), 0.45)) >= 3.0
+    assert contrast(muted, over_cover((20, 20, 90), 0.60)) >= 4.5  # 창 높이 30%쯤
+    assert 'document.documentElement.toggleAttribute("data-backdrop", !!picture);' in BACKDROP
+
+
+def _lin(c):
+    c /= 255
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def _lum(rgb):
+    r, g, b = map(_lin, rgb)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def _hex(h):
+    return tuple(int(h[i : i + 2], 16) for i in (1, 3, 5))
+
+
+def over_cover(cover, overlay):
+    """밝은 바탕(--bg) 위에 표지(불투명도 0.85)를 깔고 바탕색을 overlay만큼 덮은 색 (흐림은 무시: 가장 나쁜 경우)."""
+    bg = _hex(re.search(r"--bg: (#[0-9a-f]{6})", CSS).group(1))
+    px = [c * 0.85 + b * 0.15 for c, b in zip(cover, bg, strict=True)]
+    return [b * overlay + p * (1 - overlay) for b, p in zip(bg, px, strict=True)]
+
+
+def contrast(fg_hex, bg_rgb):
+    a, b = sorted([_lum(_hex(fg_hex)), _lum(bg_rgb)], reverse=True)
+    return (a + 0.05) / (b + 0.05)
+
+
+def test_huge_image_files_are_refused(tmp_path, monkeypatch):
+    from kotonoha import backdrop
+
+    monkeypatch.setenv("KOTONOHA_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(backdrop, "MAX_BYTES", 1000)
+    big = tmp_path / "noise.bin"
+    big.write_bytes(os.urandom(2000))
+    with pytest.raises(ValueError, match="too large"):
+        backdrop.save(big)
+    assert backdrop.version() is None

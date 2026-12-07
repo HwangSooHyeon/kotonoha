@@ -57,9 +57,16 @@ export function Backdrop({ workId, mode, pref }: { workId: number; mode: Backdro
   const cover = follow && work?.cover ? work.cover : null;
   const dark = useDark();
   const colors = useCoverColors(mine ?? (cover ? imageUrl(`/canvases/${cover}/image`, 160) : null));
+  // 결과 보기(tint)는 그림 없이 색만. 그 밖에는 고른 이미지(흑백이어도), 아니면 색이 있는 표지
+  const picture =
+    mode === "tint" ? null : (mine ?? (mode === "cover" && cover && colors ? imageUrl(`/canvases/${cover}/image`, 480) : null));
+  useEffect(() => {
+    // 그림이 깔린 동안: 밝은 모드에서 흐린 글자를 진하게 한다 (styles.css :root[data-backdrop])
+    document.documentElement.toggleAttribute("data-backdrop", !!picture);
+    return () => document.documentElement.removeAttribute("data-backdrop");
+  }, [picture]);
   if (mode === "tint") {
-    // 결과 보기: 그림은 깔지 않고 색만 빛에 쓴다 (흑백이면 기본 배경)
-    if (!colors) return null;
+    if (!colors) return null; // 흑백이면 기본 배경
     const [a, b, c] = colors.map((x) => glow(x, dark));
     const bg =
       `radial-gradient(1100px 620px at 8% -12%, ${a} 0%, transparent 62%),` +
@@ -67,8 +74,6 @@ export function Backdrop({ workId, mode, pref }: { workId: number; mode: Backdro
       `radial-gradient(800px 600px at 50% 120%, ${c} 0%, transparent 60%)`;
     return <div className="backdrop tint" aria-hidden key={mine ?? cover ?? 0} style={{ background: `${bg}, var(--bg)` }} />;
   }
-  // 고른 이미지는 흑백이어도 깐다(사용자가 고른 것). 표지는 흑백이면 기본 배경
-  const picture = mine ?? (mode === "cover" && cover && colors ? imageUrl(`/canvases/${cover}/image`, 480) : null);
   if (!picture) return null;
   return (
     <div className="backdrop" aria-hidden key={picture}>
