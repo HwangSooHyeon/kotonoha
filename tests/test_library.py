@@ -14,6 +14,7 @@ from kotonoha.library import (
     JobSpec,
     Library,
     RunnerBusy,
+    WorkBusy,
 )
 from kotonoha.vision import DetectedRegion, GlyphMask
 
@@ -161,6 +162,7 @@ def test_v1_library_is_upgraded_in_place(tmp_path):
     assert lib._one("PRAGMA user_version")[0] == SCHEMA_VERSION
     job = lib.job(1)
     assert job.pilot == "" and job.spec.pilot == 0 and job.status == DONE
+    assert not job.hidden  # 스키마 7: 작업 목록에서 지운 표시
     assert lib.scenes(1) == [] and lib.latest_bible(1, "ko") is None
     # 스키마 3 (M5): 그린 영역·붓·사람이 고친 것. 이미 그린 페이지는 그린 적 있음(version 1)
     (r,) = lib.regions(1)
@@ -168,3 +170,79 @@ def test_v1_library_is_upgraded_in_place(tmp_path):
     (jc,) = lib.job_canvases(1)
     assert jc.version == 1 and jc.clean_key is None
     lib.close()
+
+
+def test_jobs_leave_the_job_list_only_when_finished(lib, tmp_path):
+    a = job_for(lib, tmp_path, "a")
+    b = job_for(lib, tmp_path, "b")
+    assert not lib.hide_job(a.id)  # 기다리는 작업은 목록에서 지우지 않는다
+    lib.claim(a.id)
+    assert not lib.hide_job(a.id)
+    lib.finish(a.id)
+    assert lib.hide_job(a.id) and lib.job(a.id).hidden
+    assert not lib.hide_job(a.id)  # 이미 지웠다
+    assert lib.job(a.id).status == DONE  # 결과는 그대로
+    lib.cancel(b.id)
+    assert lib.hide_finished() == 1 and lib.job(b.id).hidden
+    assert {j.id for j in lib.jobs()} == {a.id, b.id}  # 작품에서는 여전히 보인다
+
+
+def test_deleting_a_work_removes_its_records_and_unshared_pieces(lib, tmp_path):
+    a = job_for(lib, tmp_path, "a", work="A")
+    b = job_for(lib, tmp_path, "b", work="B")
+    ca, cb = lib.canvases(a.bundle_id)[0], lib.canvases(b.bundle_id)[0]
+    shared = np.full((4, 4), 255, np.uint8)
+    own = np.full((5, 5), 128, np.uint8)
+    lib.set_brush(ca.id, 0, 0, shared)
+    lib.set_brush(cb.id, 0, 0, shared)  # 같은 내용 → 같은 파일 (B가 같이 쓴다)
+    lib.set_brush(lib.canvases(a.bundle_id)[1].id, 0, 0, own)
+    shared_file = lib.files_dir / lib.brush(cb.id).file[:2] / lib.brush(cb.id).file
+    own_key = lib.brush(lib.canvases(a.bundle_id)[1].id).file
+    lib.staging_dir(a.id).mkdir(parents=True)
+    source = lib.bundle(a.bundle_id).source
+
+    lib.claim(a.id)
+    with pytest.raises(WorkBusy):  # 돌고 있는 작품은 지우지 않는다
+        lib.delete_work(a.work_id)
+    lib.requeue(a.id)
+    lib.delete_work(a.work_id)
+
+    assert [w.title for w in lib.works()] == ["B"]
+    assert [j.id for j in lib.jobs()] == [b.id]
+    with pytest.raises(KeyError):
+        lib.job(a.id)
+    assert shared_file.exists() and lib.brush_mask(lib.brush(cb.id)).shape == (4, 4)
+    assert not (lib.files_dir / own_key[:2] / own_key).exists()
+    assert not lib.staging_dir(a.id).exists()
+    assert source.exists()  # 원본은 사용자의 파일
+    with pytest.raises(KeyError):
+        lib.delete_work(a.work_id)
+
+
+def test_deleting_a_work_keeps_its_bible_until_the_same_comic_comes_back(lib, tmp_path):
+    a = job_for(lib, tmp_path, "a", work="A")
+    lib.save_bible(a.id, {"summary": "s", "characters": [{"id": "mayu", "name_target": "마유"}]})
+    v = lib.save_bible_edit(a.work_id, "ko", {"characters": [{"id": "mayu", "name_target": "마유코"}]}, 1, set(), {})
+    plain = job_for(lib, tmp_path, "p", work="P")  # 설정집이 없는 작품
+
+    assert lib.delete_work(a.work_id) is True  # 기본: 설정집은 남긴다
+    assert lib.delete_work(plain.work_id) is False  # 남길 설정집이 없으면 작품까지 지운다
+    with pytest.raises(KeyError):
+        lib.work(plain.work_id)
+    assert lib.works() == []  # 권이 없는 작품은 서재에 없다
+    assert [w.id for w in lib.works(kept=True)] == [a.work_id]
+    (kept,) = lib.kept_bibles()
+    assert (kept.work_id, kept.title, kept.targets) == (a.work_id, "A", ["ko"])
+    rec = lib.latest_bible(a.work_id, "ko")
+    assert rec.version == v and rec.data["characters"][0]["name_target"] == "마유코"  # 사람이 고친 판 그대로
+    assert lib._one("SELECT COUNT(*) FROM bible WHERE job_id IS NOT NULL")[0] == 0  # 지운 작업을 가리키지 않는다
+
+    root, _ = make_bundle(tmp_path / "again")
+    b = lib.add_bundle(root, work_id=a.work_id)  # 같은 만화를 다시 가져와 그 작품에 넣는다
+    assert [w.id for w in lib.works()] == [b.work_id] == [a.work_id]
+    assert lib.kept_bibles() == []
+    assert lib.latest_bibles(a.work_id)["ko"]["characters"][0]["name_target"] == "마유코"
+
+    assert lib.delete_work(a.work_id, keep_bible=False) is False  # 설정집까지 지우기
+    assert lib.kept_bibles() == [] and lib.works(kept=True) == []
+    assert lib._one("SELECT COUNT(*) FROM bible")[0] == 0

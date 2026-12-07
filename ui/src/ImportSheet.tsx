@@ -25,6 +25,8 @@ const M = msgs({
     targetWork: "넣을 작품",
     newWork: "새 작품",
     existingWork: (title: string) => `기존 작품: ${title}`,
+    keptWork: (title: string) => `보관한 설정집: ${title}`,
+    addsToKept: "보관한 설정집으로 이어서 번역해요",
     addsToExisting: "서재에 있는 작품에 이어서 넣어요.",
     titlePlaceholder: "작품 제목",
     authorPlaceholder: "작가",
@@ -69,6 +71,8 @@ const M = msgs({
     targetWork: "Add to work",
     newWork: "New work",
     existingWork: (title: string) => `Existing work: ${title}`,
+    keptWork: (title: string) => `Kept series bible: ${title}`,
+    addsToKept: "Translation continues with the kept series bible",
     addsToExisting: "Adds to the work already in your library.",
     titlePlaceholder: "Title",
     authorPlaceholder: "Author",
@@ -113,6 +117,8 @@ const M = msgs({
     targetWork: "追加先の作品",
     newWork: "新しい作品",
     existingWork: (title: string) => `既存の作品：${title}`,
+    keptWork: (title: string) => `保管した設定集：${title}`,
+    addsToKept: "保管した設定集で続けて翻訳します",
     addsToExisting: "ライブラリにある作品に追加します。",
     titlePlaceholder: "作品タイトル",
     authorPlaceholder: "作者",
@@ -223,14 +229,14 @@ function WorkBlock({ w, onChange }: { w: PlannedWork; onChange: (w: PlannedWork)
           <option value="new">{m.newWork}</option>
           {w.candidates.map((c) => (
             <option key={c.id} value={c.id}>
-              {m.existingWork(c.title)}
+              {c.kept ? m.keptWork(c.title) : m.existingWork(c.title)}
               {c.author ? ` (${c.author})` : ""}
             </option>
           ))}
         </select>
         {existing ? (
           <div className="plan-existing">
-            <Icon name="check" size={16} /> {m.addsToExisting}
+            <Icon name="check" size={16} /> {w.candidates.find((c) => c.id === w.work_id)?.kept ? m.addsToKept : m.addsToExisting}
           </div>
         ) : (
           <div className="row gap-sm grow">

@@ -5,6 +5,8 @@ import { live, uiLang } from "./i18n";
 
 const params = new URLSearchParams(window.location.search);
 export const token = params.get("token") ?? "dev";
+// 앱 창이 신호등을 화면 띠 안에 들이면(macOS) 띠 왼쪽을 비운다 (titlebar.py)
+if (params.get("frame") === "inset") document.documentElement.dataset.frame = "inset";
 
 export async function api<T>(path: string, init?: RequestInit & { json?: unknown }): Promise<T> {
   const { json, ...rest } = init ?? {};
@@ -114,6 +116,7 @@ export type Job = {
   pilot: "" | "pending" | "approved";
   /** 같은 작품의 시험 번역 확인을 기다리느라 대기열에서 쉬는 중 */
   held: boolean;
+  hidden: boolean; // 작업 목록에서 지웠다 (결과는 작품에 남는다)
   models: { analysis: string; translation: string };
   usage: { calls: number; wall_s: number; cost_usd_equivalent: number };
   export: ExportOptions;
@@ -150,6 +153,8 @@ export type Work = {
   author: string;
   cover: number | null;
   bundle_count: number;
+  /** 설정집이 있다 (지울 때 남길지 묻는다) */
+  has_bible: boolean;
   bundles: BundleItem[];
   /** 번역 작업이 있는 번역 언어들 (설정집은 번역 언어마다 하나) */
   targets: Lang[];
@@ -174,7 +179,8 @@ export type PlannedWork = {
   title: string;
   author: string;
   work_id: number | null;
-  candidates: { id: number; title: string; author: string }[];
+  /** kept: 권 없이 설정집만 남은 작품 (고르면 그 설정집을 이어 쓴다) */
+  candidates: { id: number; title: string; author: string; kept: boolean }[];
   bundles: PlannedBundle[];
 };
 
@@ -414,7 +420,7 @@ export const usePage = (jobId: number, canvasId: number | undefined) =>
     enabled: canvasId !== undefined,
   });
 
-export type JobActionName = "pause" | "resume" | "cancel" | "reveal" | "approve";
+export type JobActionName = "pause" | "resume" | "cancel" | "reveal" | "approve" | "hide";
 
 /** 번역본 이미지: version이 바뀌면(다시 그림) 새로 받는다. part: 웹툰 조각 번호 */
 export const translatedUrl = (job: number, canvas: number, version: number, w: number, part?: number) =>
@@ -426,6 +432,44 @@ export const brushUrl = (canvas: number, key: string) => imageUrl(`/canvases/${c
 export async function jobAction(id: number, action: JobActionName): Promise<Job> {
   return api<Job>(`/jobs/${id}/${action}`, { method: "POST" });
 }
+
+/** 끝난 작업을 작업 목록에서 모두 지운다 (결과는 작품에 남는다). */
+export async function hideFinishedJobs(): Promise<void> {
+  await api("/jobs/hide-finished", { method: "POST" });
+}
+
+/** 작품을 서재에서 지운다. 원본과 내보낸 파일은 남는다. 번역 중이면 409. */
+/** keepBible: 설정집은 남긴다 (같은 제목의 만화를 다시 가져오면 이어 쓴다) */
+export async function deleteWork(id: number, keepBible = true): Promise<{ kept_bible: boolean }> {
+  return api(`/works/${id}?keep_bible=${keepBible}`, { method: "DELETE" });
+}
+
+// ---------- 설정집 파일 · 보관한 설정집 ----------
+export type KeptBible = { id: number; title: string; author: string; targets: Lang[]; updated_at: number };
+export const useKeptBibles = () => useQuery({ queryKey: ["kept-bibles"], queryFn: () => api<KeptBible[]>("/kept-bibles") });
+export const dropKeptBible = (id: number) => api(`/kept-bibles/${id}`, { method: "DELETE" });
+
+/** 저장 대화상자를 열어 설정집 파일로 쓴다. 취소하면 path=null */
+export const exportBible = (workId: number) =>
+  api<{ path: string | null; targets?: Lang[] }>(`/works/${workId}/bible/export`, { method: "POST" });
+
+export type PickedBibleFile = { path: string; title: string; author: string; targets: Lang[] };
+/** 설정집 파일 고르기. 취소하면 null */
+export async function pickBibleFile(): Promise<PickedBibleFile | null> {
+  const r = await api<PickedBibleFile | { path: null }>("/bible-file/pick", { method: "POST" });
+  return r.path ? (r as PickedBibleFile) : null;
+}
+
+export type BibleMergeMode = "merge" | "replace";
+/** 파일의 설정집을 지금 설정집과 합친 초안 (저장하지 않는다) */
+export const bibleFromFile = (workId: number, path: string, target: Lang, mode: BibleMergeMode) =>
+  api<{ data: BibleData; from_target: Lang; title: string }>(`/works/${workId}/bible/from-file`, {
+    json: { path, target, mode },
+  });
+
+/** 서재에서 설정집 파일 가져오기: 같은 제목이 서재에 있으면 open, 없으면 보관(kept) */
+export const importBibleFile = (path: string) =>
+  api<{ action: "open" | "kept"; work_id: number; title: string }>("/bible-file/import", { json: { path } });
 
 // ---------- 알림 (SSE) ----------
 type Handlers = { onDrop: (paths: string[]) => void };
@@ -487,7 +531,7 @@ export function useEngineEvents({ onDrop }: Handlers) {
         if (ev.kind === "status" || ev.kind === "progress") touch(["page", ev.job_id], ["bible"]);
         if (ev.kind === "edited") touch(["page", ev.job_id]);
       });
-      on("library", () => touch(["works"], ["work"], ["jobs"]));
+      on("library", () => touch(["works"], ["work"], ["jobs"], ["kept-bibles"]));
       on("bible", ({ work_id }: { work_id: number }) => touch(["bible", work_id], ["page"]));
       on("runner", () => touch(["status"]));
       on("connect", () => touch(["connect"], ["status"]));

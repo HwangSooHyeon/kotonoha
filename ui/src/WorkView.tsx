@@ -1,9 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { api, imageUrl, jobAction, LANG_LABEL, useBible, useWork, type BundleItem, type Job, type JobActionName, type Lang } from "./api";
 import { Button, Icon, Progress, StatusChip } from "./components";
 import { openExport } from "./ExportSheet";
 import { isActive, jobLine, needsPilotReview, volumeLabel } from "./format";
 import { msgs, useT } from "./i18n";
+import { DeleteWorkSheet, M as LM } from "./Library";
 
 const M = msgs({
   ko: {
@@ -217,9 +219,21 @@ function PilotReview({ jobs, onView, onBible }: { jobs: Job[]; onView: (job: Job
   );
 }
 
-export function WorkView({ workId, onView, onBible }: { workId: number; onView: (job: Job) => void; onBible: () => void }) {
+export function WorkView({
+  workId,
+  onView,
+  onBible,
+  onDeleted,
+}: {
+  workId: number;
+  onView: (job: Job) => void;
+  onBible: () => void;
+  onDeleted: () => void;
+}) {
   const m = useT(M);
+  const lm = useT(LM);
   const { data: w } = useWork(workId);
+  const [deleting, setDeleting] = useState(false);
   const { data: bible } = useBible(workId, w?.targets?.[0] ?? "ko");
   if (!w) return <div className="loading" />;
   const pilots = w.bundles.map((b) => b.job).filter((j): j is Job => !!j && needsPilotReview(j));
@@ -239,7 +253,9 @@ export function WorkView({ workId, onView, onBible }: { workId: number; onView: 
           {m.bible}
           {people > 0 && <span className="muted"> · {m.characters(people)}</span>}
         </Button>
+        <Button kind="plain" icon="trash" onClick={() => setDeleting(true)} title={lm.deleteHint} />
       </header>
+      {deleting && <DeleteWorkSheet work={w} onClose={() => setDeleting(false)} onDone={onDeleted} />}
       {pilots.length > 0 && <PilotReview jobs={pilots} onView={onView} onBible={onBible} />}
       <div className="glass panel">
         {w.bundles.map((b) => (

@@ -3,8 +3,24 @@
 // 앱은 로그인 정보를 다루지 않는다: Claude Code 자체 로그인을 띄우고, 나온 주소를 보여 줄 뿐이다(ADR-0001).
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { api, comboLabel, LANG_LABEL, token, useConnect, useHealth, useUpdate, type AssetPack, type Connect, type Update } from "./api";
-import { Button, Icon, Progress, Segmented } from "./components";
+import {
+  api,
+  comboLabel,
+  dropKeptBible,
+  LANG_LABEL,
+  token,
+  useConnect,
+  useHealth,
+  useKeptBibles,
+  useStatus,
+  useUpdate,
+  type AssetPack,
+  type Connect,
+  type KeptBible,
+  type Update,
+} from "./api";
+import { useExportBible } from "./Bible";
+import { Button, Icon, Progress, Segmented, Sheet } from "./components";
 import { LOCALE, msgs, setUiLang, UI_LANG_NAME, UI_LANGS, uiLang, useT, type UiLang } from "./i18n";
 
 const MB = (n: number) => `${Math.max(n > 0 ? 1 : 0, Math.round(n / 1e6)).toLocaleString()}MB`;
@@ -98,6 +114,14 @@ const M = msgs({
     updateFailed: (e: string) => e,
     // 모델 관리
     modelsTitle: "모델과 글꼴",
+    keptTitle: "보관한 설정집",
+    keptLead: "서재에서 지운 작품이나 파일에서 가져온 설정집이에요. 같은 제목의 만화를 가져오면 이 설정집으로 이어서 번역해요.",
+    keptMeta: (langs: string, date: string) => `${langs} · ${date}`,
+    keptExport: "내보내기",
+    keptDelete: "지우기",
+    keptConfirm: (t: string) => `「${t}」 설정집을 지울까요?`,
+    keptConfirmBody: "사람이 고친 이름 표기와 번역 방침까지 지워지고 되돌릴 수 없어요. 필요하면 먼저 내보내 두세요.",
+    keptCancel: "취소",
     modelsLead: "번역에 쓰는 파일이에요. 받은 파일은 앱 데이터 폴더에 있어요. 지운 묶음은 그 언어를 번역할 때 다시 받아요.",
     packs: {
       base: "공통: 글자 감지 · 글자 분할 · 지우기(LaMa) · 말풍선 모양(SAM 2.1)",
@@ -206,6 +230,14 @@ const M = msgs({
     macInstall: "In the window that opened, drag Kotonoha into Applications.",
     updateFailed: (e: string) => e,
     modelsTitle: "Models and fonts",
+    keptTitle: "Kept series bibles",
+    keptLead: "Series bibles from works you removed or imported from a file. Import a comic with the same title and translation continues with its bible.",
+    keptMeta: (langs: string, date: string) => `${langs} · ${date}`,
+    keptExport: "Export",
+    keptDelete: "Delete",
+    keptConfirm: (t: string) => `Delete the series bible of “${t}”?`,
+    keptConfirmBody: "Name spellings and translation policies you edited are deleted too and can't be restored. Export it first if you need it.",
+    keptCancel: "Cancel",
     modelsLead: "Files used for translating, kept in the app data folder. A removed pack is downloaded again when you translate that language.",
     packs: {
       base: "Common: text detection · text mask · cleaning (LaMa) · bubble shape (SAM 2.1)",
@@ -312,6 +344,14 @@ const M = msgs({
     macInstall: "開いたウィンドウで Kotonoha を「アプリケーション」フォルダーにドラッグしてください。",
     updateFailed: (e: string) => e,
     modelsTitle: "モデルとフォント",
+    keptTitle: "保管した設定集",
+    keptLead: "ライブラリから削除した作品や、ファイルから読み込んだ設定集です。同じタイトルの漫画を読み込むと、この設定集で続けて翻訳します。",
+    keptMeta: (langs: string, date: string) => `${langs} · ${date}`,
+    keptExport: "書き出す",
+    keptDelete: "削除",
+    keptConfirm: (t: string) => `「${t}」の設定集を削除しますか?`,
+    keptConfirmBody: "直した名前の表記や翻訳方針も削除され、元に戻せません。必要なら先に書き出してください。",
+    keptCancel: "キャンセル",
     modelsLead: "翻訳に使うファイルです。アプリのデータフォルダーにあります。削除したものは、その言語を翻訳するときに再びダウンロードします。",
     packs: {
       base: "共通: 文字の検出 · 文字マスク · 消去 (LaMa) · 吹き出しの形 (SAM 2.1)",
@@ -903,6 +943,66 @@ function About() {
   );
 }
 
+/** 권 없이 설정집만 남은 작품들. 하나도 없으면 칸을 두지 않는다. */
+function KeptBibles() {
+  const m = useT(M);
+  const qc = useQueryClient();
+  const { data: kept = [] } = useKeptBibles();
+  const { data: status } = useStatus();
+  const save = useExportBible();
+  const [dropping, setDropping] = useState<KeptBible | null>(null);
+  const canPick = !!status?.can_pick && !!window.pywebview;
+  if (!kept.length) return null;
+  const date = (t: number) => new Date(t * 1000).toLocaleDateString(LOCALE[uiLang()]);
+  return (
+    <Section title={m.keptTitle}>
+      <p className="muted small">{m.keptLead}</p>
+      <div className="kept-list">
+        {kept.map((k) => (
+          <div key={k.id} className="kept-row">
+            <div className="grow min0">
+              <div className="ellipsis">{k.title}</div>
+              <div className="muted small">{m.keptMeta(k.targets.map((t) => LANG_LABEL[t]).join(" · "), date(k.updated_at))}</div>
+            </div>
+            {canPick && (
+              <Button size="sm" icon="export" onClick={() => save(k.id)}>
+                {m.keptExport}
+              </Button>
+            )}
+            <Button size="sm" kind="plain" icon="trash" onClick={() => setDropping(k)}>
+              {m.keptDelete}
+            </Button>
+          </div>
+        ))}
+      </div>
+      {dropping && (
+        <Sheet onClose={() => setDropping(null)}>
+          <header className="sheet-head">
+            <h2>{m.keptConfirm(dropping.title)}</h2>
+          </header>
+          <div className="sheet-body">
+            <p className="muted">{m.keptConfirmBody}</p>
+          </div>
+          <footer className="sheet-foot end">
+            <Button onClick={() => setDropping(null)}>{m.keptCancel}</Button>
+            <Button
+              kind="danger"
+              icon="trash"
+              onClick={async () => {
+                await dropKeptBible(dropping.id);
+                setDropping(null);
+                qc.invalidateQueries();
+              }}
+            >
+              {m.keptDelete}
+            </Button>
+          </footer>
+        </Sheet>
+      )}
+    </Section>
+  );
+}
+
 export function Setup({ onDone, first }: { onDone: () => void; first: boolean }) {
   const m = useT(M);
   const { data: c, error } = useConnect();
@@ -957,6 +1057,7 @@ export function Setup({ onDone, first }: { onDone: () => void; first: boolean })
           <Section title={m.modelsTitle}>
             <Models c={c} act={act} />
           </Section>
+          <KeptBibles />
           <Section title={m.noticeTitle}>
             <Notice c={c} act={act} confirm={false} />
           </Section>

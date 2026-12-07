@@ -143,6 +143,10 @@ def attach_window(state: AppState, window) -> threading.Event:
     def pick(kind: str) -> list[str]:
         if kind == "folder":
             r = window.create_file_dialog(webview.FileDialog.FOLDER, allow_multiple=True)
+        elif kind == "bible":
+            r = window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False,
+                                          file_types=(tr("설정집 (*.json)", "Series bible (*.json)", "設定集 (*.json)"),
+                                                      tr("모든 파일 (*.*)", "All files (*.*)", "すべてのファイル (*.*)")))
         else:
             r = window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True,
                                           file_types=(tr("만화 (*.zip;*.cbz)", "Comics (*.zip;*.cbz)", "漫画 (*.zip;*.cbz)"),
@@ -163,7 +167,14 @@ def attach_window(state: AppState, window) -> threading.Event:
             window.dom.document.events.drop += DOMEventHandler(on_drop, prevent_default=True)
             ready.set()
 
+    def save_as(name: str) -> str | None:
+        r = window.create_file_dialog(webview.FileDialog.SAVE, save_filename=name)
+        if isinstance(r, (list, tuple)):
+            r = r[0] if r else None
+        return str(r) if r else None
+
     state.pick = pick
+    state.save_as = save_as
     window.events.loaded += on_loaded
     return ready
 
@@ -348,9 +359,13 @@ def main(argv: list[str] | None = None) -> int:
     import webview  # 창이 필요할 때만 불러온다 (self-test/CI에서는 GUI 없이)
 
     url = VITE_URL if a.dev else f"http://127.0.0.1:{port}/"
+    from . import titlebar
+
+    frame = "&frame=inset" if titlebar.inset_frame() else ""  # macOS: 신호등을 화면 띠 안에 (titlebar)
     window = webview.create_window(
-        APP_NAME, f"{url}?token={token}&port={port}", width=1280, height=820, min_size=(960, 640)
+        APP_NAME, f"{url}?token={token}&port={port}{frame}", width=1280, height=820, min_size=(960, 640)
     )
+    titlebar.attach(window)
     drop_ready = attach_window(state, window)
     attach_watch(window, self_test)
     if state.runner is not None:
@@ -382,7 +397,7 @@ def main(argv: list[str] | None = None) -> int:
         elif a.self_test_drop is not None:
             webview.start(run_drop_probe)
         else:
-            webview.start()
+            webview.start(menu=titlebar.app_menu(window))
     finally:
         if state.editor is not None:
             state.editor.stop()

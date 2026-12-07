@@ -456,3 +456,69 @@ def apply_edit(lib, plan: EditPlan) -> int:
     """고친 설정집을 새 버전으로 저장하고, 다시 번역할 대사가 있는 작업을 대기열로. 반환: 새 버전."""
     return lib.save_bible_edit(plan.work_id, plan.target, plan.data, plan.base,
                                {j for j, v in plan.revise.items() if v}, plan.unaffected)
+
+
+# ---------- 설정집 파일 (내보내기·가져오기) ----------
+# 컴퓨터를 옮기거나 남과 나눌 때 쓰는 JSON 파일. 글만 담는다 (얼굴·장면 이미지, 파일 경로, 번역 기록은 없다).
+FILE_FORMAT = "kotonoha-bible"
+FILE_VERSION = 1
+FILE_SUFFIX = ".kotonoha-bible.json"
+FILE_MAX_BYTES = 5 * 1024 * 1024
+FILE_LANGS = ("ko", "en", "ja")
+
+
+@dataclass
+class BibleFile:
+    title: str
+    author: str
+    bibles: dict[str, dict]  # 번역 언어 → 설정집 (normalize한 것)
+
+
+def to_file(title: str, author: str, bibles: dict[str, dict], app: str = "") -> dict:
+    return {
+        "format": FILE_FORMAT,
+        "version": FILE_VERSION,
+        "app": app,
+        "work": {"title": title, "author": author},
+        "bibles": {t: normalize(b) for t, b in sorted(bibles.items()) if t in FILE_LANGS},
+    }
+
+
+def file_name(title: str) -> str:
+    """내보낼 파일 이름: 제목에서 파일 이름에 못 쓰는 글자를 뺀다."""
+    safe = re.sub(r"\s+", " ", re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", title)).strip(" .") or "bible"
+    return safe[:80] + FILE_SUFFIX
+
+
+def read_file(raw: object) -> BibleFile:
+    """설정집 파일을 읽는다. 모양이 다르면 ValueError."""
+    if not isinstance(raw, dict) or raw.get("format") != FILE_FORMAT:
+        raise ValueError("not a Kotonoha bible file")
+    if not isinstance(raw.get("version"), int) or raw["version"] > FILE_VERSION:
+        raise ValueError(f"bible file version {raw.get('version')!r} is newer than this app")
+    work = raw.get("work") if isinstance(raw.get("work"), dict) else {}
+    bibles = raw.get("bibles") if isinstance(raw.get("bibles"), dict) else {}
+    out = {t: normalize(b) for t, b in bibles.items() if t in FILE_LANGS and isinstance(b, dict)}
+    if not out:
+        raise ValueError("bible file has no bible")
+    return BibleFile(_s(work.get("title")), _s(work.get("author")), out)
+
+
+def for_target(f: BibleFile, target: str) -> dict:
+    """이 번역 언어에 쓸 설정집: 같은 언어가 있으면 그것, 없으면 다른 언어 것에서 원작 정보만."""
+    if target in f.bibles:
+        return copy.deepcopy(f.bibles[target])
+    return source_only(f.bibles[min(f.bibles)])
+
+
+def combine(current: dict | None, incoming: dict, mode: str) -> dict:
+    """파일에서 온 설정집을 지금 설정집과 합친다.
+    merge: 지금 것의 이름 표기·호칭·용어 번역·방침 메모는 그대로 두고, 파일에만 있는 인물·관계·용어·이야기를 보탠다
+           (설명·생김새·줄거리는 다음 권 분석을 보탤 때처럼 파일 것을 쓴다 — merge()와 같은 규칙).
+    replace: 파일 내용으로 바꾼다."""
+    if mode not in ("merge", "replace"):
+        raise ValueError(mode)
+    incoming = normalize(incoming)
+    if mode == "replace" or not current:
+        return incoming
+    return merge(normalize(current), incoming)
