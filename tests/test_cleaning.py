@@ -164,6 +164,22 @@ def test_sfx_in_a_bubble_is_replaced():
     assert treatment_of(sfx, "ko", "ignore", bubble=True) == "ignore"  # 사람이 고른 것이 먼저
 
 
+def test_bubble_with_only_punctuation_is_left_as_drawn():
+    # 「!!」 「？」 「……」은 어느 언어로도 같다: 지우고 다시 쓰면 원문보다 작아지기만 한다
+    from kotonoha.ai import RegionResult
+    from kotonoha.pipeline import treatment_of
+
+    def line(src, kind="dialogue"):
+        return RegionResult(1, True, 1, kind, "shout", "", "", "", src, src, "")
+
+    for src in ("！！", "!!", "？", "……", "!?", " ♡ "):
+        assert treatment_of(line(src), "ko", bubble=True) == "ignore", src
+    assert treatment_of(line("！！", "sfx"), "ko", bubble=True) == "ignore"
+    assert treatment_of(line("７月―"), "ko", bubble=True) == "replace"
+    assert treatment_of(line("はい!!"), "ko", bubble=True) == "replace"
+    assert treatment_of(line("！！"), "ko", "replace", bubble=True) == "replace"  # 사람이 고르면 바꿔 쓴다
+
+
 def _ellipse(shape, center=(120, 150), axes=(71, 121)):
     import cv2
 

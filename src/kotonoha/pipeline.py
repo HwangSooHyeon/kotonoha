@@ -951,8 +951,14 @@ def _restore(out: Path, rel: PurePosixPath, dest: Path) -> bool:
     return True
 
 
+def symbols_only(text: str) -> bool:
+    """글자 없이 문장 부호·기호만 있는 말 (「!!」 「？」 「……」 「♡」). 어느 언어로도 같으니 원문을 그대로 둔다
+    (번역해서 다시 쓰면 원문보다 작아지기만 했다: ブラよろ 44쪽 「!!」)."""
+    return bool(text.strip()) and not any(c.isalnum() for c in text)
+
+
 def _treatment(r: RegionResult, target: str, bubble: bool = False) -> str:
-    if not r.is_text or already_target(r.source_text, target):
+    if not r.is_text or already_target(r.source_text, target) or symbols_only(r.source_text):
         return "ignore"
     if FLAG_UNTRANSLATED in r.flags or not r.translation:
         return "keep"
