@@ -795,21 +795,40 @@ def _composite(out: np.ndarray, mask: np.ndarray, box, ink: Color, stroke: Color
     return (x0 + int(xs.min()), y0 + int(ys.min()), x0 + int(xs.max()) + 1, y0 + int(ys.max()) + 1)
 
 
+def ink_center(face: FontFace) -> float:
+    """기준선에서 글자 모양의 세로 가운데까지 높이 ÷ 글자 크기 (한글 「가」, 없으면 한자 「国」, 그것도 없으면 「H」).
+    글꼴마다 실제로 그려서 잰다: 서체를 바꾸거나 대체 글꼴로 그려도 따로 맞출 것이 없다.
+    줄의 위쪽 선에 맞춰 그리면 글꼴마다 위아래 여백이 달라 글자가 치우친다 (본명조·본고딕은 크기의 28% 아래로,
+    검은고딕은 9% 위로). 글자 모양 가운데를 줄 가운데에 맞춘다."""
+    ref = next((c for c in "가国" if face.covers(c)), "H")
+    return _ink_center(str(face.path), face.index, ref)
+
+
+@lru_cache(maxsize=64)
+def _ink_center(path: str, index: int, ref: str) -> float:
+    size = 200
+    im = Image.new("L", (size * 2, size * 2), 0)
+    ImageDraw.Draw(im).text((size // 2, size * 3 // 2), ref, font=_pil_font(path, index, size), fill=255, anchor="ls")
+    b = im.getbbox()
+    return (size * 3 // 2 - (b[1] + b[3]) / 2) / size if b else 0.35
+
+
 def _draw(mask: Image.Image, draw: ImageDraw.ImageDraw, p: Placement, chain: FontChain, lay: Layout):
     """글자 모양만 mask에 그린다 (색과 테두리는 _composite). 장평을 줄인 배치는 줄마다 따로 그려 가로로 줄인다.
     반환: 글자 상자."""
     size, k = lay.size, lay.squeeze
     x0 = y0 = 10**9
     x1 = y1 = -(10**9)
+    rise = ink_center(chain.faces[0]) * size  # 기준선에서 글자 모양 가운데까지
     for i, line in enumerate(lay.lines):
-        y = lay.top + i * lay.line_height + (lay.line_height - size) / 2
+        y = lay.top + (i + 0.5) * lay.line_height + rise  # 기준선: 글자 모양 가운데가 줄 가운데에 오게
         width = chain.length(line, size)
         x = (lay.xs[i] if lay.xs else p.area().cx) - width * k / 2
         if k == 1:
             for face, run in chain.runs(line):
                 f = face.at(size)
-                draw.text((x, y), run, font=f, fill=255)
-                bx = draw.textbbox((x, y), run, font=f)
+                draw.text((x, y), run, font=f, fill=255, anchor="ls")
+                bx = draw.textbbox((x, y), run, font=f, anchor="ls")
                 x0, y0, x1, y1 = min(x0, bx[0]), min(y0, bx[1]), max(x1, bx[2]), max(y1, bx[3])
                 x += f.getlength(run)
             continue
@@ -819,10 +838,10 @@ def _draw(mask: Image.Image, draw: ImageDraw.ImageDraw, p: Placement, chain: Fon
         tx = float(pad)
         for face, run in chain.runs(line):
             f = face.at(size)
-            td.text((tx, pad), run, font=f, fill=255)
+            td.text((tx, pad + size), run, font=f, fill=255, anchor="ls")
             tx += f.getlength(run)
         tile = tile.resize((max(1, round(tile.width * k)), tile.height), Image.Resampling.LANCZOS)
-        ox, oy = round(x - pad * k), round(y - pad)
+        ox, oy = round(x - pad * k), round(y - size - pad)
         under = mask.crop((ox, oy, ox + tile.width, oy + tile.height))
         mask.paste(ImageChops.lighter(under, tile), (ox, oy))
         bb = tile.getbbox()
@@ -1086,9 +1105,11 @@ def _vcell(img: Image.Image, draw, cell: str, x: float, y: float, size: int, cha
            ) -> tuple[float, float, float, float]:
     """칸 하나의 글자 모양을 (x, y) 가운데에 그린다. 반환: 그린 상자."""
     if _tcy(cell):  # 縦中横
-        f = chain.face_for(cell[0]).at(max(6, int(size * (0.7 if len(cell) == 2 else 0.9))))
-        draw.text((x, y), cell, font=f, fill=255, anchor="mm")
-        return draw.textbbox((x, y), cell, font=f, anchor="mm")
+        face = chain.face_for(cell[0])
+        s = max(6, int(size * (0.7 if len(cell) == 2 else 0.9)))
+        f, base = face.at(s), y + ink_center(face) * s
+        draw.text((x, base), cell, font=f, fill=255, anchor="ms")
+        return draw.textbbox((x, base), cell, font=f, anchor="ms")
     if cell in ROTATE:
         f = chain.face_for(cell).at(size)
         tile = Image.new("L", (size * 2, size * 2), 0)
@@ -1097,7 +1118,12 @@ def _vcell(img: Image.Image, draw, cell: str, x: float, y: float, size: int, cha
         img.paste(255, (int(x - size), int(y - size)), tile)
         return (x - size / 2, y - size / 2, x + size / 2, y + size / 2)
     ch = VERT_FORMS.get(cell, cell)
-    f = chain.face_for(ch).at(size)
+    face = chain.face_for(ch)
+    f = face.at(size)
     dx, dy = (size * 0.1, -size * 0.1) if cell in JA_SMALL else (0.0, 0.0)
-    draw.text((x + dx, y + dy), ch, font=f, fill=255, anchor="mm")
-    return draw.textbbox((x + dx, y + dy), ch, font=f, anchor="mm")
+    # 칸 가운데에 글꼴의 보통 글자 모양 가운데가 오게 (글꼴 높이의 한가운데에 맞추면 본명조는 7%, 겐에이는 4% 아래로,
+    # 검은고딕은 8% 위로 치우쳤다).
+    # 세로용 문장부호(︒ ︑)는 칸 안 제자리(오른쪽 위)를 지킨다
+    base = y + dy + ink_center(face) * size
+    draw.text((x + dx, base), ch, font=f, fill=255, anchor="ms")
+    return draw.textbbox((x + dx, base), ch, font=f, anchor="ms")

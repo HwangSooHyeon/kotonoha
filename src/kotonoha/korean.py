@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import re
+
 # 받침 있는 이름 뒤에 오면 틀린 꼴 / 받침 없는 이름 뒤에 오면 틀린 꼴
 _AFTER_BATCHIM_WRONG = {"는", "가", "를", "와", "야", "랑", "나", "예요", "라고", "라", "여", "로"}
 _AFTER_OPEN_WRONG = {"은", "을", "과", "아", "으로", "이랑", "이나", "이에요", "이야", "이라고", "이라", "이여"}
@@ -122,8 +124,17 @@ def speech_levels(text: str) -> frozenset[str]:
     return frozenset(out)
 
 
+_MARKS = re.compile(r"[!?！？⋯…]+")
+_DRAWN = re.compile(r"([가-힣])\1\1|([아어오우으이야여요유])\2{1,}")  # 늘인 소리 (싶어어어, 아아아)
+
+
+def keeps_tone(before: str, after: str) -> bool:
+    """느낌표·물음표·줄임표 묶음과 늘인 소리를 지켰는가 (「싶어어어어!!」 → 「갈래!」는 외침이 약해진다)."""
+    return _MARKS.findall(before) == _MARKS.findall(after) and (not _DRAWN.search(before) or bool(_DRAWN.search(after)))
+
+
 def keeps_voice(before: str, after: str, names: list[str]) -> bool:
-    """줄인 번역문이 높임, 나온 이름, 이름 뒤 조사를 지켰는가."""
-    return (speech_levels(before) == speech_levels(after)
+    """줄인 번역문이 높임, 어조(문장 부호, 늘인 소리), 나온 이름, 이름 뒤 조사를 지켰는가."""
+    return (speech_levels(before) == speech_levels(after) and keeps_tone(before, after)
             and all(n in after for n in names if n and n in before)
             and not particle_errors(after, names))

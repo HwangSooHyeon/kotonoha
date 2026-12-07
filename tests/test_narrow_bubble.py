@@ -105,3 +105,8 @@ def test_speech_level_check_sees_endings_before_a_vocative_and_ignores_nouns_in_
     assert not keeps_voice("사이토 선생님!!", "선생님!!", ["사이토"])  # 이름을 뺐다
     assert not keeps_voice("사이토는 어디야?", "사이토은 어디?", ["사이토"])  # 조사
     assert keeps_voice("사이토는 어디 있어?", "사이토는 어디?", ["사이토"])
+    # 어조: 문장 부호 묶음과 늘인 소리 (ブラよろ 63쪽 「싶어어어어!!」 → 「갈래!」)
+    assert not keeps_voice("이대로 시골에 돌아가고 싶어어어어!!", "이대로 시골 갈래!", [])
+    assert not keeps_voice("이대로 시골에 돌아가고 싶어어어어!!", "시골 갈래!!", [])
+    assert not keeps_voice("무리야⋯.", "무리.", [])
+    assert keeps_voice("이대로 시골에 돌아가고 싶어어어어!!", "시골 가고 싶어어어!!", [])

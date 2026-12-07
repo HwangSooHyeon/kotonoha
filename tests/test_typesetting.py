@@ -366,3 +366,32 @@ def test_previous_size_that_no_longer_fits_is_refitted_but_a_human_size_overflow
     assert not prev.overflow and prev.placed[0].size < 40
     human = typeset(img, [Placement(1, "이런 대수술은 해 본 적 없어", ell, size=40)], book, (40, 9))
     assert human.overflow == [1]
+
+
+@pytest.mark.parametrize("role", ["dialogue", "sfx"])
+@pytest.mark.parametrize("squeeze", [False, True])
+def test_text_ink_is_centered_on_the_bubble_not_pushed_down(book, role, squeeze):
+    # 줄 위쪽 선에 맞춰 그리면 본명조는 크기의 28% 아래로, 검은고딕은 9% 위로 치우쳤다
+    img = np.full((600, 600, 3), 255, np.uint8)
+    ell = (300, 300, 32, 200) if squeeze else (300, 300, 220, 160)
+    text = "무리야⋯." if squeeze else "간이 파열됐고 소화관도 어딘가 구멍이 났어"
+    res = typeset(img, [Placement(1, text, ell, role=role, target=40 if squeeze else None)], book, (40, 9))
+    pl = res.placed[0]
+    ys = np.nonzero((res.image < 128).any(axis=2))[0]
+    assert abs((ys.min() + ys.max() + 1) / 2 - 300) <= pl.size * 0.05
+
+
+@pytest.mark.parametrize("asset", ["GENEI_ANTIQUE_N", "NOTO_SERIF_KR_BOLD", "BLACK_HAN_SANS"])
+def test_vertical_cell_ink_is_centered_on_its_cell(asset):
+    # 세로쓰기 칸도 글꼴마다 재서 맞춘다 (글꼴 높이 한가운데에 맞추면 4~8% 치우쳤다)
+    from PIL import Image, ImageDraw
+
+    from kotonoha import assets
+    from kotonoha.typesetting import FontChain, FontFace, _vcell
+
+    chain = FontChain([FontFace(assets.path(getattr(assets, asset)))])
+    for cell in ("国" if asset == "GENEI_ANTIQUE_N" else "가", "!?"):
+        im = Image.new("L", (300, 300), 0)
+        _vcell(im, ImageDraw.Draw(im), cell, 150, 150, 80, chain)
+        b = im.getbbox()
+        assert abs((b[1] + b[3]) / 2 - 150) <= 80 * 0.03, cell
