@@ -43,3 +43,10 @@ def test_japanese_phrase_boundaries_still_join_into_the_translation():
     fake = FakeProvider({"regions": [region(1, translation="無理だ...", segments=["無理だ..."])], "missing_regions": []})
     r = Translator(fake, "ko", "ja").translate_page(page, {}).regions[1]
     assert r.translation == "無理だ……" and "".join(r.segments) == r.translation
+
+
+def test_other_ellipsis_spellings_and_a_space_before_the_closing_bracket():
+    assert ellipses("無理。。。", "ko") == "無理⋯."
+    assert ellipses("그게..", "ko") == "그게⋯."
+    assert ellipses("그게‥", "ko") == "그게⋯."
+    assert ellipses("「그만…… 」", "ko") == "「그만⋯. 」"

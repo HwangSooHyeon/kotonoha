@@ -56,6 +56,11 @@ def test_clean_key_changes_when_the_bubble_erase_changes(monkeypatch):
     monkeypatch.setattr(pipeline, "GLYPH_ERASE_V", 2)
     have = [False]
     monkeypatch.setattr(assets, "missing", lambda files: [] if have[0] else list(files))
+    # 바꾸지 않는 영역(지우기가 지키는 글자)이 바뀌어도 다시 지운다
+    other = SimpleNamespace(tag=3, glyph_file="g3", box=(5, 5, 9, 9))
+    assert clean_key(regs, None, None, [other]) != plain
+    assert clean_key(regs, None, None, [SimpleNamespace(tag=3, glyph_file="g3", box=(5, 5, 9, 12))]) \
+        != clean_key(regs, None, None, [other])
     without = clean_key(regs, None, {2: (55, 55, 95, 95)})
     assert without != plain  # 효과음이 되어 말풍선을 통째로 지운다
     assert clean_key(regs, None, {2: (50, 50, 99, 99)}) != without  # 말풍선 상자가 바뀌었다

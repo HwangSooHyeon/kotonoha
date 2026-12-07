@@ -278,10 +278,13 @@ def flat_background(img: np.ndarray, m: GlyphMask, ink: Color | None) -> tuple[b
 
 
 def clean(img: np.ndarray, regions: list[RegionToClean], inpaint: Inpaint | None = None,
-          brush: Brush | None = None, segment: BubbleMask | None = None) -> CleanResult:
+          brush: Brush | None = None, segment: BubbleMask | None = None,
+          protect: list[RegionToClean] | None = None) -> CleanResult:
     """img는 바꾸지 않고 사본을 고친다. inpaint를 주지 않으면 LaMa를 쓴다.
     brush: 남길 곳은 영역 마스크에서 빼고, 지울 곳 가운데 영역 마스크 밖은 덩어리마다 따로 지운다.
-    segment: 말풍선 모양을 잡는 모델 (bubble_fill). 없거나 잡지 못하면 규칙으로 지운다 (bubble_erase)."""
+    segment: 말풍선 모양을 잡는 모델 (bubble_fill). 없거나 잡지 못하면 규칙으로 지운다 (bubble_erase).
+    protect: 바꾸지 않는 영역 (원문을 두는 줄, 번역하지 못한 줄, 이미 도착 언어인 글자). 지운 곳 곁의 남은 원문을
+    따라가거나 말풍선을 통째로 지울 때 이 글자는 건드리지 않는다. 지울 영역 제 글자와 겹치는 곳은 그래도 지운다."""
     work = img.copy()
     out = CleanResult(work)
     holder: list[Inpaint] = [inpaint] if inpaint else []
@@ -292,13 +295,18 @@ def clean(img: np.ndarray, regions: list[RegionToClean], inpaint: Inpaint | None
         return holder[0]
 
     keep = brush.full(img.shape[:2], KEEP) if brush else None
+    guard = _protected(img.shape[:2], protect or [])
     for r in regions:
+        spare = keep
+        if guard is not None:  # 남길 곳: 붓으로 남기라고 한 곳 + 바꾸지 않는 영역 (이 영역 제 글자는 빼고)
+            own = r.glyph.full(img.shape[:2]) if r.glyph is not None else np.zeros(img.shape[:2], bool)
+            spare = (guard & ~own) | (keep if keep is not None else False)
         whole = None
         if r.bubble is not None:
             whole = (bubble_fill(work, r.box, r.bubble, segment) if segment else None) \
                 or bubble_erase(work, r.box, r.bubble, r.glyph)
         if whole is not None:
-            out.regions.append(_wipe_residue(work, r.box, _erase_bubble(work, whole, keep, lama), keep))
+            out.regions.append(_wipe_residue(work, r.box, _erase_bubble(work, whole, spare, lama), spare))
             continue
         m, ink, stroke, _ = build_mask(work, r)
         if keep is not None:
@@ -308,7 +316,7 @@ def clean(img: np.ndarray, regions: list[RegionToClean], inpaint: Inpaint | None
             out.regions.append(RegionClean(m, "none", ink, stroke))
             continue
         done = RegionClean(m, _fill(work, m, ink, lama), ink, stroke)
-        out.regions.append(_wipe_residue(work, r.box, done, keep))
+        out.regions.append(_wipe_residue(work, r.box, done, spare))
     if brush is not None:
         rest = brush.full(img.shape[:2], ERASE) & ~out.changed_mask()
         n, labels, stats, _ = cv2.connectedComponentsWithStats(rest.astype(np.uint8), connectivity=8)
@@ -642,13 +650,43 @@ def residue(work: np.ndarray, box: Box, erased: GlyphMask, ink: Color) -> np.nda
     return full
 
 
+PROTECT_PAD = 2  # 바꾸지 않는 영역의 글자 마스크를 이만큼 넓혀 지키는 곳으로 (가장자리 안티에일리어싱)
+
+
+def _protected(shape: tuple[int, int], protect: list[RegionToClean]) -> np.ndarray | None:
+    """바꾸지 않는 영역의 글자 (마스크가 없으면 상자). 없으면 None."""
+    if not protect:
+        return None
+    h, w = shape
+    out = np.zeros(shape, bool)
+    k = np.ones((2 * PROTECT_PAD + 1,) * 2, np.uint8)
+    for r in protect:
+        if r.glyph is not None and r.glyph.mask.any():
+            g = cv2.dilate(np.pad(r.glyph.mask, PROTECT_PAD).astype(np.uint8), k) > 0
+            gx, gy = r.glyph.x - PROTECT_PAD, r.glyph.y - PROTECT_PAD
+            x0, y0 = max(0, gx), max(0, gy)
+            x1, y1 = min(w, gx + g.shape[1]), min(h, gy + g.shape[0])
+            if x1 > x0 and y1 > y0:
+                out[y0:y1, x0:x1] |= g[y0 - gy : y1 - gy, x0 - gx : x1 - gx]
+        else:
+            bx0, by0, bx1, by1 = (round(v) for v in r.box)
+            out[max(0, by0) : max(0, by1), max(0, bx0) : max(0, bx1)] = True
+    return out if out.any() else None
+
+
 def _wipe_residue(work: np.ndarray, box: Box, done: RegionClean, keep: np.ndarray | None) -> RegionClean:
     """지운 영역 곁에 남은 원문을 바탕색으로 칠하고, 바꾼 픽셀에 더한다."""
     left = residue(work, box, done.mask, done.ink)
     if left is None:
         return done
-    if keep is not None:
-        left &= ~keep
+    if keep is not None and (left & keep).any():
+        # 남길 곳에 닿은 덩어리는 통째로 둔다 (지키는 영역의 상자가 글자 끝을 조금 잘라 먹어도 그 끝까지)
+        ys, xs = np.nonzero(left)
+        y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+        part = left[y0:y1, x0:x1]
+        _, lab = cv2.connectedComponents(part.astype(np.uint8), connectivity=8)
+        hit = np.unique(lab[part & keep[y0:y1, x0:x1]])
+        left[y0:y1, x0:x1] &= ~np.isin(lab, hit[hit > 0])
     ys, xs = np.nonzero(left)
     if not len(ys):
         return done

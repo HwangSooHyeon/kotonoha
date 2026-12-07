@@ -429,3 +429,76 @@ def test_residue_is_also_wiped_after_a_whole_bubble_erase(monkeypatch):
     img = _bubble_page()
     clean(img, [RegionToClean((60, 60, 180, 210), None, (50, 30, 190, 270))], inpaint=lambda c, m: c)
     assert seen == [(60, 60, 180, 210)]
+
+
+def _line_with_a_kept_neighbour():
+    """흰 바탕에 지울 세로줄 하나와 그 왼쪽 10px 옆에 둘 줄 하나 (원문을 두는 줄: 번역 못 함, 이미 도착 언어 등)."""
+    img = np.full((240, 300, 3), 255, np.uint8)
+    seg = np.zeros((240, 300), bool)
+    for y in range(40, 180, 18):
+        img[y : y + 13, 220:244] = 0  # 지울 줄 (굵은 획 덩어리)
+        seg[y : y + 13, 220:244] = True
+        img[y : y + 13, 199:210] = 0  # 둘 줄 (11×13 덩어리, 지울 줄에서 10px)
+    keep = np.zeros((240, 300), bool)
+    keep[40:180, 199:210] = True
+    return img, RegionToClean((220, 40, 244, 175), GlyphMask(0, 0, seg)), keep
+
+
+def test_residue_wipe_leaves_text_of_regions_that_are_not_replaced():
+    img, line, kept = _line_with_a_kept_neighbour()
+    ink = kept & (img.max(axis=2) < 60)
+
+    def left(out):
+        return (out.image.max(axis=2) < 60)[ink].sum()
+
+    assert left(clean(img, [line], inpaint=lambda c, m: c)) == 0  # 지키지 않으면 남은 원문으로 보고 지운다
+    out = clean(img, [line], inpaint=lambda c, m: c, protect=[RegionToClean((199, 40, 210, 175), GlyphMask(0, 0, ink))])
+    assert left(out) == ink.sum()  # 둘 줄은 그대로
+    assert (out.image[40:180, 220:244] > 200).all()  # 지울 줄은 지운다
+    # 마스크 없이 상자만 있어도 지킨다
+    assert left(clean(img, [line], inpaint=lambda c, m: c, protect=[RegionToClean((199, 40, 210, 175))])) == ink.sum()
+
+
+def test_protected_text_overlapping_the_replaced_glyph_does_not_save_the_glyph():
+    # 겹친 감지(같은 글자를 두 번 잡음)로 지키는 상자가 지울 글자를 덮어도, 지울 글자는 지운다
+    import cv2
+
+    img = _bubble_page()
+    glyph = np.zeros(img.shape[:2], np.uint8)
+    cv2.rectangle(glyph, (95, 100), (145, 200), 1, 3)
+    sfx = RegionToClean((60, 60, 180, 210), GlyphMask(0, 0, glyph > 0), (50, 30, 190, 270))
+    out = clean(img, [sfx], inpaint=lambda c, m: c, protect=[RegionToClean((90, 95, 150, 205))]).image
+    assert (out[glyph > 0] > 240).all()
+
+
+def test_whole_bubble_erase_leaves_text_of_regions_that_are_not_replaced():
+    img = _bubble_page()
+    img[215:225, 100:140] = 0  # 말풍선 안, 효과음 상자 밖의 다른 글자 (바꾸지 않는 영역)
+    sfx = RegionToClean((60, 60, 180, 210), None, (50, 30, 190, 270))
+
+    def left(out):
+        return (out[215:225, 100:140].max(axis=2) < 60).sum()
+
+    assert left(clean(img, [sfx], inpaint=lambda c, m: c).image) < 400  # 지키지 않으면 말풍선과 함께 지워진다
+    out = clean(img, [sfx], inpaint=lambda c, m: c, protect=[RegionToClean((100, 215, 140, 225))]).image
+    assert left(out) == 400
+    assert (out[100:201, 95:146] > 240).all()  # 효과음은 그대로 지운다
+
+
+
+def test_residue_wipe_leaves_what_the_keep_brush_covers():
+    from kotonoha.cleaning import KEEP, Brush
+
+    img, line, kept = _line_with_a_kept_neighbour()
+    ink = kept & (img.max(axis=2) < 60)
+    brush = Brush(195, 36, np.where(np.ones((150, 20), bool), KEEP, 0).astype(np.uint8))
+    out = clean(img, [line], inpaint=lambda c, m: c, brush=brush).image
+    assert (out.max(axis=2) < 60)[ink].sum() == ink.sum()
+
+
+def test_question_marks_are_sized_like_exclamation_marks():
+    from kotonoha.pipeline import marks_size
+
+    stacked = np.zeros((80, 10), bool)
+    stacked[2:38, 2:8] = stacked[42:78, 2:8] = True
+    assert marks_size(stacked, "??", True) == marks_size(stacked, "？！", True) == marks_size(stacked, "!!", True)
