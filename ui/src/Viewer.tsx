@@ -14,7 +14,7 @@ import {
 } from "./api";
 import { Button, Icon, PageImage, Segmented, useFit } from "./components";
 import { EditStage, EditTools, Inspector, useEdit, type BrushMode, type Tool } from "./Editor";
-import { FLAG_LABEL, KIND_LABEL, needsPilotReview, REGION_STATE, TREATMENT_LABEL, volumeLabel } from "./format";
+import { FLAG_LABEL, KIND_LABEL, needsPilotReview, REGION_STATE, TREATMENT_LABEL } from "./format";
 import { msgs, useT } from "./i18n";
 import { useJobAction } from "./WorkView";
 
@@ -307,7 +307,28 @@ function ReviewPanel({ regions, missing, hover, setHover, pinned, setPinned, nam
   );
 }
 
-export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCanvas?: number; onBible: (target: Lang) => void }) {
+/** 오른쪽 패널 자리: 열림·닫힘에 따라 폭이 0 ↔ 패널 폭으로 움직인다(styles.css --panel). 닫히는 움직임이 끝날 때까지 내용을 둔다. */
+function SideSlot({ open, children }: { open: boolean; children: React.ReactNode }) {
+  const [present, setPresent] = useState(open);
+  useEffect(() => {
+    if (open) return setPresent(true);
+    const t = setTimeout(() => setPresent(false), 450);
+    return () => clearTimeout(t);
+  }, [open]);
+  return <div className="side-slot">{(open || present) && children}</div>;
+}
+
+export function Viewer({
+  jobId,
+  startCanvas,
+  onPage,
+  onBible,
+}: {
+  jobId: number;
+  startCanvas?: number;
+  onPage?: (canvas: number) => void; // 보고 있는 쪽 (설정에 다녀와도 그 쪽으로 돌아오게)
+  onBible: (target: Lang) => void;
+}) {
   const m = useT(M);
   const { data } = usePages(jobId);
   const { data: bible } = useBible(data?.job.work_id ?? -1, data?.job.target ?? "ko");
@@ -321,6 +342,7 @@ export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCa
   const [index, setIndex] = useState(0);
   const [mode, setModeState] = useState<Mode>(() => stored("viewer-mode", "side"));
   const [panel, setPanel] = useState(() => stored("viewer-panel", "on") === "on");
+  const lastSide = useRef<"inspector" | "review" | null>(null);
   const [hover, setHover] = useState<number | null>(null);
   const [pinned, setPinned] = useState<number | null>(null); // 눌러서 고정한 영역 (마우스를 떼도 상자를 보인다)
   const [onlyFlagged, setOnlyFlagged] = useState(false);
@@ -339,6 +361,10 @@ export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCa
       if (i >= 0) setIndex(i);
     }
   }, [startCanvas, pages.length]);
+  const shownCanvas = pages[index]?.canvas_id;
+  useEffect(() => {
+    if (shownCanvas !== undefined) onPage?.(shownCanvas);
+  }, [shownCanvas, onPage]);
 
   const setMode = (m: Mode) => {
     setModeState(m);
@@ -393,9 +419,11 @@ export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCa
   const job = data.job;
   const regions = detail.data?.regions ?? [];
   const inEdit = editing && canEdit && detail.data;
+  const side = inEdit && selected.length > 0 ? "inspector" : panel || inEdit ? "review" : null;
+  if (side) lastSide.current = side;
 
   return (
-    <div className={`viewer${panel || inEdit ? " with-panel" : ""}`}>
+    <div className={`viewer${side ? " with-panel" : ""}`}>
       <nav className="glass rail">
         <div className="rail-head">
           <button type="button" className={`rail-filter${onlyFlagged ? " on" : ""}`} onClick={() => setOnlyFlagged(!onlyFlagged)} disabled={!flaggedPages}>
@@ -422,8 +450,8 @@ export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCa
               {index + 1} <span className="muted">/ {pages.length}</span>
             </span>
             <Button size="sm" icon="next" onClick={() => setIndex(Math.min(pages.length - 1, index + 1))} disabled={index === pages.length - 1} title={m.nextPage} />
-            <span className="muted small ellipsis">
-              {job.work_title} · {volumeLabel(job.volume, job.bundle_name)} · {page.name}
+            <span className="muted small ellipsis viewer-where" title={page.name}>
+              {page.name}
             </span>
           </div>
           <div className="row gap-sm">
@@ -489,15 +517,16 @@ export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCa
         ) : (
           <>
             {editing && !canEdit && <div className="glass pending-note edit-blocked">{m.editAfterTranslate}</div>}
-            <Compare job={job} page={page} regions={regions} hover={hover ?? pinned} mode={mode} />
+            <Compare key={mode} job={job} page={page} regions={regions} hover={hover ?? pinned} mode={mode} />
           </>
         )}
       </div>
 
-      {inEdit && selected.length > 0 ? (
-        <Inspector detail={detail.data!} selected={selected} setSelected={setSelected} characters={characters} edit={edit} />
-      ) : (
-        (panel || inEdit) && (
+      {/* 오른쪽 패널: 열고 닫을 때 오른쪽에서 밀려 나오고 들어간다 (.side-slot). 닫히는 동안에는 마지막 내용을 그대로 둔다. */}
+      <SideSlot open={!!side}>
+        {(side ?? lastSide.current) === "inspector" && detail.data && selected.length > 0 ? (
+          <Inspector detail={detail.data} selected={selected} setSelected={setSelected} characters={characters} edit={edit} />
+        ) : (
           <ReviewPanel
             regions={regions}
             missing={detail.data?.missing ?? []}
@@ -510,8 +539,8 @@ export function Viewer({ jobId, startCanvas, onBible }: { jobId: number; startCa
             onDrawMissing={inEdit ? () => setTool("add") : undefined}
             onDismissMissing={inEdit ? (id) => edit.mutate({ path: `/missing/${id}`, method: "DELETE" }) : undefined}
           />
-        )
-      )}
+        )}
+      </SideSlot>
     </div>
   );
 }

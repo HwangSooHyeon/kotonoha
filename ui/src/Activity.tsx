@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useJobs, type Job } from "./api";
-import { Icon, Progress, StatusChip } from "./components";
+import { ExitDiv, Icon, Progress, StatusChip } from "./components";
 import { isActive, jobLine, volumeLabel } from "./format";
 import { msgs, useT } from "./i18n";
 import { JobActions } from "./WorkView";
@@ -60,7 +60,7 @@ export function ActivityButton({ onView, onOpenWork }: { onView: (job: Job) => v
         {attention.length > 0 && <span className="dot-err" title={m.attention} />}
       </button>
       {open && (
-        <div className="glass popover">
+        <ExitDiv className="glass popover">
           <div className="popover-head">
             <span>{m.jobs}</span>
             <span className="muted small">{m.order}</span>
@@ -79,7 +79,7 @@ export function ActivityButton({ onView, onOpenWork }: { onView: (job: Job) => v
               <JobActions job={j} onView={() => (setOpen(false), onView(j))} />
             </div>
           ))}
-        </div>
+        </ExitDiv>
       )}
     </div>
   );

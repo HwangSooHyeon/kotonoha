@@ -17,6 +17,7 @@ export const TOOLS: { value: Tool; icon: "cursor" | "bubble" | "brush" }[] = [
   { value: "brush", icon: "brush" },
 ];
 const BRUSH_MODES: BrushMode[] = ["erase", "keep", "clear"];
+const BRUSH_ICON = { erase: "sparkle", keep: "shield", clear: "eraser" } as const;
 const BRUSH_COLOR: Record<BrushMode, string> = {
   erase: "rgba(255, 69, 58, 0.45)",
   keep: "rgba(48, 209, 88, 0.45)",
@@ -267,6 +268,21 @@ export function EditStage({
   };
   const [hover, setHover] = useState<Pt | null>(null);
   const frameW = (fit?.w ?? 0) * zoom;
+  // 확대·축소를 바꿀 때만 그림 크기가 부드럽게 바뀐다 (창 크기를 바꾸는 동안에는 바로 따라간다)
+  // (크기가 바뀌는 그 렌더에 이미 움직임이 걸려 있어야 해서, 바뀐 시각을 렌더 중에 적어 둔다)
+  const lastZoom = useRef(zoom);
+  const zoomAt = useRef(0);
+  if (lastZoom.current !== zoom) {
+    lastZoom.current = zoom;
+    zoomAt.current = performance.now();
+  }
+  const zooming = performance.now() - zoomAt.current < 400;
+  const [, settle] = useState(0);
+  useEffect(() => {
+    if (!zooming) return;
+    const t = setTimeout(() => settle((n) => n + 1), 420);
+    return () => clearTimeout(t);
+  }, [zoom, zooming]);
   const px = frameW ? W / frameW : 1; // 화면 1px = 원본 몇 px
   const r = (brushSize / 2) * px;
   const one = selected.length === 1 ? detail.regions.find((x) => x.id === selected[0]) : undefined;
@@ -362,7 +378,7 @@ export function EditStage({
     <div className="edit-wrap">
       <div className={`edit-scroll tool-${tool}`} ref={stage}>
         {fit && (
-          <div className="framed edit-frame" style={{ width: frameW, height: fit.h * zoom }}>
+          <div className={`framed edit-frame${zooming ? " zooming" : ""}`} style={{ width: frameW, height: fit.h * zoom }}>
             <PageImage src={src} parts={parts} />
             {detail.brush && tool === "brush" && !showOriginal && (
               <img
@@ -506,7 +522,7 @@ export function EditTools({
   const m = useT(M);
   const zi = ZOOMS.indexOf(zoom);
   const tools = TOOLS.map((t) => ({ ...t, label: m.tools[t.value] }));
-  const brushModes = BRUSH_MODES.map((v) => ({ value: v, label: m.brushModes[v] }));
+  const brushModes = BRUSH_MODES.map((v) => ({ value: v, label: m.brushModes[v], icon: BRUSH_ICON[v] }));
   return (
     <div className="glass edit-tools">
       <Segmented value={tool} options={tools} onChange={setTool} />
@@ -518,14 +534,14 @@ export function EditTools({
             <span>{brushSize}</span>
           </label>
           {hasBrush && (
-            <Button size="sm" kind="plain" onClick={onClearBrush} title={m.clearBrushHint}>
+            <Button size="sm" kind="plain" icon="trash" onClick={onClearBrush} title={m.clearBrushHint}>
               {m.clearBrush}
             </Button>
           )}
         </div>
       )}
-      {tool === "add" && <span className="muted small">{m.addHint}</span>}
-      {tool === "select" && <span className="muted small">{m.selectHint}</span>}
+      {tool === "add" && <span className="muted small edit-hint" title={m.addHint}>{m.addHint}</span>}
+      {tool === "select" && <span className="muted small edit-hint" title={m.selectHint}>{m.selectHint}</span>}
       <div className="row gap-sm edit-tools-end">
         <Button
           size="sm"

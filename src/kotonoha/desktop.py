@@ -342,6 +342,12 @@ def main(argv: list[str] | None = None) -> int:
         APP_NAME, f"{url}?token={token}&port={port}", width=1280, height=820, min_size=(960, 640)
     )
     drop_ready = attach_window(state, window)
+    if not self_test:
+        from .assets import data_dir
+        from .window_watch import watch
+
+        # 회색 창 대비: 화면이 바뀌면 기록하고 조용해지면 다시 그린다 (window_watch)
+        window.events.shown += lambda: watch(window, data_dir() / "logs" / "window.log")
     if state.runner is not None:
         state.runner.start()
     if state.editor is not None:

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityButton } from "./Activity";
 import { BibleScreen } from "./Bible";
 import { api, jobAction, useEngineEvents, useHealth, useJobs, useStatus, useWork, type Job, type Lang } from "./api";
-import { Banner, Button, Icon } from "./components";
+import { Banner, Button, ExitDiv, Icon, withTransition } from "./components";
 import { volumeLabel } from "./format";
 import { ExportHost } from "./ExportSheet";
 import { msgs, setUiLang, useT, useUiLang } from "./i18n";
@@ -246,7 +246,9 @@ export default function App() {
   useEffect(() => {
     document.documentElement.toggleAttribute("data-reduce-transparency", !!status?.reduce_transparency);
   }, [status?.reduce_transparency]);
-  const [view, setView] = useState<View>({ kind: "library" });
+  const [view, setViewNow] = useState<View>({ kind: "library" });
+  // 화면을 바꿀 때는 짧게 겹쳐 바뀐다 (지원하는 웹뷰에서만)
+  const setView = useCallback((v: View) => withTransition(() => setViewNow(v)), []);
   const [importPaths, setImportPaths] = useState<string[] | null>(null);
   const [pasting, setPasting] = useState(false);
   // 첫 실행: 모델·연결·안내가 준비되지 않았으면 시작하기 화면 (나중에 하기를 누르면 이번에는 다시 띄우지 않는다)
@@ -267,8 +269,20 @@ export default function App() {
     openImport(r.paths);
   };
   const viewJob = (job: Job) => setView({ kind: "viewer", jobId: job.id, workId: job.work_id });
-  const back = (): View => (view.kind === "viewer" || view.kind === "bible" ? { kind: "work", id: view.workId } : { kind: "library" });
-  const openSetup = () => setView({ kind: "setup", first: false });
+  // 설정은 어느 화면에서든 열 수 있다. 닫으면(뒤로·완료) 열기 직전 화면으로 돌아간다. 결과 보기는 보던 쪽으로.
+  const beforeSetup = useRef<View | null>(null);
+  const lastCanvas = useRef<Record<number, number>>({});
+  const resume = (v: View): View => (v.kind === "viewer" ? { ...v, canvas: lastCanvas.current[v.jobId] ?? v.canvas } : v);
+  const back = (): View =>
+    view.kind === "setup" && beforeSetup.current
+      ? resume(beforeSetup.current)
+      : view.kind === "viewer" || view.kind === "bible"
+        ? { kind: "work", id: view.workId }
+        : { kind: "library" };
+  const openSetup = () => {
+    if (view.kind !== "setup") beforeSetup.current = view;
+    setView({ kind: "setup", first: false });
+  };
   // 파일 고르기 대화상자는 앱 창(pywebview)에 뜬다. 같은 엔진에 붙은 브라우저(개발용)에서는 경로 입력으로.
   const canPick = (status?.can_pick ?? false) && !!window.pywebview;
 
@@ -300,7 +314,7 @@ export default function App() {
             first={view.first}
             onDone={() => {
               setSetupDismissed(true);
-              setView({ kind: "library" });
+              setView(view.first || !beforeSetup.current ? { kind: "library" } : resume(beforeSetup.current));
             }}
           />
         )}
@@ -320,6 +334,7 @@ export default function App() {
             key={`${view.jobId}:${view.canvas ?? ""}`}
             jobId={view.jobId}
             startCanvas={view.canvas}
+            onPage={(canvas) => (lastCanvas.current[view.jobId] = canvas)}
             onBible={(target) => setView({ kind: "bible", workId: view.workId, target })}
           />
         )}
@@ -374,7 +389,7 @@ function ImportMenu({ onPick }: { onPick: (k: "files" | "folder") => void }) {
         {m.import}
       </Button>
       {open && (
-        <div className="glass menu">
+        <ExitDiv className="glass menu">
           <button type="button" onClick={() => (setOpen(false), onPick("files"))}>
             <Icon name="file" size={16} /> {m.pickFiles}
           </button>
@@ -382,7 +397,7 @@ function ImportMenu({ onPick }: { onPick: (k: "files" | "folder") => void }) {
             <Icon name="folder" size={16} /> {m.pickFolder}
           </button>
           <div className="menu-note small muted">{m.dragHint}</div>
-        </div>
+        </ExitDiv>
       )}
     </div>
   );
