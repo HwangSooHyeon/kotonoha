@@ -97,6 +97,51 @@ body,
   height: 100%;
   margin: 0;
 }
+/* 배경 (Backdrop.tsx): 작품 표지나 고른 이미지를 크게 흐려 깔고, 결과 보기는 그 색으로 빛만 물들인다.
+   흐린 그림 위에 바탕색을 반쯤 덮어 글자가 어느 그림에서나 읽히게 한다. 바뀔 때는 천천히 겹쳐 나타난다. */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  animation: backdrop-in var(--dur-slow) var(--ease) both;
+}
+.backdrop img {
+  position: absolute;
+  inset: -12%;
+  width: 124%;
+  height: 124%;
+  object-fit: cover;
+  filter: blur(64px) saturate(1.7);
+  opacity: 0.85;
+}
+/* 바탕색을 덮어 글자가 읽히게: 위쪽(제목·띠)은 표지가 비치고 아래로 갈수록 바탕색 */
+.backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--bg) 45%, transparent), color-mix(in srgb, var(--bg) 82%, transparent) 75%);
+}
+@media (prefers-color-scheme: dark) {
+  /* 만화 표지는 흰 종이가 많다: 어두운 화면에서는 밝기를 낮춰 종이는 가라앉히고 색만 남긴다 */
+  .backdrop img {
+    filter: blur(64px) saturate(2) brightness(0.5);
+  }
+}
+.backdrop.tint::after {
+  content: none;
+}
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .backdrop {
+    animation: none;
+  }
+}
 /* 한국어 화면: 어절 가운데서 줄을 바꾸지 않는다 (띄어쓰기 자리에서만). 한 어절이 칸보다 길 때만 그 안에서 끊는다.
    일본어는 띄어쓰기가 없어 keep-all이면 줄이 넘치므로 기본 줄바꿈을 둔다. 화면 언어는 i18n.ts가 html lang에 적는다. */
 :root:lang(ko) {
@@ -2505,6 +2550,17 @@ textarea.field.insp-text {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+.setup-backdrop {
+  display: grid;
+  gap: 6px;
+}
+.backdrop-thumb {
+  width: 64px;
+  height: 40px;
+  object-fit: cover;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px var(--line);
 }
 .settings-row > span {
   min-width: 92px;

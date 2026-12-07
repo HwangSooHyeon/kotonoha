@@ -39,6 +39,7 @@ export function imageUrl(path: string, w: number): string {
 }
 
 // ---------- 모양 ----------
+export type BackdropPref = "cover" | "image" | "none";
 export type Health = { name: string; version: string; python: string; platform: string; frozen: boolean };
 
 export type Status = {
@@ -56,6 +57,8 @@ export type Status = {
   /** 화면 언어 (""은 운영체제 언어) */
   ui_lang: "" | "ko" | "en" | "ja";
   reduce_transparency: boolean;
+  /** 배경: 작품 표지를 따라감 | 고른 이미지 | 기본. image는 고른 이미지의 판(없으면 null) */
+  backdrop: { mode: BackdropPref; image: number | null };
   update: { state: Update["state"]; version: string | null } | null;
 };
 
@@ -338,6 +341,8 @@ export type Connect = {
   reduce_transparency: boolean;
   check_updates: boolean;
   pilot: boolean;
+  backdrop: BackdropPref;
+  backdrop_image: number | null;
   claude: {
     installed: boolean;
     version?: string;

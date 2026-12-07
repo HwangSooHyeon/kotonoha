@@ -15,10 +15,12 @@ import {
   useStatus,
   useUpdate,
   type AssetPack,
+  type BackdropPref,
   type Connect,
   type KeptBible,
   type Update,
 } from "./api";
+import { backdropImageUrl } from "./Backdrop";
 import { useExportBible } from "./Bible";
 import { Button, Icon, Progress, Segmented, Sheet } from "./components";
 import { LOCALE, msgs, setUiLang, UI_LANG_NAME, UI_LANGS, uiLang, useT, type UiLang } from "./i18n";
@@ -95,6 +97,16 @@ const M = msgs({
     // 일반
     generalTitle: "일반",
     reduceTransparency: "투명도 줄이기",
+    backdrop: "배경",
+    backdropCover: "작품 표지 따라가기",
+    backdropImage: "내 이미지",
+    backdropNone: "기본",
+    backdropCoverHelp: "작품을 열면 그 표지가 흐리게 배경이 돼요. 결과 보기는 표지 색만 써요.",
+    backdropImageHelp: "고른 이미지를 모든 화면 뒤에 흐리게 깔아요. 결과 보기는 이미지 색만 써요.",
+    backdropNoneHelp: "기본 배경을 써요.",
+    backdropChange: "다른 이미지…",
+    backdropRemove: "지우기",
+    backdropBad: "이미지를 열 수 없어요. JPEG·PNG·WebP 파일을 골라 주세요.",
     reduceHelp: "유리 효과 대신 불투명한 바탕을 써요. 운영체제의 투명도 줄이기 설정도 따라요.",
     checkUpdates: "켤 때 새 버전 확인",
     checkUpdatesHelp: "GitHub에서 최신 릴리스를 확인해요. 계정이나 작품 정보는 보내지 않아요.",
@@ -212,6 +224,16 @@ const M = msgs({
     presetHint: "You can change it per work in the import screen, or compare profiles on a few sample pages.",
     generalTitle: "General",
     reduceTransparency: "Reduce transparency",
+    backdrop: "Background",
+    backdropCover: "Follow the cover",
+    backdropImage: "My image",
+    backdropNone: "Default",
+    backdropCoverHelp: "Opening a work blurs its cover into the background. The result viewer uses only the cover's colors.",
+    backdropImageHelp: "Blurs the image you chose behind every screen. The result viewer uses only its colors.",
+    backdropNoneHelp: "Uses the default background.",
+    backdropChange: "Choose another…",
+    backdropRemove: "Remove",
+    backdropBad: "Couldn't open that image. Choose a JPEG, PNG or WebP file.",
     reduceHelp: "Uses solid backgrounds instead of glass. The system's reduce transparency setting is followed too.",
     checkUpdates: "Check for updates at start",
     checkUpdatesHelp: "Looks up the latest release on GitHub. No account or work information is sent.",
@@ -326,6 +348,16 @@ const M = msgs({
     presetHint: "取り込み画面で作品ごとに変えたり、数ページのサンプルで組み合わせを比較したりできます。",
     generalTitle: "一般",
     reduceTransparency: "透明度を下げる",
+    backdrop: "背景",
+    backdropCover: "作品の表紙に合わせる",
+    backdropImage: "自分の画像",
+    backdropNone: "標準",
+    backdropCoverHelp: "作品を開くと、その表紙がぼかした背景になります。結果ビューは表紙の色だけを使います。",
+    backdropImageHelp: "選んだ画像をすべての画面の後ろにぼかして敷きます。結果ビューは画像の色だけを使います。",
+    backdropNoneHelp: "標準の背景を使います。",
+    backdropChange: "別の画像…",
+    backdropRemove: "削除",
+    backdropBad: "画像を開けません。JPEG・PNG・WebP ファイルを選んでください。",
     reduceHelp: "ガラス効果の代わりに不透明な背景を使います。OSの「透明度を下げる」設定にも従います。",
     checkUpdates: "起動時に新しいバージョンを確認",
     checkUpdatesHelp: "GitHub で最新のリリースを確認します。アカウントや作品の情報は送りません。",
@@ -495,6 +527,51 @@ function LanguagePicker({ c, act }: { c: Connect; act: Act }) {
   );
 }
 
+function BackdropPicker({ c }: { c: Connect }) {
+  const m = useT(M);
+  const act = useAct(); // 이 칸만의 오류를 보이려고 따로 둔다
+  const { data: status } = useStatus();
+  const canPick = !!status?.can_pick;
+  const choose = () => act.mutate({ path: "/backdrop/pick" });
+  const help = { cover: m.backdropCoverHelp, image: m.backdropImageHelp, none: m.backdropNoneHelp }[c.backdrop];
+  return (
+    <div className="setup-backdrop">
+      <label className="settings-row">
+        <span>{m.backdrop}</span>
+        <select
+          className="field"
+          value={c.backdrop}
+          onChange={(e) => {
+            const v = e.target.value as BackdropPref;
+            // 고른 이미지가 없으면 바로 고르게 한다. 취소하면 그대로 (값은 서버를 따른다)
+            if (v === "image" && !c.backdrop_image) choose();
+            else act.mutate({ path: "/connect", method: "PATCH", json: { backdrop: v } });
+          }}
+        >
+          <option value="cover">{m.backdropCover}</option>
+          <option value="image" disabled={!canPick && !c.backdrop_image}>
+            {m.backdropImage}
+          </option>
+          <option value="none">{m.backdropNone}</option>
+        </select>
+      </label>
+      <div className="small muted">{help}</div>
+      {c.backdrop === "image" && c.backdrop_image && (
+        <div className="row gap-sm">
+          <img className="backdrop-thumb" src={backdropImageUrl(c.backdrop_image)} alt="" />
+          <Button size="sm" onClick={choose} disabled={!canPick || act.isPending}>
+            {m.backdropChange}
+          </Button>
+          <Button size="sm" onClick={() => act.mutate({ path: "/backdrop/image", method: "DELETE" })} disabled={act.isPending}>
+            {m.backdropRemove}
+          </Button>
+        </div>
+      )}
+      {act.isError && <div className="small err">{m.backdropBad}</div>}
+    </div>
+  );
+}
+
 function UpdateBox({ c, act }: { c: Connect; act: Act }) {
   const m = useT(M);
   const qc = useQueryClient();
@@ -579,6 +656,7 @@ function General({ c, act }: { c: Connect; act: Act }) {
   return (
     <div className="setup-col">
       <LanguagePicker c={c} act={act} />
+      <BackdropPicker c={c} />
       <label className="check-line">
         <input
           type="checkbox"

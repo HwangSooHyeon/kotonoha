@@ -147,6 +147,11 @@ def attach_window(state: AppState, window) -> threading.Event:
             r = window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False,
                                           file_types=(tr("설정집 (*.json)", "Series bible (*.json)", "設定集 (*.json)"),
                                                       tr("모든 파일 (*.*)", "All files (*.*)", "すべてのファイル (*.*)")))
+        elif kind == "image":
+            exts = "*.jpg;*.jpeg;*.png;*.webp" + (";*.heic" if sys.platform == "darwin" else "")  # backdrop.py
+            r = window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False,
+                                          file_types=(tr(f"이미지 ({exts})", f"Images ({exts})", f"画像 ({exts})"),
+                                                      tr("모든 파일 (*.*)", "All files (*.*)", "すべてのファイル (*.*)")))
         else:
             r = window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True,
                                           file_types=(tr("만화 (*.zip;*.cbz)", "Comics (*.zip;*.cbz)", "漫画 (*.zip;*.cbz)"),

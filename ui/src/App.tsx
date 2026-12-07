@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityButton } from "./Activity";
+import { Backdrop } from "./Backdrop";
 import { useDragZone, useScrolledUnder } from "./band";
 import { BibleScreen } from "./Bible";
 import {
@@ -374,6 +375,11 @@ export default function App() {
 
   return (
     <main className="app" data-engine={health.data ? "ok" : health.error ? "error" : "pending"}>
+      <Backdrop
+        workId={view.kind === "work" ? view.id : view.kind === "bible" || view.kind === "viewer" ? view.workId : -1}
+        mode={view.kind === "work" || view.kind === "bible" ? "cover" : view.kind === "viewer" ? "tint" : "none"}
+        pref={status?.backdrop ?? { mode: "cover", image: null }}
+      />
       <header ref={band} className={under ? "toolbar under" : "toolbar"}>
         <div className="row gap-sm grow min0">
           {view.kind !== "library" && <Button size="sm" icon="back" onClick={() => setView(back())} title={m.back} />}

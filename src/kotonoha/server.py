@@ -29,7 +29,7 @@ from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Reques
 from fastapi.responses import Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import APP_NAME, __version__, i18n
+from . import APP_NAME, __version__, backdrop, i18n
 
 HEARTBEAT = 15.0
 
@@ -279,6 +279,8 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             "notice_seen": conn.settings.notice_seen if conn is not None else True,
             "ui_lang": conn.settings.ui_lang if conn is not None else "",
             "reduce_transparency": conn.settings.reduce_transparency if conn is not None else False,
+            "backdrop": {"mode": conn.settings.backdrop if conn is not None else "cover",
+                         "image": backdrop.version()},
             "update": ({"state": st.updater.state, "version": (st.updater.latest or {}).get("version")}
                        if st.updater is not None else None),
             "runner": getattr(st.runner, "state", "none"),
@@ -355,6 +357,40 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             raise HTTPException(400, str(e)) from e
         st.hub.publish("connect", {"what": "settings"})
         st.poke()  # 연결이 바뀌면 멈춰 있던 실행기가 다시 해 보게
+        return conn.to_dict()
+
+    # ---------- 배경 이미지 ----------
+    @app.post("/api/backdrop/pick", dependencies=auth)
+    def backdrop_pick() -> dict:
+        """이미지를 골라 앱 데이터 폴더에 줄여 복사하고, 배경을 「내 이미지」로 바꾼다. 취소하면 그대로."""
+        conn = _conn()
+        if st.pick is None:
+            raise HTTPException(501, "no window")
+        paths = list(st.pick("image") or [])[:1]
+        if paths:
+            try:
+                backdrop.save(Path(paths[0]))
+            except ValueError as e:
+                raise HTTPException(422, str(e)) from e
+            conn.update(backdrop="image")
+            st.hub.publish("connect", {"what": "settings"})
+        return conn.to_dict()
+
+    @app.get("/api/backdrop/image", dependencies=auth)
+    def backdrop_image() -> Response:
+        p = backdrop.image_path()
+        if not p.is_file():
+            raise HTTPException(404, "no backdrop image")
+        # 주소에 판(v)이 붙으므로 오래 두어도 된다
+        return Response(p.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+    @app.delete("/api/backdrop/image", dependencies=auth)
+    def backdrop_remove() -> dict:
+        conn = _conn()
+        backdrop.remove()
+        if conn.settings.backdrop == "image":
+            conn.update(backdrop="cover")
+        st.hub.publish("connect", {"what": "settings"})
         return conn.to_dict()
 
     @app.post("/api/connect/install", dependencies=auth)
