@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from .. import punct
 from . import prompts
 from .provider import BadOutput, Block, Completion, Provider, Refused, Transient
 
@@ -343,7 +344,8 @@ class Translator:
             r.mentions, r.terms, r.segments = (_strs(raw.get(k)) for k in _REFS)
             if r.id not in ids or r.id in result.regions:
                 continue
-            r.translation = " ".join(r.translation.split())  # 줄바꿈은 식자가 정한다
+            r.translation = self._tidy(r.translation)  # 줄바꿈은 식자가 정한다
+            r.segments = [punct.ellipses(s, self.target) for s in r.segments]
             if r.is_text and r.speaker_confidence == "low" and r.kind in ("dialogue", "aside"):
                 r.flags.append(FLAG_SPEAKER)
             result.regions[r.id] = r
@@ -402,11 +404,15 @@ class Translator:
             wanted = {i.id for i in todo}
             for x in c.output.get("items", []):
                 if x.get("id") in wanted and isinstance(x.get("translation"), str) and x["translation"].strip():
-                    out[x["id"]] = (" ".join(x["translation"].split()), x.get("memo") or "")
+                    out[x["id"]] = (self._tidy(x["translation"]), x.get("memo") or "")
             todo = [i for i in todo if i.id not in out]
             if not todo:
                 break
         return out
+
+    def _tidy(self, text: str) -> str:
+        """한 줄로, 말줄임표는 번역 언어의 표기로 (제품 결정 "문장 부호")."""
+        return punct.ellipses(" ".join(text.split()), self.target)
 
     # ---------- 넘칠 때 ----------
     def shorten(self, items: list[ShortenItem], bible: dict | None = None) -> dict[int, str]:
@@ -432,7 +438,7 @@ class Translator:
             return {}
         wanted = {i.id for i in items}
         return {
-            x["id"]: " ".join(x["translation"].split()) for x in out.output.get("items", []) if x.get("id") in wanted
+            x["id"]: self._tidy(x["translation"]) for x in out.output.get("items", []) if x.get("id") in wanted
         }
 
 

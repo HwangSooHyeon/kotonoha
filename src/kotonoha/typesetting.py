@@ -35,7 +35,7 @@ Color = tuple[int, int, int]
 Ellipse = tuple[float, float, float, float]  # cx, cy, rx, ry
 
 JA_SMALL = set("ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ")
-NO_LINE_START = set("、。，．・：；？！ー～…‥）」』】〕〉》,.!?~)]}…·") | JA_SMALL
+NO_LINE_START = set("、。，．・：；？！ー～…‥⋯）」』】〕〉》,.!?~)]}…·") | JA_SMALL
 NO_LINE_END = set("（「『【〔〈《([{")
 LINE_HEIGHT = 1.18
 ORPHAN_MAX_CHARS = 2  # 이 길이 이하의 어절이 혼자 한 줄이면 외톨이
