@@ -26,7 +26,8 @@
   --seg-on: #ffffff;
   --radius: 18px;
   --radius-sm: 11px;
-  /* 움직임 곡선: Apple(SwiftUI 기본 .smooth)처럼 튕기지 않는 스프링. 1-(1+u)e^-u 를 지속 시간 안에 99.9%까지 펼쳤다.
+  /* 움직임 곡선: 튕기지 않는 스프링 (SwiftUI .smooth와 macOS 14부터의 기본 애니메이션의 임계 감쇠 모양).
+     1-(1+u)e^-u 를 지속 시간 안에 99.9%까지 펼쳤다: 같은 숫자의 SwiftUI 스프링보다 빠르다 (0.35초 ≈ .smooth(duration: 0.24)).
      linear()를 모르는 엔진은 Core Animation 기본 곡선을 쓴다 (아래 @supports). */
   --ease: linear(0, 0.032 3%, 0.107 6%, 0.236 10%, 0.37 14%, 0.495 18%, 0.602 22%, 0.711 27%, 0.794 32%, 0.865 38%,
     0.919 45%, 0.956 53%, 0.978 62%, 0.99 72%, 0.996 84%, 1);
@@ -75,7 +76,6 @@
   }
   .glass {
     backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
   }
 }
 :root[data-reduce-transparency] {
@@ -86,7 +86,6 @@
 :root[data-reduce-transparency] .scrim,
 :root[data-reduce-transparency] .btn-glass {
   backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
 }
 
 * {
@@ -143,7 +142,6 @@ img {
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow), var(--glass-hi);
   backdrop-filter: blur(28px) saturate(170%);
-  -webkit-backdrop-filter: blur(28px) saturate(170%);
   border-radius: var(--radius);
 }
 .row {
@@ -560,7 +558,6 @@ img {
   border-radius: 999px;
   background: rgba(15, 18, 26, 0.45);
   backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
 }
 .cover-progress .progress {
   background: rgba(255, 255, 255, 0.25);
@@ -706,7 +703,8 @@ img {
   display: grid;
   place-items: center;
   background: rgba(12, 16, 28, 0.26);
-  animation: fade var(--dur) var(--ease);
+  /* 막은 투명도 대신 바탕색만 짙어지고 옅어진다: 유리(시트)를 감싼 요소의 투명도를 바꾸면 흐림이 끊긴다 */
+  animation: scrim-in var(--dur-slow) var(--ease);
 }
 .sheet {
   width: min(560px, 94vw);
@@ -727,6 +725,16 @@ img {
 .scrim[hidden] {
   display: none;
 }
+@keyframes scrim-in {
+  from {
+    background-color: rgba(12, 16, 28, 0);
+  }
+}
+@keyframes scrim-out {
+  to {
+    background-color: rgba(12, 16, 28, 0);
+  }
+}
 @keyframes fade {
   from {
     opacity: 0;
@@ -735,7 +743,7 @@ img {
 @keyframes rise {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.985);
+    transform: translateY(10px);
   }
 }
 @keyframes fade-out {
@@ -746,13 +754,13 @@ img {
 @keyframes sink {
   to {
     opacity: 0;
-    transform: translateY(10px) scale(0.985);
+    transform: translateY(10px);
   }
 }
 @keyframes lift-out {
   to {
     opacity: 0;
-    transform: translateY(-6px) scale(0.97);
+    transform: translateY(-6px);
   }
 }
 /* 사라지는 복사본 (useExit): 누를 수 없고, 끝나면 지워진다 */
@@ -760,10 +768,10 @@ img {
   pointer-events: none;
 }
 .scrim.leaving {
-  animation: fade-out var(--dur) var(--ease) forwards;
+  animation: scrim-out var(--dur-slow) var(--ease) forwards;
 }
 .scrim.leaving .sheet {
-  animation: sink var(--dur) var(--ease) forwards;
+  animation: sink var(--dur-slow) var(--ease) forwards;
 }
 .popover.leaving,
 .menu.leaving {
@@ -1026,7 +1034,6 @@ textarea.field {
   place-items: center;
   background: color-mix(in srgb, var(--accent) 10%, rgba(10, 14, 28, 0.22));
   backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
   pointer-events: none;
   animation: fade var(--dur-fast) var(--ease);
 }
@@ -1186,7 +1193,6 @@ textarea.field {
   text-align: center;
 }
 .stage {
-  animation: fade var(--dur) var(--ease); /* 보기 방식을 바꿀 때 (쪽 넘기기는 움직이지 않는다) */
   flex: 1;
   min-height: 0;
   display: flex;
@@ -1217,6 +1223,11 @@ textarea.field {
   pointer-events: none;
   animation: fade var(--dur-fast) var(--ease);
 }
+/* 보기 방식을 바꿀 때 새 무대의 그림과 이름표가 각자 흐려지며 나타난다 (쪽 넘기기는 같은 요소의 src만 바뀌어
+   움직이지 않는다). 무대 자체의 투명도는 건드리지 않는다: 이름표가 유리(흐림)라서 */
+.stage :is(img, .corner-label, .slider-handle) {
+  animation: fade var(--dur) var(--ease);
+}
 .corner-label {
   position: absolute;
   right: 8px;
@@ -1228,7 +1239,6 @@ textarea.field {
   color: white;
   background: rgba(15, 18, 26, 0.55);
   backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   pointer-events: none;
 }
 .corner-label.left {
@@ -1690,7 +1700,7 @@ textarea.field.prose-field {
     gap: 4px;
   }
   .edit-tools .brush-size input {
-    width: 56px;
+    width: 72px;
   }
 }
 
@@ -2389,6 +2399,10 @@ textarea.field.insp-text {
   .edit-tools,
   .edit-bar {
     animation: fade var(--dur-fast) var(--ease);
+  }
+  /* 시트의 잔상은 바깥 막(.scrim)의 애니메이션이 끝날 때 지운다: 막도 시트와 같이 0.15초 */
+  .scrim.leaving {
+    animation: scrim-out var(--dur-fast) var(--ease) forwards;
   }
   .scrim.leaving .sheet,
   .popover.leaving,

@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import sys
 import threading
 import time
@@ -26,6 +27,11 @@ _NOTES = {
     "NSWindowDidChangeBackingPropertiesNotification": "backing",
     "NSWindowDidChangeOcclusionStateNotification": "occlusion",
 }
+
+
+def should_settle(kind: str, visible: bool, was_visible: bool) -> bool:
+    """이 알림 뒤에 다시 그릴 차례를 잡는가: 화면·배율이 바뀌었거나, 가려졌던 창이 다시 보이게 됐을 때."""
+    return kind in ("screen", "backing") or (kind == "occlusion" and visible and not was_visible)
 
 
 class Recorder:
@@ -101,11 +107,13 @@ def watch(window, log_path: Path) -> None:
 
     def on_note(note) -> None:
         kind = _NOTES.get(str(note.name()), str(note.name()))
-        rec.write(f"{kind} {describe()}")
         visible = bool(nswin.occlusionState() & AppKit.NSWindowOcclusionStateVisible)
-        if kind in ("screen", "backing") or (kind == "occlusion" and visible and not last_visible[0]):
+        if should_settle(kind, visible, last_visible[0]):
             settler.poke()
         last_visible[0] = visible
+        # 기록 폴더가 지워졌어도 AppKit 알림 블록 밖으로 예외를 내보내지 않는다
+        with contextlib.suppress(Exception):
+            rec.write(f"{kind} {describe()}")
 
     def setup() -> None:
         center = AppKit.NSNotificationCenter.defaultCenter()

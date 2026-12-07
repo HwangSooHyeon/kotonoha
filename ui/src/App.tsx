@@ -114,7 +114,7 @@ type View =
   | { kind: "work"; id: number }
   | { kind: "bible"; workId: number; target?: Lang }
   | { kind: "viewer"; jobId: number; workId: number; canvas?: number }
-  | { kind: "setup"; first: boolean };
+  | { kind: "setup"; first: boolean; from?: View }; // from: 설정을 연 화면 (닫으면 그리로. 첫 실행에는 없다)
 
 declare global {
   interface Window {
@@ -270,19 +270,15 @@ export default function App() {
   };
   const viewJob = (job: Job) => setView({ kind: "viewer", jobId: job.id, workId: job.work_id });
   // 설정은 어느 화면에서든 열 수 있다. 닫으면(뒤로·완료) 열기 직전 화면으로 돌아간다. 결과 보기는 보던 쪽으로.
-  const beforeSetup = useRef<View | null>(null);
   const lastCanvas = useRef<Record<number, number>>({});
   const resume = (v: View): View => (v.kind === "viewer" ? { ...v, canvas: lastCanvas.current[v.jobId] ?? v.canvas } : v);
   const back = (): View =>
-    view.kind === "setup" && beforeSetup.current
-      ? resume(beforeSetup.current)
+    view.kind === "setup" && view.from
+      ? resume(view.from)
       : view.kind === "viewer" || view.kind === "bible"
         ? { kind: "work", id: view.workId }
         : { kind: "library" };
-  const openSetup = () => {
-    if (view.kind !== "setup") beforeSetup.current = view;
-    setView({ kind: "setup", first: false });
-  };
+  const openSetup = () => setView({ kind: "setup", first: false, from: view.kind === "setup" ? view.from : view });
   // 파일 고르기 대화상자는 앱 창(pywebview)에 뜬다. 같은 엔진에 붙은 브라우저(개발용)에서는 경로 입력으로.
   const canPick = (status?.can_pick ?? false) && !!window.pywebview;
 
@@ -314,7 +310,7 @@ export default function App() {
             first={view.first}
             onDone={() => {
               setSetupDismissed(true);
-              setView(view.first || !beforeSetup.current ? { kind: "library" } : resume(beforeSetup.current));
+              setView(view.first || !view.from ? { kind: "library" } : resume(view.from));
             }}
           />
         )}
