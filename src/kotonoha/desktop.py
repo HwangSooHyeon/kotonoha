@@ -208,6 +208,16 @@ _READ_ENGINE_STATUS = """
 """
 
 
+def attach_watch(window, self_test: bool) -> None:
+    """회색 창 대비: 창이 보이면 화면 변화를 기록하고 조용해지면 다시 그리게 한다 (window_watch). 자체 시험에서는 뺀다."""
+    if self_test:
+        return
+    from .assets import data_dir
+    from .window_watch import watch
+
+    window.events.shown += lambda: watch(window, data_dir() / "logs" / "window.log")
+
+
 def probe_ui(window, timeout: float) -> dict:
     """창의 페이지가 다 뜬 뒤, 화면이 엔진 상태를 표시할 때까지 DOM을 읽는다."""
     import webview
@@ -342,6 +352,7 @@ def main(argv: list[str] | None = None) -> int:
         APP_NAME, f"{url}?token={token}&port={port}", width=1280, height=820, min_size=(960, 640)
     )
     drop_ready = attach_window(state, window)
+    attach_watch(window, self_test)
     if state.runner is not None:
         state.runner.start()
     if state.editor is not None:

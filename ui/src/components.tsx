@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import type { Job, JobStatus, Part } from "./api";
 import { statusLabel } from "./format";
 
@@ -97,6 +97,15 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M11.5 12.5c-2-.6-4.3.6-4.6 3-.2 1.6-1 2.5-2.4 3 3.8 1.4 7.5 0 8-3 .2-1-.2-2.2-1-3z" />
     </>
   ),
+  sparkle: <path d="M12 4l1.8 4.7 4.7 1.8-4.7 1.8L12 17l-1.8-4.7-4.7-1.8 4.7-1.8z" />,
+  shield: <path d="M12 3.5l7 2.5v5.5c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9V6z" />,
+  eraser: (
+    <>
+      <path d="M8.5 19.5h11" />
+      <path d="M4.6 14.6l8.5-8.5a2 2 0 0 1 2.8 0l2.5 2.5a2 2 0 0 1 0 2.8l-7.3 7.3a2.8 2.8 0 0 1-4 0l-2.5-2.5a1.1 1.1 0 0 1 0-1.6z" />
+      <path d="M9 10.2l5.3 5.3" />
+    </>
+  ),
   trash: (
     <>
       <path d="M5 7h14M10 7V5h4v2" />
@@ -130,8 +139,9 @@ const PATHS: Record<string, ReactNode> = {
   ),
   gear: (
     <>
+      {/* 톱니 8개 (반지름 7.3 ↔ 9.7) */}
+      <path d="M19.05 10.11L21.59 10.57L21.59 13.43L19.05 13.89L18.32 15.65L19.8 17.77L17.77 19.8L15.65 18.32L13.89 19.05L13.43 21.59L10.57 21.59L10.11 19.05L8.35 18.32L6.23 19.8L4.2 17.77L5.68 15.65L4.95 13.89L2.41 13.43L2.41 10.57L4.95 10.11L5.68 8.35L4.2 6.23L6.23 4.2L8.35 5.68L10.11 4.95L10.57 2.41L13.43 2.41L13.89 4.95L15.65 5.68L17.77 4.2L19.8 6.23L18.32 8.35z" />
       <circle cx="12" cy="12" r="3" />
-      <path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4L18 18M6 18l1.6-1.6M16.4 7.6L18 6" />
     </>
   ),
   export: (
@@ -189,7 +199,11 @@ export function Button({ children, icon, kind = "glass", size = "md", onClick, d
       aria-label={title}
     >
       {icon && <Icon name={icon} size={size === "sm" ? 15 : 17} />}
-      {children && <span>{children}</span>}
+      {children && (
+        <span className="btn-label">
+          <span>{children}</span>
+        </span>
+      )}
     </button>
   );
 }
@@ -222,22 +236,93 @@ export function Segmented<T extends string>({
   options: { value: T; label: string; icon?: keyof typeof PATHS }[];
   onChange: (v: T) => void;
 }) {
+  // 고른 표시(알약)는 따로 그려서 옆 칸으로 미끄러지게 한다. 고를 때만 움직이고, 칸 폭이 바뀔 때(창 크기)는 바로 따라간다.
+  const box = useRef<HTMLDivElement>(null);
+  const [pill, setPill] = useState<{ x: number; w: number; anim: boolean } | null>(null);
+  const shown = useRef<T | null>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const measure = (anim: boolean) => {
+      const on = el.querySelector<HTMLElement>("button.on");
+      setPill(on ? { x: on.offsetLeft, w: on.offsetWidth, anim } : null);
+    };
+    measure(shown.current !== null && shown.current !== value);
+    shown.current = value;
+    let first = true; // observe 직후 한 번 오는 알림은 건너뛴다 (방금 시작한 움직임을 끊지 않게)
+    const ro = new ResizeObserver(() => (first ? (first = false) : measure(false)));
+    el.querySelectorAll("button").forEach((b) => ro.observe(b));
+    return () => ro.disconnect();
+  }, [value, options.length]);
   return (
-    <div className="segmented" role="radiogroup">
+    <div className="segmented" role="radiogroup" ref={box}>
+      {pill && (
+        <span className={`seg-pill${pill.anim ? " anim" : ""}`} style={{ transform: `translateX(${pill.x}px)`, width: pill.w }} aria-hidden />
+      )}
       {options.map((o) => (
         <button
           key={o.value}
           type="button"
           role="radio"
           aria-checked={o.value === value}
-          className={o.value === value ? "on" : ""}
+          className={`${o.value === value ? "on" : ""}${o.icon ? " has-icon" : ""}`}
           onClick={() => onChange(o.value)}
           title={o.label}
+          aria-label={o.label}
         >
           {o.icon && <Icon name={o.icon} size={16} />}
-          <span>{o.label}</span>
+          {/* 좁아지면 폭이 0으로 접힌다 (styles.css .seg-label) */}
+          <span className="seg-label">
+            <span>{o.label}</span>
+          </span>
         </button>
       ))}
+    </div>
+  );
+}
+
+const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** 화면 바꾸기: 지원하는 웹뷰에서는 짧게 겹쳐 바뀐다 (View Transitions). 유리 패널도 사진으로 찍어 겹치므로 흐림이 깨지지 않는다. */
+export function withTransition(change: () => void) {
+  const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
+  if (!doc.startViewTransition || reducedMotion()) return change();
+  doc.startViewTransition(() => flushSync(change));
+}
+
+/** 사라질 때도 움직이게: 빠지는 순간 복사본을 그 자리에 남겨 .leaving 움직임을 돌린 뒤 지운다.
+ *  닫는 쪽(부모)이 무엇이든 상관없이 동작한다. 복사본은 누를 수 없다. */
+export function useExit<E extends HTMLElement>() {
+  const ref = useRef<E>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    return () => {
+      const parent = el?.parentNode;
+      if (!el || !parent) return;
+      const next = el.nextSibling;
+      const ghost = el.cloneNode(true) as HTMLElement;
+      // 정말 빠졌을 때만 남긴다 (개발 모드 StrictMode 는 빼지 않고 정리만 한 번 더 부른다)
+      queueMicrotask(() => {
+        if (el.isConnected || !parent.isConnected) return;
+        ghost.classList.add("leaving");
+        ghost.setAttribute("aria-hidden", "true");
+        ghost.inert = true;
+        parent.insertBefore(ghost, next?.parentNode === parent ? next : null);
+        const done = () => ghost.remove();
+        ghost.addEventListener("animationend", (e) => e.target === ghost && done());
+        setTimeout(done, 700);
+      });
+    };
+  }, []);
+  return ref;
+}
+
+/** useExit 를 쓰는 div (조건부로 그리는 팝오버·메뉴용) */
+export function ExitDiv({ className, children }: { className: string; children: ReactNode }) {
+  const ref = useExit<HTMLDivElement>();
+  return (
+    <div className={className} ref={ref}>
+      {children}
     </div>
   );
 }
@@ -263,9 +348,10 @@ export function Sheet({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose, hidden]);
+  const scrim = useExit<HTMLDivElement>();
   // body에 띄운다: 유리 패널(backdrop-filter) 안에서 열면 fixed 위치가 그 패널 기준이 되어 버린다
   return createPortal(
-    <div className="scrim" hidden={hidden} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="scrim" ref={scrim} hidden={hidden} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={`glass sheet${wide ? " sheet-wide" : ""}${size ? ` sheet-${size}` : ""}`} role="dialog" aria-modal>
         {children}
       </div>
