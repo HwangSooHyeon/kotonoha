@@ -843,6 +843,19 @@ img {
   display: grid;
   place-items: center;
 }
+/* 빈 서재: 위에 알림 띠가 있으면 그만큼 빼고 남은 높이만 채운다 (height 100%면 띠만큼 넘쳐 스크롤이 생겼다, QA 12-09) */
+.content:has(> .empty) {
+  display: flex;
+  flex-direction: column;
+}
+.content:has(> .empty) > .banner {
+  width: 100%; /* 세로 flex에서는 margin auto가 폭을 줄인다: 평소처럼 max-width까지 */
+}
+.content > .empty {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
 .drop-hint {
   width: min(560px, 92%);
   padding: 44px 40px 36px;
@@ -2454,6 +2467,9 @@ textarea.field.insp-text {
 .setup-foot {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+  text-align: right;
 }
 .setup-col .check-line {
   display: flex;
@@ -2486,6 +2502,17 @@ textarea.field.insp-text {
 .preset-card.on {
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+.lang-tag.ok-tag {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+}
+.preset-card:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.preset-card:disabled:hover {
+  border-color: var(--line);
 }
 .combo-picker {
   display: flex;

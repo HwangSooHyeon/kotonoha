@@ -142,11 +142,11 @@ def test_settings_api_key_and_provider_switch(data_dir):
     assert checked == ["sk-ant-api03-abcdefghijklmnop"] and conn.ready()
     d = conn.to_dict()
     assert d["api_key"] == {"saved": True, "hint": "sk-ant-…mnop"} and "abcdefgh" not in json.dumps(d)
-    assert isinstance(conn.switch.current(), ClaudeAPI)
+    assert isinstance(conn.switch.current().claude, ClaudeAPI)
     conn.update(connection="claude_code")
     from kotonoha.ai.claude_cli import ClaudeCodeCLI
 
-    assert isinstance(conn.switch.current(), ClaudeCodeCLI)
+    assert isinstance(conn.switch.current().claude, ClaudeCodeCLI)
     conn.delete_key()
     assert keys.key is None
 

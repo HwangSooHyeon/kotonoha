@@ -240,11 +240,13 @@ export function SearchField({
   onChange,
   placeholder,
   clearTitle,
+  disabled,
 }: {
   value: string;
   onChange: (v: string) => void;
   placeholder: string;
   clearTitle: string;
+  disabled?: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -264,6 +266,7 @@ export function SearchField({
       <input
         ref={input}
         type="search"
+        disabled={disabled}
         value={value}
         placeholder={placeholder}
         aria-label={placeholder}

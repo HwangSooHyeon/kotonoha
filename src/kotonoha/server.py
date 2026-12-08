@@ -105,6 +105,7 @@ class AppState:
     compare: object | None = None  # compare.CompareService: 모델 조합 비교
     updater: object | None = None  # updates.Updater: 새 버전 확인과 업데이트
     quit: Callable[[], None] | None = None  # 앱 창을 닫는다 (업데이트 설치 파일을 연 뒤)
+    focus: Callable[[], None] | None = None  # 앱 창을 앞으로 (브라우저 로그인이 끝났을 때)
     save_as: Callable[[str], str | None] | None = None  # 저장 대화상자 (기본 파일 이름 → 고른 경로, 취소면 None)
     picked: set[str] = field(default_factory=set)  # 대화상자에서 고른 설정집 파일 (그 경로만 읽는다)
 
@@ -273,14 +274,25 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
     def status() -> dict:
         missing = assets.missing(assets.BASE)  # 언어별 묶음은 그 언어의 작업이 받는다
         conn = st.conn
+        if conn is not None and not conn.settings.setup_done and (
+                (not missing and conn.ready() and conn.settings.notice_seen) or lib.works(kept=True)):
+            # 시작하기를 다 마쳤다. 이 버전 전부터 쓰던 사람(서재에 작품이 있다)은 다시 가두지 않는다
+            conn.update(setup_done=True)
         claude = conn.claude() if conn is not None else {}
         return {
             "assets_missing": [a.name for a in missing],
             "claude": find_claude() is not None,
             "ready": conn.ready() if conn is not None else find_claude() is not None,
             "connection": conn.settings.connection if conn is not None else "claude_code",
-            "login_expiring": bool(claude.get("expiring")) and conn.settings.connection == "claude_code",
+            "uses": conn.uses() if conn is not None else ["claude"],  # 기본 조합이 쓰는 회사
+            "need": conn.need() if conn is not None else [],  # 그 가운데 연결되지 않은 회사
+            # 어느 회사든 연결돼 있다 (아무것도 없으면 서재 알림이 회사 이름 대신 「AI」를 말한다)
+            "ai_ready": (conn.claude_ready() or conn.openai_ready()) if conn is not None else find_claude() is not None,
+            # Claude Code 로그인이 곧 끝난다: Kotonoha가 Claude를 쓸 때만 알린다 (끊었거나 기본 조합이 GPT면 알리지 않는다)
+            "login_expiring": bool(claude.get("expiring")) and conn.settings.connection == "claude_code"
+            and not conn.settings.claude_off and "claude" in conn.uses(),
             "notice_seen": conn.settings.notice_seen if conn is not None else True,
+            "setup_done": conn.settings.setup_done if conn is not None else True,
             "ui_lang": conn.settings.ui_lang if conn is not None else "",
             "reduce_transparency": conn.settings.reduce_transparency if conn is not None else False,
             "backdrop": {"mode": conn.settings.backdrop if conn is not None else "cover",
@@ -442,6 +454,56 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         _conn().delete_key()
         st.hub.publish("connect", {"what": "api_key"})
         return _conn().to_dict()
+
+    # ---------- GPT (ChatGPT 요금제 또는 OpenAI API 키) ----------
+    @app.put("/api/connect/openai-key", dependencies=auth)
+    def connect_openai_key(key: Annotated[str, Body(embed=True)]) -> dict:
+        from .ai.provider import AuthRequired, BadOutput, LimitReached, Transient
+
+        conn = _conn()
+        try:
+            conn.save_openai_key(key)
+        except (ValueError, AuthRequired, BadOutput, LimitReached) as e:
+            raise HTTPException(400, str(e)) from e
+        except Transient as e:
+            raise HTTPException(502, str(e)) from e
+        st.hub.publish("connect", {"what": "openai"})
+        st.poke()
+        return conn.to_dict()
+
+    @app.delete("/api/connect/openai-key", dependencies=auth)
+    def connect_openai_key_delete() -> dict:
+        _conn().delete_openai_key()
+        st.hub.publish("connect", {"what": "openai"})
+        return _conn().to_dict()
+
+    @app.post("/api/connect/chatgpt", dependencies=auth)
+    def connect_chatgpt() -> dict:
+        """브라우저로 ChatGPT 로그인 (루프백 콜백). 끝나면 "chatgpt" 이벤트가 온다."""
+        _conn().chatgpt_login.start()
+        return _conn().to_dict()
+
+    @app.delete("/api/connect/chatgpt/login", dependencies=auth)
+    def connect_chatgpt_cancel() -> dict:
+        _conn().chatgpt_login.cancel()
+        return _conn().to_dict()
+
+    @app.delete("/api/connect/chatgpt", dependencies=auth)
+    def connect_chatgpt_disconnect() -> dict:
+        _conn().chatgpt_disconnect()
+        st.hub.publish("connect", {"what": "openai"})
+        return _conn().to_dict()
+
+    @app.get("/api/connect/openai/models", dependencies=auth)
+    def connect_openai_models() -> dict:
+        from .ai.provider import AuthRequired, BadOutput, LimitReached, Transient
+
+        try:
+            return {"models": _conn().openai_models()}
+        except (AuthRequired, BadOutput, LimitReached) as e:
+            raise HTTPException(400, str(e)) from e
+        except Transient as e:
+            raise HTTPException(502, str(e)) from e
 
     # ---------- 조합 비교 (M7) ----------
     def _compare():
