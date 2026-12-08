@@ -168,6 +168,7 @@ def test_v1_library_is_upgraded_in_place(tmp_path):
     job = lib.job(1)
     assert job.pilot == "" and job.spec.pilot == 0 and job.status == DONE
     assert not job.hidden  # 스키마 7: 작업 목록에서 지운 표시
+    assert lib.work_names(1) == {}  # 스키마 8: 다른 언어 제목·지은이
     assert lib.scenes(1) == [] and lib.latest_bible(1, "ko") is None
     # 스키마 3 (M5): 그린 영역·붓·사람이 고친 것. 이미 그린 페이지는 그린 적 있음(version 1)
     (r,) = lib.regions(1)
@@ -361,3 +362,25 @@ def test_the_app_sweeps_old_pieces_in_the_background_at_start():
     desktop = (Path(__file__).resolve().parents[1] / "src" / "kotonoha" / "desktop.py").read_text(encoding="utf-8")
     assert "threading.Thread(target=_sweep, args=(lib,)" in desktop and "lib.sweep_files()" in desktop
     assert re.search(r"    if not self_test:\n(?:        [^\n]*\n)*?        threading\.Thread\(target=_sweep", desktop)
+
+
+def test_work_names_merge_per_language_and_blanks_keep_what_was_there(tmp_path):
+    """작품 분석이 정한 다른 언어 제목·지은이 (서재 검색용). 다음 권의 분석이 모른다고 해도 지우지 않는다."""
+    lib = Library(tmp_path / "lib")
+    w = lib.create_work("ブラックジャックによろしく", "佐藤秀峰")
+    lib.set_work_names(w, {"ko": {"title": " 블랙잭에게 안부를 ", "author": "사토 슈호"}, "en": {"title": "", "author": ""}})
+    assert lib.work_names(w) == {"ko": {"title": "블랙잭에게 안부를", "author": "사토 슈호"}}
+    lib.set_work_names(w, {"ko": {"title": "", "author": "사토 슈호2"}, "en": {"title": "Give My Regards to Black Jack"}})
+    assert lib.work_names(w) == {"ko": {"title": "블랙잭에게 안부를", "author": "사토 슈호2"},
+                                 "en": {"title": "Give My Regards to Black Jack"}}
+    lib.set_work_names(w + 99, {"ko": {"title": "x"}})  # 없는 작품: 아무 일 없음
+    lib.close()
+
+
+def test_work_names_stay_with_a_kept_bible_and_go_with_the_work(lib, tmp_path):
+    a = job_for(lib, tmp_path, "a", work="A")
+    lib.save_bible(a.id, {"summary": "s"})
+    lib.set_work_names(a.work_id, {"ko": {"title": "에이"}})
+    assert lib.delete_work(a.work_id) is True  # 설정집을 남기면 이름도 남는다 (다시 가져오면 이어진다)
+    assert lib.work_names(a.work_id) == {"ko": {"title": "에이"}}
+    assert lib.delete_work(a.work_id, keep_bible=False) is False and lib.work_names(a.work_id) == {}

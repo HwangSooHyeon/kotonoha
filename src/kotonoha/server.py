@@ -249,8 +249,11 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         cover = None
         if bundles and (cs := lib.canvases(bundles[0].id)):
             cover = cs[0].id
-        out = {"id": w.id, "title": w.title, "author": w.author, "cover": cover, "bundle_count": len(bundles),
-               "has_bible": lib.has_bible(w.id)}
+        # 다른 언어 제목·지은이 (작품 분석이 정함): 서재 검색이 원문 제목을 못 읽는 사람의 검색어도 찾게
+        names = list(dict.fromkeys(s for v in lib.work_names(w.id).values() for s in (v.get("title"), v.get("author"))
+                                   if s and s not in (w.title, w.author)))
+        out = {"id": w.id, "title": w.title, "author": w.author, "names": names, "cover": cover,
+               "bundle_count": len(bundles), "has_bible": lib.has_bible(w.id)}
         if with_bundles:
             items = []
             for b in bundles:

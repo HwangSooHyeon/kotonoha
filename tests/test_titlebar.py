@@ -241,7 +241,7 @@ def test_search_lives_in_the_band_and_filters_the_library():
     # ⌘F(macOS) / Ctrl+F 로 들어가고, Esc로 지운다
     assert 'e.key.toLowerCase() === "f"' in COMPONENTS and 'e.key === "Escape"' in COMPONENTS
     lib = (ROOT / "ui" / "src" / "Library.tsx").read_text(encoding="utf-8")
-    assert 'normalize("NFKC").toLowerCase()' in lib and "works.filter((w) => matches(w, query))" in lib
+    assert 'import { matches } from "./searchNav";' in lib and "works.filter((w) => matches(w, query))" in lib
     assert "{!searching && <AddCard" in lib  # 검색 중에는 가져오기 칸을 숨긴다
 
 
@@ -386,3 +386,28 @@ def test_the_screen_under_the_search_stays_alive_and_comes_back_as_it_was():
 
 def test_the_settings_button_closes_settings_when_pressed_again():
     assert 'onClick={() => (shown.kind === "setup" ? setView(back()) : openSetup())}' in APP
+
+
+def test_search_finds_an_original_title_by_its_names_in_other_languages(tmp_path):
+    """원문 제목(ブラックジャックによろしく)을 번역 언어·영어 이름으로도 찾는다 (searchNav.ts matches)."""
+    import json
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node 없음")
+    script = tmp_path / "match.mts"
+    src = (ROOT / "ui" / "src" / "searchNav.ts").as_uri()
+    script.write_text(f'''import {{ matches }} from "{src}";
+const w = {{ title: "ブラックジャックによろしく", author: "佐藤秀峰",
+  names: ["블랙잭에게 안부를", "사토 슈호", "Give My Regards to Black Jack", "Shuho Sato"] }};
+const bare = {{ title: w.title, author: w.author }};
+const qs = ["블랙잭", "블랙 잭", "black jack", "BLACKJACK", "regards", "사토", "shuho", "ブラ", "ﾌﾞﾗ", "佐藤", "", " - ", "슈퍼맨"];
+console.log(JSON.stringify({{ w: qs.map((q) => matches(w, q)), bare: qs.map((q) => matches(bare, q)) }}));''', encoding="utf-8")
+    out = subprocess.run([node, "--experimental-strip-types", "--no-warnings", str(script)],
+                         capture_output=True, text=True, timeout=30, check=True)
+    got = json.loads(out.stdout)
+    assert got["w"] == [True] * 12 + [False]
+    # 다른 언어 이름이 없으면 원문(반각 가나도 NFKC로)과 빈 검색어만 맞는다
+    assert got["bare"] == [False] * 7 + [True, True, True, True, True, False]

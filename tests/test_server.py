@@ -75,8 +75,12 @@ def test_import_then_translate_then_browse_results(api, tmp_path):
     assert w["title"] == "내 작품" and w["bundles"][0]["job"]["status"] == QUEUED and w["cover"]
 
     # 작업 실행기 대신 여기서 끝까지 돌린다
-    Runner(lib, FakeProvider(BIBLE, PAGE1, PAGE3), vision=lambda _: FakeVision(dets), fonts=FontBook.for_target,
-           inpaint=no_inpaint).run()
+    names = {"title_target": "내 작품의 한국어 제목", "author_target": "My Work", "title_english": "My Work",
+             "author_english": "내 작품"}  # 겹치는 이름은 한 번만, 원문 제목과 같은 것은 빼고
+    Runner(lib, FakeProvider(BIBLE | {"work_names": names}, PAGE1, PAGE3), vision=lambda _: FakeVision(dets),
+           fonts=FontBook.for_target, inpaint=no_inpaint).run()
+    (w,) = client.get("/api/works", headers=H).json()
+    assert w["names"] == ["내 작품의 한국어 제목", "My Work"]  # 서재 검색이 이것도 본다
     j = client.get(f"/api/jobs/{job_id}", headers=H).json()
     assert j["status"] == DONE and j["fraction"] == 1.0 and j["stage"] == "done" and j["output_exists"]
 
