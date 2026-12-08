@@ -283,7 +283,7 @@ export function ImportSheet({ paths, onClose, onDone }: { paths: string[]; onClo
   });
   const [plan, setPlan] = useState<ImportPlan | null>(null);
   const { data: conn } = useConnect();
-  const presets = usablePresets(conn); // 연결된 회사의 프리셋
+  const presets = usablePresets(conn); // 연결된 회사의 프리셋 (없으면 Claude 것: 작업은 연결을 기다린다)
   const [choice, setChoice] = useState<Choice | null>(null); // null: 설정의 기본 조합
   const current: Choice = choice ?? { preset: conn?.custom ? "" : (conn?.preset ?? "balanced"), custom: conn?.custom ?? null };
   const [comparing, setComparing] = useState(false);

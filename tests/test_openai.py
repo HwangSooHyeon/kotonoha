@@ -147,6 +147,37 @@ def test_http_errors_map_to_app_errors(status, body, err):
         p.complete("S", [], SCHEMA, "gpt-6.2-sol", "low")
 
 
+@pytest.mark.parametrize(("code", "err", "words"), [
+    # 검증 리뷰 12-09: 상태 코드 없이(스트림 안의 오류) 코드만으로도 같은 종류가 된다
+    ("subscription_sharing_usage_limit_exceeded", LimitReached, "이 앱에 정한 사용 한도"),
+    ("insufficient_quota", LimitReached, "크레딧"),
+    ("subscription_sharing_user_not_eligible", AuthRequired, "워크스페이스 정책"),
+    ("subscription_sharing_invalid_user", AuthRequired, "다시 해 주세요"),
+    ("server_is_overloaded", Transient, "일시적"),
+])
+def test_error_codes_inside_the_stream_map_without_a_status(code, err, words):
+    lines = [f'data: {json.dumps({"type": "response.failed", "response": {"error": {"code": code, "message": "m"}}})}']
+    with pytest.raises(err) as e:
+        O.read_stream(lines)
+    assert words in str(e.value)
+
+
+@pytest.mark.parametrize(("status", "err"), [(408, Transient), (409, Transient), (500, Transient), (404, BadOutput)])
+def test_timeouts_and_conflicts_are_temporary(status, err):
+    p = O.OpenAIResponses(lambda: "T", client=client(lambda req: httpx.Response(status, json={"detail": "x"})))
+    with pytest.raises(err):
+        p.complete("S", [], SCHEMA, "gpt-6.2-sol", "low")
+
+
+def test_plan_usage_limit_keeps_retry_after_when_it_comes():
+    resp = httpx.Response(429, json={"error": {"code": "subscription_sharing_usage_limit_exceeded"}},
+                          headers={"retry-after": "60"})
+    p = O.OpenAIResponses(lambda: "T", client=client(lambda req: resp))
+    with pytest.raises(LimitReached) as e:
+        p.complete("S", [], SCHEMA, "gpt-6.2-sol", "low")
+    assert e.value.reset_at and 50 < e.value.reset_at - time.time() <= 61
+
+
 def test_retry_after_becomes_the_reset_time():
     resp = httpx.Response(429, json={"error": {"code": "rate_limit_exceeded"}}, headers={"retry-after": "30"})
     p = O.OpenAIResponses(lambda: "T", client=client(lambda req: resp))
@@ -227,10 +258,16 @@ def test_id_token_checks_signature_issuer_audience_expiry_and_nonce(rsa_key):
 # ---------- 보관 ----------
 def test_refresh_token_is_kept_in_the_keyring_in_chunks(tmp_path, memory_keyring):
     store = G.ChatGPTStore(tmp_path / "chatgpt.json")
-    long = "r" * (G.CHUNK * 2 + 5)
+    long = "r" * 3000  # 상수와 따로 정한 길이 (검증 리뷰 12-09: 상수를 키우면 함께 커지던 검사)
     store.save_refresh_token(long)
     assert store.refresh_token() == long
-    assert all(len(v) <= G.CHUNK for (s, u), v in memory_keyring.items.items() if u.endswith(("#0", "#1", "#2")))
+    parts = [v for (s, u), v in memory_keyring.items.items() if not u.endswith("#n")]
+    # Windows 자격 증명 한 칸은 2560바이트(UTF-16, 글자당 2바이트): 조각마다 1280자 아래
+    assert len(parts) >= 3 and all(len(v) <= 1280 for v in parts)
+    one = next(k for k in memory_keyring.items if k[1].endswith("#1"))
+    kept = memory_keyring.items.pop(one)
+    assert store.refresh_token() is None  # 조각 하나가 없으면 토큰 일부가 아니라 없음
+    memory_keyring.items[one] = kept
     store.save_refresh_token("short")  # 짧아지면 남은 조각을 지운다
     assert store.refresh_token() == "short"
     assert not any(u.endswith(("#1", "#2")) for _, u in memory_keyring.items)
@@ -321,9 +358,40 @@ def test_disconnect_revokes_and_forgets_tokens_but_keeps_the_registration(tmp_pa
         seen.append(dict(urllib.parse.parse_qsl(req.content.decode())))
         return httpx.Response(200)
 
-    G.ChatGPTAuth(store, http=client(handler)).disconnect()
+    assert G.ChatGPTAuth(store, http=client(handler)).disconnect() is True
     assert {"token": "R1", "token_type_hint": "refresh_token", "client_id": "oaiapp_1"} in seen
     assert store.refresh_token() is None and store.info()["client_id"] == "oaiapp_1" and store.info()["account"] == ""
+    assert store.info()["revoke_unconfirmed"] is False
+
+
+@pytest.mark.parametrize(("answers", "revoked", "posts"), [
+    ([503, 200], True, 2),  # 5xx는 조금 쉬었다 다시 묻는다 (profiles-and-sessions)
+    ([httpx.ConnectError, 200], True, 2),
+    ([503, 503, 503], False, 3),  # 끝내 확인받지 못하면 화면이 알린다
+    ([400], False, 1),  # 4xx는 다시 물어도 같다
+])
+def test_disconnect_retries_revocation_and_says_when_it_was_not_confirmed(tmp_path, answers, revoked, posts):
+    # 주장 리뷰 12-09: 폐기 요청 결과를 보지 않고 「폐기한다」고 했다
+    store = G.ChatGPTStore(tmp_path / "c.json")
+    store.save_info(client_id="oaiapp_1", account="a@example.com")
+    store.save_refresh_token("R1")
+    left, sent, naps = list(answers), [], []
+
+    def handler(req: httpx.Request):
+        if req.url.path.endswith("openid-configuration"):
+            return httpx.Response(200, json={"revocation_endpoint": "https://auth.openai.com/oauth/revoke"})
+        sent.append(1)
+        a = left.pop(0)
+        if isinstance(a, type):
+            raise a("down", request=req)
+        return httpx.Response(a)
+
+    auth = G.ChatGPTAuth(store, http=client(handler), sleep=naps.append)
+    assert auth.disconnect() is revoked and len(sent) == posts and len(naps) == posts - 1
+    assert store.refresh_token() is None and store.info()["revoke_unconfirmed"] is (not revoked)
+    if not revoked:  # 다음 로그인이 지운다
+        auth.accept({"access_token": "A", "refresh_token": "R2", "expires_in": 3600})
+        assert store.info()["revoke_unconfirmed"] is False
 
 
 # ---------- 로그인 ----------
@@ -434,10 +502,138 @@ def test_sign_in_failures_explain_what_to_do(tmp_path, rsa_key, kw, words):
     assert store.refresh_token() is None
 
 
-def test_callback_with_a_wrong_state_is_rejected(tmp_path, rsa_key):
-    fake = FakeOpenAI(*rsa_key, callback_extra={"state": "forged"})
-    login, _, got = run_login(tmp_path, fake)
-    assert login.state == "failed" and not got
+def idle_login(tmp_path, handler=None, store=None):
+    """브라우저를 열지 않는 로그인 (콜백은 테스트가 직접 부른다)."""
+    got, opened = [], []
+    login = G.ChatGPTLogin(store or G.ChatGPTStore(tmp_path / "c.json"), got.append,
+                           http=client(handler or (lambda r: httpx.Response(500))), open_url=opened.append)
+    return login, got, opened
+
+
+def callback_url(opened: list[str]) -> tuple[str, dict]:
+    q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(opened[-1]).query))
+    return q["redirect_uri"], q
+
+
+def port_open(url: str) -> bool:
+    import socket
+
+    p = urllib.parse.urlparse(url)
+    with socket.socket() as s:
+        s.settimeout(1)
+        return s.connect_ex((p.hostname, p.port)) == 0
+
+
+def test_callback_with_a_wrong_state_is_turned_away_and_the_real_one_still_works(tmp_path, rsa_key):
+    # 보안 리뷰 12-09: 상태(state)가 다른 요청 하나로 로그인이 끝나면 안 된다 (다른 프로그램·지난 로그인 탭)
+    fake = FakeOpenAI(*rsa_key)
+    login, got, opened = idle_login(tmp_path, fake.handler)
+    login.start()
+    redirect, q = callback_url(opened)
+    fake.authorize = q
+    assert httpx.get(redirect.replace("/auth/callback", "/favicon.ico"), timeout=5).status_code == 404
+    r = httpx.get(redirect, params={"code": "X", "state": "forged", "client_id": "oaiapp_9"}, timeout=5)
+    assert r.status_code == 400 and "지난 로그인" in r.text and "다시 로그인" not in r.text
+    assert login.state == "waiting" and not got
+    page = httpx.get(redirect, params={"code": "CODE", "state": q["state"], "client_id": "oaiapp_1",
+                                       "scope": G.SCOPE}, timeout=30).text
+    assert login.state == "done" and got and "ChatGPT를 연결했어요" in page
+    deadline = time.time() + 5
+    while port_open(redirect) and time.time() < deadline:
+        time.sleep(0.05)
+    assert not port_open(redirect)  # 끝나면 포트를 놓는다
+
+
+def test_cancel_then_start_again_leaves_the_new_attempt_alone(tmp_path, monkeypatch):
+    # 정확성 리뷰 12-09: 취소한 시도가 다음 시도를 「시간이 지났어요」로 바꾸거나 그 서버를 놓치면 안 된다
+    login, _, opened = idle_login(tmp_path)
+    login.start()
+    first, _ = callback_url(opened)
+    login.start()
+    assert len(opened) == 1  # 기다리는 중에 다시 누르면 같은 시도
+    login.cancel()
+    assert login.state == "cancelled" and not port_open(first)
+    deadline = time.time() + 2  # 취소한 시도는 시간 제한(10분)까지 기다리지 않고 바로 끝난다
+    while any(t.name == "kotonoha-chatgpt-login" for t in threading.enumerate()) and time.time() < deadline:
+        time.sleep(0.05)
+    assert not any(t.name == "kotonoha-chatgpt-login" for t in threading.enumerate())
+    monkeypatch.setattr(G, "LOGIN_TIMEOUT", 0.5)
+    login.start()
+    login.cancel()
+    monkeypatch.setattr(G, "LOGIN_TIMEOUT", 30)
+    login.start()
+    second, _ = callback_url(opened)
+    time.sleep(1)  # 첫 시도의 시간 제한이 지나도
+    assert login.state == "waiting" and port_open(second)
+    login.cancel()
+    assert login.state == "cancelled" and not port_open(second)
+
+
+def test_sign_in_times_out_with_a_reason(tmp_path, monkeypatch):
+    login, _, opened = idle_login(tmp_path)
+    monkeypatch.setattr(G, "LOGIN_TIMEOUT", 0.3)
+    login.start()
+    redirect, _ = callback_url(opened)
+    deadline = time.time() + 5
+    while (login.state == "waiting" or port_open(redirect)) and time.time() < deadline:
+        time.sleep(0.05)
+    assert login.state == "failed" and "시간이 지났어요" in login.error and not port_open(redirect)
+
+
+def test_cancel_during_the_code_exchange_does_not_connect_and_does_not_hang(tmp_path, rsa_key):
+    # 정확성 리뷰 12-09: 승인 직후(코드 교환 중) 취소·연결 끊기는 바로 돌아오고, 연결을 마치지 않는다
+    fake = FakeOpenAI(*rsa_key)
+    exchanging = threading.Event()
+
+    def slow(req):
+        if req.url.path.endswith("/token"):
+            exchanging.set()
+            time.sleep(1.5)
+        return fake.handler(req)
+
+    login, got, opened = idle_login(tmp_path, slow)
+    login.start()
+    redirect, q = callback_url(opened)
+    fake.authorize = q
+    page: list[str] = []
+    tab = threading.Thread(target=lambda: page.append(httpx.get(redirect, params={
+        "code": "CODE", "state": q["state"], "client_id": "oaiapp_1", "scope": G.SCOPE}, timeout=30).text), daemon=True)
+    tab.start()
+    assert exchanging.wait(5)
+    t = time.monotonic()
+    login.cancel()
+    assert time.monotonic() - t < 1 and login.state == "cancelled"
+    tab.join(10)
+    assert login.state == "cancelled" and not got and login.store.refresh_token() is None
+    assert page and "취소" in page[0]
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_a_cancelled_attempt_that_fails_late_changes_nothing(tmp_path, rsa_key, restart):
+    # 취소한 시도의 코드 교환이 늦게 실패해도 「취소함」은 그대로, 그 사이 새로 시작한 로그인도 그대로 기다린다
+    fake = FakeOpenAI(*rsa_key, exchange_error="server_error")
+    exchanging, release = threading.Event(), threading.Event()
+
+    def slow(req):
+        if req.url.path.endswith("/token"):
+            exchanging.set()
+            release.wait(5)
+        return fake.handler(req)
+
+    login, _, opened = idle_login(tmp_path, slow)
+    login.start()
+    redirect, q = callback_url(opened)
+    fake.authorize = q
+    threading.Thread(target=lambda: httpx.get(redirect, params={"code": "CODE", "state": q["state"], "client_id": "oaiapp_1",
+                                                                 "scope": G.SCOPE}, timeout=30), daemon=True).start()
+    assert exchanging.wait(5)
+    login.cancel()
+    if restart:
+        login.start()  # 새 시도
+    release.set()
+    time.sleep(0.5)
+    assert (login.state, login.error) == ("waiting" if restart else "cancelled", "")
+    login.cancel()
 
 
 # ---------- 연결 상태 ----------

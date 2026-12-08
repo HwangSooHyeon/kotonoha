@@ -64,7 +64,7 @@
 - AI 제공자는 Claude, GPT, Grok, Gemini다([ADR-0008](./adr/0008-multiple-providers-subscription-cli-or-api-key.md)).
   - **Claude**: 사용자의 Claude Code 구독 로그인을 쓴다([ADR-0001](./adr/0001-claude-via-end-user-claude-code-login.md), [ADR-0002](./adr/0002-standalone-app-drives-claude-code.md)). API 키도 쓸 수 있다.
   - **GPT**: OpenAI 공식 Sign in with ChatGPT로 연결하거나 API 키를 쓴다.
-    - Sign in with ChatGPT는 ChatGPT 유료 플랜이 필요하다. 무료 플랜은 OpenAI 동의 화면에서 막힌다.
+    - Sign in with ChatGPT는 ChatGPT 유료 플랜이 필요하다. 무료 플랜은 OpenAI 동의 화면에서 막힌다(2026-12-08 실제로 확인).
     - 쓸 수 있는 GPT 모델은 계정마다 달라서, 연결한 계정에서 목록을 받는다.
   - **Grok**: 사용자의 Grok CLI를 호출하거나 API 키를 쓴다.
   - **Gemini**: API 키만 쓴다.

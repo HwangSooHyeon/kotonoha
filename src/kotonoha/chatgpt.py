@@ -24,6 +24,7 @@ import http.server
 import json
 import os
 import secrets
+import socket
 import threading
 import time
 import urllib.parse
@@ -32,6 +33,7 @@ import webbrowser
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 
@@ -174,6 +176,19 @@ def verify_id_token(id_token: str, client_id: str, nonce: str, jwks: dict, now: 
 
 
 # ---------- 로그인 ----------
+class _CallbackServer(http.server.ThreadingHTTPServer):
+    """콜백 서버. 다른 프로그램(예: 같은 1455를 쓰는 다른 로그인)과 포트를 나눠 쓰지 않는다:
+    Windows에서는 SO_REUSEADDR이 같은 포트를 겹쳐 잡게 하므로 끄고 독점으로 잡는다 (잡지 못하면 다른 포트로)."""
+
+    allow_reuse_address = False
+    daemon_threads = True  # 닫을 때 브라우저 탭을 기다리던 처리를 기다리지 않는다 (요청마다 따로 돌아 서로 막지도 않는다)
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):  # Windows
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 class ChatGPTLogin:
     """브라우저 로그인 한 번. 상태: idle | waiting(사용자가 브라우저에서 로그인) | done | failed | cancelled.
     끝나면 auth.accept(토큰 응답)으로 넘긴다."""
@@ -184,8 +199,10 @@ class ChatGPTLogin:
         self.http = http or httpx.Client(timeout=30)
         self.open_url = open_url
         self.state, self.error, self.url = "idle", "", ""
-        self._srv: http.server.HTTPServer | None = None
-        self._lock = threading.Lock()
+        # 지금 시도 (srv, wake, cancelled). 취소·다시 시작한 옛 시도는 상태를 바꾸지 못한다
+        self._attempt: SimpleNamespace | None = None
+        self._lock = threading.Lock()  # 시작
+        self._commit = threading.Lock()  # 취소 ↔ 연결 완료 (둘 중 하나만)
 
     def to_dict(self) -> dict:
         return {"state": self.state, "error": self.error, "url": self.url if self.state == "waiting" else ""}
@@ -195,11 +212,16 @@ class ChatGPTLogin:
         self.on_change()
 
     def cancel(self) -> None:
-        if self._srv is not None:
-            with suppress(Exception):
-                self._srv.shutdown()
-        if self.state == "waiting":
-            self._set("cancelled")
+        """지금 시도를 멈춘다. 코드 교환 중이어도 연결을 마치지 않는다 (기다리지 않고 바로 돌아온다)."""
+        with self._commit:
+            a = self._attempt
+            if a is None:
+                return
+            a.cancelled.set()
+            a.wake.set()
+            if self.state == "waiting":
+                self._set("cancelled")
+        _close(a.srv)
 
     def start(self) -> None:
         with self._lock:
@@ -211,6 +233,8 @@ class ChatGPTLogin:
             arrived, settled = threading.Event(), threading.Event()
             outcome: dict = {}
             login = self
+            a = SimpleNamespace(srv=None, wake=threading.Event(), cancelled=threading.Event())
+            mine = lambda: self._attempt is a and not a.cancelled.is_set()
 
             class Callback(http.server.BaseHTTPRequestHandler):
                 def do_GET(self):
@@ -219,13 +243,24 @@ class ChatGPTLogin:
                         self.send_response(404)
                         self.end_headers()
                         return
+                    q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+                    if not secrets.compare_digest(q.get("state", ""), state):
+                        # 이 시도의 응답이 아니다 (옛 로그인 탭·다른 프로그램): 받지 않고 진짜 응답을 계속 기다린다
+                        self._page(400, callback_page(False, error=tr(
+                            "이 탭은 지난 로그인 시도예요. 가장 최근에 열린 탭에서 로그인해 주세요.",
+                            "This tab is from an earlier sign-in attempt. Sign in from the most recently opened tab.",
+                            "このタブは前のログインです。最後に開いたタブでログインしてください。"), icon=app_icon(), note=""))
+                        return
                     if not arrived.is_set():
-                        got.update({k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()})
+                        got.update(q)
                         arrived.set()
+                        a.wake.set()
                     settled.wait(60)  # 코드 교환이 끝나야 성공인지 안다
-                    page = callback_page(outcome.get("ok", False), login.store.info().get("account", ""), outcome.get("error", ""),
-                                         app_icon())
-                    self.send_response(200)
+                    self._page(200, callback_page(outcome.get("ok", False), login.store.info().get("account", ""),
+                                                  outcome.get("error", ""), app_icon()))
+
+                def _page(self, code: int, page: str):
+                    self.send_response(code)
                     self.send_header("Content-Type", "text/html; charset=utf-8")
                     self.send_header("Cache-Control", "no-store")
                     self.end_headers()
@@ -235,10 +270,11 @@ class ChatGPTLogin:
                     pass
 
             try:
-                srv = http.server.HTTPServer(("127.0.0.1", PREFERRED_PORT), Callback)
+                srv = _CallbackServer(("127.0.0.1", PREFERRED_PORT), Callback)
             except OSError:  # 다른 앱이 쓰고 있다: 포트만 바꿔도 된다 (경로·호스트는 같게)
-                srv = http.server.HTTPServer(("127.0.0.1", 0), Callback)
-            self._srv = srv
+                srv = _CallbackServer(("127.0.0.1", 0), Callback)
+            a.srv = srv
+            self._attempt = a
             redirect = f"http://127.0.0.1:{srv.server_address[1]}{CALLBACK_PATH}"
             info = self.store.info()
             issued = info.get("client_id")
@@ -260,27 +296,35 @@ class ChatGPTLogin:
             self._set("waiting")
             self.open_url(self.url)
 
+            def fail(msg: str) -> None:
+                outcome["error"] = msg
+                with self._commit:
+                    if mine():
+                        self._set("failed", msg)
+
             def finish() -> None:
                 try:
-                    if not arrived.wait(LOGIN_TIMEOUT):
-                        if self.state == "waiting":
-                            self._set("failed", tr("로그인 시간이 지났어요. 다시 시도해 주세요.", "Sign-in timed out. Try again.",
-                                                   "ログインの時間が切れました。もう一度お試しください。"))
+                    if not a.wake.wait(LOGIN_TIMEOUT):
+                        fail(tr("로그인 시간이 지났어요. 다시 시도해 주세요.", "Sign-in timed out. Try again.",
+                                "ログインの時間が切れました。もう一度お試しください。"))
                         return
-                    self._finish(got, state, nonce, verifier, redirect, issued)
+                    if a.cancelled.is_set():
+                        return
+                    outcome["ok"] = self._finish(got, state, nonce, verifier, redirect, issued, a)
+                    if not outcome["ok"]:
+                        outcome["error"] = tr("로그인을 취소했어요.", "Sign-in was cancelled.", "ログインをキャンセルしました。")
                 except Exception as e:  # noqa: BLE001 — 화면에 보이고 다시 시도하게
-                    self._set("failed", str(e))
+                    fail(str(e))
                 finally:
-                    outcome.update(ok=self.state == "done", error=self.error)
                     settled.set()  # 기다리던 브라우저 탭에 결과를 그린 뒤에 서버를 닫는다
-                    with suppress(Exception):
-                        srv.shutdown()
-                    self._srv = None
+                    _close(srv)
 
             threading.Thread(target=finish, name="kotonoha-chatgpt-login", daemon=True).start()
 
-    def _finish(self, got: dict, state: str, nonce: str, verifier: str, redirect: str, issued: str | None) -> None:
-        if got.get("state") != state:
+    def _finish(self, got: dict, state: str, nonce: str, verifier: str, redirect: str, issued: str | None,
+                attempt: SimpleNamespace) -> bool:
+        """코드를 토큰으로 바꾸고 연결을 마친다. 그 사이 취소됐으면 연결하지 않고 False."""
+        if not secrets.compare_digest(got.get("state", ""), state):
             raise AuthRequired("state mismatch")
         if "error" in got:
             raise AuthRequired(tr("ChatGPT가 연결을 허락하지 않았어요. 유료 요금제(Plus, Pro, Business 등) 계정이 필요해요. ({e})",
@@ -307,9 +351,23 @@ class ChatGPTLogin:
                                    "この ChatGPT アカウントのプランでは使えません。有料プランでログインし直してください。"))
         jwks_uri = self.http.get(DISCOVERY).json()["jwks_uri"]
         claims = verify_id_token(tok.get("id_token", ""), client_id, nonce, self.http.get(jwks_uri).json())
-        self.store.save_info(account=claims.get("email") or "", sub=claims.get("sub") or "")
-        self.on_done(tok)
-        self._set("done")
+        with self._commit:
+            if self._attempt is not attempt or attempt.cancelled.is_set():
+                return False
+            self.store.save_info(account=claims.get("email") or "", sub=claims.get("sub") or "")
+            self.on_done(tok)
+            self._set("done")
+        return True
+
+
+def _close(srv: http.server.HTTPServer | None) -> None:
+    """콜백 서버를 멈추고 포트를 놓는다 (몇 번 불러도 된다)."""
+    if srv is None:
+        return
+    with suppress(Exception):
+        srv.shutdown()
+    with suppress(Exception):
+        srv.server_close()
 
 
 def _error_code(r: httpx.Response) -> str:
@@ -332,7 +390,7 @@ def app_icon() -> bytes:
         return b""
 
 
-def callback_page(ok: bool, account: str = "", error: str = "", icon: bytes = b"") -> str:
+def callback_page(ok: bool, account: str = "", error: str = "", icon: bytes = b"", note: str | None = None) -> str:
     """로그인을 마친 브라우저 탭에 보여 줄 확인 화면 (Figma 「AI 연결 — 브라우저」). 앱 창은 따로 앞으로 온다."""
     if ok:
         title = tr("ChatGPT를 연결했어요", "ChatGPT is connected", "ChatGPT を接続しました")
@@ -345,8 +403,9 @@ def callback_page(ok: bool, account: str = "", error: str = "", icon: bytes = b"
     else:
         title = tr("연결하지 못했어요", "Couldn't connect", "接続できませんでした")
         body = [error or tr("로그인을 마치지 못했어요.", "Couldn't finish signing in.", "ログインを完了できませんでした。")]
-        note = tr("Kotonoha로 돌아가 「다시 로그인」을 누르면 돼요.", "Go back to Kotonoha and press “Sign in again”.",
-                  "Kotonoha に戻って「ログインし直す」を押してください。")
+        note = note if note is not None else tr("Kotonoha로 돌아가 「다시 로그인」을 누르면 돼요.",
+                                                "Go back to Kotonoha and press “Sign in again”.",
+                                                "Kotonoha に戻って「ログインし直す」を押してください。")
     mark = ("<path d='M5 10.5l3.2 3.2L15 7'/>" if ok else "<path d='M6.5 6.5l7 7M13.5 6.5l-7 7'/>")
     e = html.escape
     face = (f"<img src='data:image/png;base64,{base64.b64encode(icon).decode()}' alt=''>" if icon else "言")
@@ -385,10 +444,11 @@ h1{{font-size:20px;line-height:1.4;margin:0 0 10px}}p{{margin:0;color:var(--mute
 class ChatGPTAuth:
     """요금제 연결의 액세스 토큰. refresh는 한 번에 하나씩 (회전하는 refresh 토큰이 엇갈리지 않게)."""
 
-    def __init__(self, store: ChatGPTStore, http: httpx.Client | None = None, clock: Callable[[], float] = time.time):
+    def __init__(self, store: ChatGPTStore, http: httpx.Client | None = None, clock: Callable[[], float] = time.time,
+                 sleep: Callable[[float], None] = time.sleep):
         self.store = store
         self.http = http or httpx.Client(timeout=30)
-        self.clock = clock
+        self.clock, self.sleep = clock, sleep
         self._access: tuple[str, float] | None = None  # (토큰, 만료 시각)
         self._lock = threading.Lock()
 
@@ -400,7 +460,7 @@ class ChatGPTAuth:
         if rt := tok.get("refresh_token"):
             self.store.save_refresh_token(rt)
             # 로그인이 언제까지 이어지는지 보여 주려고 (비밀 아님): 받은 시각 + 30일
-            self.store.save_info(refresh_expires_at=round(self.clock() + REFRESH_LIFETIME))
+            self.store.save_info(refresh_expires_at=round(self.clock() + REFRESH_LIFETIME), revoke_unconfirmed=False)
         self._access = (tok["access_token"], self.clock() + float(tok.get("expires_in") or 3600))
 
     def token(self) -> str:
@@ -430,15 +490,32 @@ class ChatGPTAuth:
             self.accept(r.json())
             return self._access[0]
 
-    def disconnect(self) -> None:
-        """연결 끊기: refresh 토큰을 폐기하고 지운다 (발급 client_id는 다음 로그인에 다시 쓴다)."""
+    def disconnect(self) -> bool:
+        """연결 끊기: OpenAI에 refresh 토큰 폐기를 요청하고, 결과와 상관없이 이 기기에서 지운다.
+        문서(profiles-and-sessions)대로 빈 200이면 폐기된 것, 연결 실패·5xx는 조금 쉬었다 다시 묻는다.
+        끝내 확인받지 못하면 False (revoke_unconfirmed를 남겨 화면이 ChatGPT 설정에서 지우라고 알린다).
+        발급 client_id는 다음 로그인에 다시 쓴다."""
         with self._lock:
             rt, client_id = self.store.refresh_token(), self.store.info().get("client_id")
-            if rt and client_id:
-                with suppress(Exception):
-                    rev = self.http.get(DISCOVERY).json().get("revocation_endpoint")
-                    if rev:
-                        self.http.post(rev, data={"token": rt, "token_type_hint": "refresh_token", "client_id": client_id})
+            revoked = not (rt and client_id) or self._revoke(rt, client_id)
             self.store.delete_refresh_token()
-            self.store.save_info(account="", sub="", refresh_expires_at=0)
+            self.store.save_info(account="", sub="", refresh_expires_at=0, revoke_unconfirmed=not revoked)
             self._access = None
+            return revoked
+
+    def _revoke(self, rt: str, client_id: str, tries: int = 3) -> bool:
+        for i in range(tries):
+            if i:
+                self.sleep(0.5 * 2 ** (i - 1))
+            try:
+                rev = self.http.get(DISCOVERY).json().get("revocation_endpoint")
+                if not rev:
+                    return False
+                r = self.http.post(rev, data={"token": rt, "token_type_hint": "refresh_token", "client_id": client_id})
+            except (httpx.TransportError, ValueError):
+                continue
+            if r.status_code == 200:
+                return True
+            if r.status_code < 500:  # 4xx: 다시 물어도 같다
+                return False
+        return False

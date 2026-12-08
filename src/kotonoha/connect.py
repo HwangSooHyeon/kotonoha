@@ -655,6 +655,8 @@ class Connection:
         info = self.chatgpt_store.info()
         return {"connection": self.settings.openai, "ready": self.openai_ready(),
                 "chatgpt": {"connected": self.chatgpt.connected(), "account": info.get("account", ""),
+                            # 지난 연결 끊기에서 OpenAI가 폐기를 확인해 주지 않았다 (다음 로그인까지)
+                            "revoke_unconfirmed": bool(info.get("revoke_unconfirmed")),
                             **self._chatgpt_expiry(info.get("refresh_expires_at")),
                             "login": self.chatgpt_login.to_dict()},
                 "api_key": {"saved": bool(key), "hint": key_hint(key)}}

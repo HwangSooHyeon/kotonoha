@@ -288,7 +288,9 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             "need": conn.need() if conn is not None else [],  # 그 가운데 연결되지 않은 회사
             # 어느 회사든 연결돼 있다 (아무것도 없으면 서재 알림이 회사 이름 대신 「AI」를 말한다)
             "ai_ready": (conn.claude_ready() or conn.openai_ready()) if conn is not None else find_claude() is not None,
-            "login_expiring": bool(claude.get("expiring")) and conn.settings.connection == "claude_code",
+            # Claude Code 로그인이 곧 끝난다: Kotonoha가 Claude를 쓸 때만 알린다 (끊었거나 기본 조합이 GPT면 알리지 않는다)
+            "login_expiring": bool(claude.get("expiring")) and conn.settings.connection == "claude_code"
+            and not conn.settings.claude_off and "claude" in conn.uses(),
             "notice_seen": conn.settings.notice_seen if conn is not None else True,
             "setup_done": conn.settings.setup_done if conn is not None else True,
             "ui_lang": conn.settings.ui_lang if conn is not None else "",

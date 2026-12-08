@@ -408,9 +408,15 @@ def test_presets_follow_one_rule_for_both_companies_and_empty_library_does_not_s
     # QA 12-09: 연결되지 않은 회사의 조합은 Claude든 GPT든 꺼진다. 빈 서재는 알림 띠가 있어도 스크롤이 없다
     setup = (ROOT / "ui" / "src" / "Setup.tsx").read_text(encoding="utf-8")
     assert 'const usable = co === "gpt" ? c.openai.ready : c.claude_ready;' in setup
+    # 검증 리뷰 12-09: 위 줄만 남고 동작이 깨져도 통과하지 않게, 쓰는 자리까지
+    assert "disabled={!usable}" in setup
+    assert "const allDone = baseReady && c.ready && c.notice_seen;" in setup
+    assert "const anyAi = c.claude_ready || c.openai.ready;" in setup and "done={anyAi}" in setup
+    assert "anyAi && !c.ready && m.presetTitle" in setup and "done={anyAi && c.ready}" in setup
+    assert "if (view.first) setFinished(true);" in APP
     assert "{!s.ai_ready\n            ? m.noAnyAi" in APP
     css = (ROOT / "ui" / "src" / "styles.css").read_text(encoding="utf-8")
-    assert ".content:has(> .empty) {\n  display: flex;" in css and ".content > .empty {\n  flex: 1;\n  height: auto;" in css
+    assert ".content:has(> .empty) {\n  display: flex;\n  flex-direction: column;" in css and ".content > .empty {\n  flex: 1;\n  height: auto;" in css
 
 
 def test_search_finds_an_original_title_by_its_names_in_other_languages(tmp_path):

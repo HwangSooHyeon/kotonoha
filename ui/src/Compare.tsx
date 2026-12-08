@@ -130,6 +130,7 @@ export function ComboPicker({ value, onChange }: { value: Combo; onChange: (c: C
   const t = useT(M);
   const { data: conn } = useConnect();
   // 연결된 회사의 모델만 (Claude만 연결이 기본). 작품 분석과 번역에 다른 회사를 섞어도 된다
+  // 연결된 회사의 모델. 아무것도 연결되지 않았으면 Claude 것 (가져오기와 같이)
   const gptOnly = !!conn && !conn.claude_ready && conn.openai.ready;
   const ids = [...(gptOnly ? [] : Object.keys(MODEL_LABEL)), ...(conn?.openai.ready ? presetModels(conn.gpt_presets) : [])];
   const field = (k: keyof Combo, label: string) => {

@@ -368,7 +368,14 @@ export type Connect = {
   openai: {
     connection: "" | "chatgpt" | "api_key";
     ready: boolean;
-    chatgpt: { connected: boolean; account: string; expires_at?: number; expiring?: boolean; login: LoginState };
+    chatgpt: {
+      connected: boolean;
+      account: string;
+      expires_at?: number;
+      expiring?: boolean;
+      revoke_unconfirmed?: boolean; // 지난 연결 끊기에서 OpenAI가 폐기를 확인해 주지 않았다
+      login: LoginState;
+    };
     api_key: { saved: boolean; hint: string };
   };
   install: TaskState;
@@ -429,7 +436,8 @@ export const defaultCombo = (c: Connect | undefined): Combo => {
   const p = usablePresets(c).find((x) => x.id.endsWith("balanced"));
   return p ? { analysis: p.analysis, translation: p.translation } : { analysis: "opus:high", translation: "sonnet:medium" };
 };
-/** 지금 고를 수 있는 프리셋: 연결된 회사의 것. 둘 다면 GPT 것에 회사 이름을 붙여 구분한다 */
+/** 가져오기에서 고를 수 있는 프리셋: 연결된 회사의 것 (아무것도 연결되지 않았으면 Claude 것: 작업은 연결될 때까지
+ * 기다린다). 둘 다면 GPT 것에 회사 이름을 붙여 구분한다 */
 export const usablePresets = (c: Connect | undefined): PresetInfo[] => {
   if (!c) return [];
   const gpt = c.openai.ready, claude = c.claude_ready || !gpt;

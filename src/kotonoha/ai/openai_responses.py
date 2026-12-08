@@ -7,7 +7,8 @@ ChatGPT 요금제 연결(Sign in with ChatGPT)과 API 키가 같은 요청을 �
 - 요금제 연결은 `store: false`, `stream: true`가 필수이고 temperature·max_output_tokens 등은 받지 않는다
   (https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations). 그래서 둘 다 쓰지 않는다.
 - 성공은 `response.completed`를 받았을 때뿐이다. 그 전에 스트림이 끝나면 일시적 오류로 본다.
-- 요금제 한도(`subscription_sharing_usage_limit_exceeded`)는 풀리는 시각을 알려 주지 않는다: reset_at 없이 올린다.
+- 요금제 한도(`subscription_sharing_usage_limit_exceeded`)는 코드만으로 풀리는 시각을 짐작하지 않는다 (문서: 이 앱에만
+  정한 한도일 수도 있다). Retry-After가 오면 그 시각을, 없으면 시각 없는 한도로 올린다.
 """
 
 from __future__ import annotations
@@ -60,13 +61,16 @@ def _msg(e: dict | None) -> str:
 def raise_for_code(code: str, message: str, status: int | None = None, retry_at: float | None = None):
     """오류 코드(HTTP 응답이든 스트림 안의 response.failed든) → 앱의 오류 종류."""
     if code == "subscription_sharing_usage_limit_exceeded":
-        raise LimitReached(tr("ChatGPT 요금제의 사용 한도에 걸렸습니다. https://chatgpt.com/settings/usage 에서 확인하세요.",
-                               "Hit the ChatGPT plan's usage limit. See https://chatgpt.com/settings/usage.",
-                               "ChatGPT プランの使用上限に達しました。https://chatgpt.com/settings/usage で確認してください。"))
+        raise LimitReached(tr("ChatGPT 요금제나 이 앱에 정한 사용 한도에 걸렸습니다. https://chatgpt.com/settings/usage 에서 확인하세요.",
+                               "Hit a usage limit of the ChatGPT plan or of this app. See https://chatgpt.com/settings/usage.",
+                               "ChatGPT プランかこのアプリの使用上限に達しました。https://chatgpt.com/settings/usage で確認してください。"),
+                           retry_at)
     if code == "subscription_sharing_user_not_eligible":
-        raise AuthRequired(tr("이 ChatGPT 계정·요금제로는 쓸 수 없습니다 (유료 플랜이 필요합니다). {m}",
-                               "This ChatGPT account or plan can't be used (a paid plan is required). {m}",
-                               "この ChatGPT アカウント・プランでは使えません (有料プランが必要です)。{m}", m=message))
+        raise AuthRequired(tr("이 ChatGPT 계정·요금제로는 쓸 수 없습니다 (무료 플랜이거나 워크스페이스 정책으로 막혀 있을 수 있습니다). {m}",
+                               "This ChatGPT account or plan can't be used (it may be a free plan, or blocked by a workspace "
+                               "policy). {m}",
+                               "この ChatGPT アカウント・プランでは使えません (無料プランか、ワークスペースのポリシーで"
+                               "止められている可能性があります)。{m}", m=message))
     if code in ("subscription_sharing_invalid_user", "invalid_api_key") or status == 401:
         raise AuthRequired(tr("OpenAI 연결을 다시 해 주세요: {m}", "Reconnect to OpenAI: {m}", "OpenAI に接続し直してください: {m}",
                                m=message))

@@ -122,6 +122,8 @@ const M = msgs({
     gptPresets: "GPT로 번역해요.",
     needConnect: (co: string) => `${co}를 연결하면 고를 수 있어요.`,
     needAi: "AI를 연결하면 고를 수 있어요.",
+    revokeUnconfirmed:
+      "이 기기에서는 연결을 끊었지만, OpenAI가 로그인 정보 폐기를 확인해 주지 않았어요. ChatGPT 설정에서 Kotonoha 연결을 지워 주세요.",
     // 일반
     generalTitle: "일반",
     reduceTransparency: "투명도 줄이기",
@@ -267,6 +269,8 @@ const M = msgs({
     gptPresets: "Translates with GPT.",
     needConnect: (co: string) => `Connect ${co} to pick these.`,
     needAi: "Connect an AI to pick these.",
+    revokeUnconfirmed:
+      "Disconnected on this computer, but OpenAI didn't confirm revoking the sign-in. Remove Kotonoha in your ChatGPT settings.",
     generalTitle: "General",
     reduceTransparency: "Reduce transparency",
     backdrop: "Background",
@@ -408,6 +412,7 @@ const M = msgs({
     gptPresets: "GPT で翻訳します。",
     needConnect: (co: string) => `${co} を接続すると選べます。`,
     needAi: "AI を接続すると選べます。",
+    revokeUnconfirmed: "このパソコンでは接続を解除しましたが、OpenAI がログイン情報の破棄を確認しませんでした。ChatGPT の設定で Kotonoha を削除してください。",
     generalTitle: "一般",
     reduceTransparency: "透明度を下げる",
     backdrop: "背景",
@@ -1129,13 +1134,16 @@ function ChatGPT({ c, act }: { c: Connect; act: Act }) {
     );
   }
   return (
-    <LoginBox
-      co="gpt"
-      lead={m.gptLoginLead}
-      login={L}
-      onStart={() => act.mutate({ path: "/connect/chatgpt" })}
-      onCancel={() => act.mutate({ path: "/connect/chatgpt/login", method: "DELETE" })}
-    />
+    <>
+      {g.revoke_unconfirmed && <div className="warn-text small">{m.revokeUnconfirmed}</div>}
+      <LoginBox
+        co="gpt"
+        lead={m.gptLoginLead}
+        login={L}
+        onStart={() => act.mutate({ path: "/connect/chatgpt" })}
+        onCancel={() => act.mutate({ path: "/connect/chatgpt/login", method: "DELETE" })}
+      />
+    </>
   );
 }
 
@@ -1418,8 +1426,16 @@ export function Setup({ onDone, first }: { onDone: () => void; first: boolean })
   if (!c) return <div className="loading" />;
   const baseReady = c.assets.missing.length === 0;
   const allDone = baseReady && c.ready && c.notice_seen;
+  // AI 연결 단계는 어느 회사든 연결되면 끝난다. 기본 조합의 회사가 연결되지 않았으면(c.ready 아님) 기본 조합 단계가 남는다
+  // (정확성 리뷰 12-09: GPT가 「연결됨」인데 AI 연결이 남았다고 했다)
+  const anyAi = c.claude_ready || c.openai.ready;
   // 첫 실행에서 아직 남은 단계 (서재로 버튼 옆에 적는다. 다 마치면 사라지고 버튼이 켜진다)
-  const left = [!baseReady && m.assetsTitle, !c.ready && m.aiTitle, !c.notice_seen && m.noticeTitle].filter(
+  const left = [
+    !baseReady && m.assetsTitle,
+    !anyAi && m.aiTitle,
+    !c.notice_seen && m.noticeTitle,
+    anyAi && !c.ready && m.presetTitle,
+  ].filter(
     (x): x is string => !!x,
   );
   const finish = () =>
@@ -1447,7 +1463,7 @@ export function Setup({ onDone, first }: { onDone: () => void; first: boolean })
           <Step n={1} title={m.assetsTitle} done={baseReady && c.assets.state !== "running"}>
             <FirstAssets c={c} act={act} />
           </Step>
-          <Step n={2} title={m.aiTitle} done={c.ready}>
+          <Step n={2} title={m.aiTitle} done={anyAi}>
             <AiConnect c={c} act={act} first />
             {errFor("claude")}
             {errFor("gpt")}
@@ -1455,7 +1471,7 @@ export function Setup({ onDone, first }: { onDone: () => void; first: boolean })
           <Step n={3} title={m.noticeTitle} done={c.notice_seen}>
             <Notice c={c} act={act} confirm />
           </Step>
-          <Step n={4} title={m.presetTitle} done={!!c.preset}>
+          <Step n={4} title={m.presetTitle} done={anyAi && c.ready}>
             <Presets c={c} act={act} />
           </Step>
         </>

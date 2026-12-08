@@ -442,12 +442,18 @@ def test_setup_is_done_once_and_stays_done(api, tmp_path, monkeypatch):
     monkeypatch.setenv("KOTONOHA_DATA_DIR", str(tmp_path / "data"))
     client, st, _ = api
     st.conn = C.Connection(status=lambda: {"installed": True, "logged_in": True})
-    assert client.get("/api/status", headers=H).json()["setup_done"] is False
-    client.patch("/api/connect", json={"notice_seen": True}, headers=H)
-    monkeypatch.setattr(assets, "missing", lambda _: [SimpleNamespace(name="base")])
-    assert client.get("/api/status", headers=H).json()["setup_done"] is False  # 모델이 아직 없다
+    done = lambda: client.get("/api/status", headers=H).json()["setup_done"]
+    # 셋 가운데 하나라도 빠지면 마치지 않았다 (검증 리뷰 12-09: 안내·연결이 빠진 경우를 보지 않았다)
     monkeypatch.setattr(assets, "missing", lambda _: [])
-    assert client.get("/api/status", headers=H).json()["setup_done"] is True
+    assert done() is False  # 데이터 안내를 아직 확인하지 않았다
+    client.patch("/api/connect", json={"notice_seen": True, "claude_off": True}, headers=H)
+    assert done() is False  # AI가 연결되지 않았다
+    client.patch("/api/connect", json={"claude_off": False}, headers=H)
+    monkeypatch.setattr(assets, "missing", lambda _: [SimpleNamespace(name="base")])
+    assert done() is False  # 모델이 아직 없다
+    monkeypatch.setattr(assets, "missing", lambda _: [])
+    assert done() is True
+    assert C.Connection().settings.setup_done  # 마친 순간 저장된다 (다른 설정을 바꾸지 않아도)
     client.patch("/api/connect", json={"claude_off": True}, headers=H)
     s = client.get("/api/status", headers=H).json()
     assert not s["ready"] and s["setup_done"] is True and C.Connection().settings.setup_done  # 저장됐다
@@ -476,3 +482,26 @@ def test_status_says_ai_when_no_company_is_connected(api, tmp_path, monkeypatch)
     assert client.get("/api/status", headers=H).json()["ai_ready"] is True
     client.patch("/api/connect", json={"claude_off": True}, headers=H)
     assert client.get("/api/status", headers=H).json()["ai_ready"] is False
+
+
+def test_status_reports_what_the_default_profile_uses_and_needs(api, tmp_path, monkeypatch):
+    # 검증 리뷰 12-09: ai_ready·uses·need가 상태 응답까지 이어지는지 (GPT만 연결된 경우 포함)
+    from kotonoha import connect as C
+
+    monkeypatch.setenv("KOTONOHA_DATA_DIR", str(tmp_path / "data"))
+    client, st, _ = api
+    st.conn = C.Connection(status=lambda: {"installed": True, "logged_in": True, "expiring": True})
+    s = lambda: client.get("/api/status", headers=H).json()
+    assert (s()["uses"], s()["need"], s()["login_expiring"]) == (["claude"], [], True)
+    client.patch("/api/connect", json={"claude_off": True}, headers=H)
+    st.conn.save_openai_key("sk-test-0000", check=lambda k: None)
+    d = s()
+    # 기본 조합을 고른 적이 없으면 연결된 GPT의 추천을 따른다
+    assert d["ai_ready"] is True and (d["uses"], d["need"], d["ready"]) == (["gpt"], [], True)
+    assert d["login_expiring"] is False  # Claude를 끊었으면 Claude Code 만료를 알리지 않는다
+    client.patch("/api/connect", json={"preset": "balanced"}, headers=H)  # Claude 조합을 고르면 Claude가 필요하다
+    d = s()
+    assert (d["uses"], d["need"], d["ready"], d["ai_ready"]) == (["claude"], ["claude"], False, True)
+    client.patch("/api/connect", json={"preset": "gpt-balanced", "claude_off": False}, headers=H)
+    d = s()
+    assert (d["uses"], d["need"], d["ready"], d["login_expiring"]) == (["gpt"], [], True, False)
