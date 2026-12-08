@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 import urllib.request
+from contextlib import suppress
 from pathlib import Path
 
 import uvicorn
@@ -119,7 +120,13 @@ def make_state(self_test: bool, library: Path | None = None) -> AppState:
     def changed(what: str) -> None:
         hub.publish("connect", {"what": what})
         conn = holder.get("conn")
-        if what == "login" and conn is not None and conn.login.state == "done":
+        signed_in = conn is not None and ((what == "login" and conn.login.state == "done")
+                                         or (what == "chatgpt" and conn.chatgpt_login.state == "done"))
+        if signed_in:
+            # 브라우저에서 로그인을 마쳤다: 앱 창을 앞으로 (Claude·ChatGPT 같게)
+            if (st := holder.get("state")) is not None and st.focus is not None:
+                with suppress(Exception):
+                    st.focus()
             # 로그인이 끝났다: 로그인 문제로 멈춘 작업을 대기열로 돌리고 실행기를 깨운다
             for j in lib.jobs():
                 if j.status == PAUSED and j.pause_reason == "auth":
@@ -143,7 +150,8 @@ def make_state(self_test: bool, library: Path | None = None) -> AppState:
     from .updates import Updater
 
     updater = Updater(__version__, data_dir() / "updates", on_change=lambda: hub.publish("update", {}))
-    return AppState(lib, hub, bg, editor=editor, conn=conn, compare=compare, updater=updater)
+    holder["state"] = st = AppState(lib, hub, bg, editor=editor, conn=conn, compare=compare, updater=updater)
+    return st
 
 
 def attach_window(state: AppState, window) -> threading.Event:
@@ -193,6 +201,28 @@ def attach_window(state: AppState, window) -> threading.Event:
     state.save_as = save_as
     window.events.loaded += on_loaded
     return ready
+
+
+def bring_to_front(window) -> None:
+    """앱 창을 앞으로 가져온다 (브라우저 로그인이 끝났을 때). 최소화돼 있으면 되살린다."""
+    with suppress(Exception):
+        window.restore()
+    with suppress(Exception):
+        window.show()
+    if sys.platform == "darwin":
+        import AppKit
+        from PyObjCTools import AppHelper
+
+        AppHelper.callAfter(lambda: AppKit.NSApp.activateIgnoringOtherApps_(True))
+        return
+
+    def nudge() -> None:  # Windows·Linux: 잠깐 맨 위에 두었다 푼다 (포커스를 빼앗지 못하는 창 관리자도 보이게는 된다)
+        with suppress(Exception):
+            window.on_top = True
+            time.sleep(0.3)
+            window.on_top = False
+
+    threading.Thread(target=nudge, name="kotonoha-focus", daemon=True).start()
 
 
 def open_paths_when_ready(state: AppState, paths: list[Path], timeout: float = 60) -> None:
@@ -395,6 +425,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.paths and not self_test:
         open_paths_when_ready(state, [p.resolve() for p in a.paths])
     state.quit = window.destroy  # 업데이트 설치 파일을 연 뒤 앱을 닫는다
+    state.focus = lambda: bring_to_front(window)
     if state.updater is not None and not self_test and state.conn is not None and state.conn.settings.check_updates:
         threading.Thread(target=state.updater.check, name="kotonoha-update-check", daemon=True).start()
     outcome: dict = {}

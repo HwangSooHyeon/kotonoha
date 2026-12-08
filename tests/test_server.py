@@ -430,3 +430,49 @@ def test_bible_files_move_a_series_bible_between_libraries(api, tmp_path):
     with pytest.raises(KeyError):
         lib.work(k["work_id"])
     assert client.delete(f"/api/kept-bibles/{k['work_id']}", headers=H).status_code == 404  # 이미 없다
+
+
+def test_setup_is_done_once_and_stays_done(api, tmp_path, monkeypatch):
+    # 시작하기: 모델·AI 연결·데이터 안내를 다 마치면 setup_done. 그 뒤로는 연결이 끊겨도 다시 가두지 않는다 (12-09)
+    from types import SimpleNamespace
+
+    from kotonoha import assets
+    from kotonoha import connect as C
+
+    monkeypatch.setenv("KOTONOHA_DATA_DIR", str(tmp_path / "data"))
+    client, st, _ = api
+    st.conn = C.Connection(status=lambda: {"installed": True, "logged_in": True})
+    assert client.get("/api/status", headers=H).json()["setup_done"] is False
+    client.patch("/api/connect", json={"notice_seen": True}, headers=H)
+    monkeypatch.setattr(assets, "missing", lambda _: [SimpleNamespace(name="base")])
+    assert client.get("/api/status", headers=H).json()["setup_done"] is False  # 모델이 아직 없다
+    monkeypatch.setattr(assets, "missing", lambda _: [])
+    assert client.get("/api/status", headers=H).json()["setup_done"] is True
+    client.patch("/api/connect", json={"claude_off": True}, headers=H)
+    s = client.get("/api/status", headers=H).json()
+    assert not s["ready"] and s["setup_done"] is True and C.Connection().settings.setup_done  # 저장됐다
+
+
+def test_people_who_already_have_works_are_not_sent_back_to_first_run(api, tmp_path, monkeypatch):
+    from kotonoha import connect as C
+
+    monkeypatch.setenv("KOTONOHA_DATA_DIR", str(tmp_path / "data"))
+    client, st, _ = api
+    st.conn = C.Connection(status=lambda: {"installed": False, "logged_in": False})
+    assert client.get("/api/status", headers=H).json()["setup_done"] is False
+    root, _ = make_bundle(tmp_path / "vol")
+    plan = client.post("/api/import/plan", json={"paths": [str(root)]}, headers=H).json()
+    client.post("/api/import/commit", json={"plan": plan}, headers=H)
+    assert client.get("/api/status", headers=H).json()["setup_done"] is True
+
+
+def test_status_says_ai_when_no_company_is_connected(api, tmp_path, monkeypatch):
+    # 서재 알림: 아무 회사도 연결되지 않았으면 Claude가 아니라 「AI」를 연결하라고 한다 (QA 12-09)
+    from kotonoha import connect as C
+
+    monkeypatch.setenv("KOTONOHA_DATA_DIR", str(tmp_path / "data"))
+    client, st, _ = api
+    st.conn = C.Connection(status=lambda: {"installed": True, "logged_in": True})
+    assert client.get("/api/status", headers=H).json()["ai_ready"] is True
+    client.patch("/api/connect", json={"claude_off": True}, headers=H)
+    assert client.get("/api/status", headers=H).json()["ai_ready"] is False

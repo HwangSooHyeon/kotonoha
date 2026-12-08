@@ -159,7 +159,7 @@ class _Printer:
             print(f"작업 #{job.id} 시험 번역 {p['pilot']}쪽이 끝났습니다. 앱의 결과 보기와 설정집 화면에서 확인한 뒤,\n"
                   f"  `kotonoha-cli approve {job.id}`로 승인하면 나머지를 번역합니다.")
         elif ev.status == PAUSED:
-            why = {"auth": "Claude Code 로그인이 필요합니다", "limit": "사용 한도(자동 재개 꺼짐)",
+            why = {"auth": "AI 연결(로그인·API 키)이 필요합니다", "limit": "사용 한도(자동 재개 꺼짐)",
                    "user": "사용자가 멈춤"}.get(ev.message, ev.message)
             print(f"작업 #{job.id} 일시정지: {why}. `kotonoha-cli resume {job.id}`로 다시 시작합니다.")
         elif ev.status == FAILED:
@@ -181,10 +181,12 @@ class _Printer:
 
 
 def _run(lib: Library, no_wait: bool) -> int:
-    from .connect import KeyStore, Settings, make_provider
+    from .chatgpt import ChatGPTAuth, ChatGPTStore
+    from .connect import OPENAI_KEYRING_USER, KeyStore, Settings, make_provider
     from .jobs import Runner
 
-    runner = Runner(lib, make_provider(Settings.load, KeyStore())())
+    make = make_provider(Settings.load, KeyStore(), KeyStore(OPENAI_KEYRING_USER), ChatGPTAuth(ChatGPTStore()))
+    runner = Runner(lib, make())
     printer = _Printer(lib)
     runner.events.subscribe(printer)
     try:

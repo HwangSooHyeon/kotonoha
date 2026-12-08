@@ -31,3 +31,31 @@ def _ui_language_ko():
     yield
     i18n._request.reset(token)
     i18n._last = "ko"
+
+
+class MemoryKeyring:
+    """시험은 실제 키체인을 읽거나 쓰지 않는다 (Claude·OpenAI 키, ChatGPT refresh 토큰)."""
+
+    priority = 99
+
+    def __init__(self):
+        self.items: dict[tuple[str, str], str] = {}
+
+    def get_password(self, service, user):
+        return self.items.get((service, user))
+
+    def set_password(self, service, user, value):
+        self.items[(service, user)] = value
+
+    def delete_password(self, service, user):
+        self.items.pop((service, user), None)
+
+
+@pytest.fixture(autouse=True)
+def memory_keyring(monkeypatch):
+    import keyring
+
+    kr = MemoryKeyring()
+    for name in ("get_password", "set_password", "delete_password"):
+        monkeypatch.setattr(keyring, name, getattr(kr, name))
+    return kr

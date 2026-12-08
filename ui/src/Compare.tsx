@@ -6,9 +6,13 @@ import {
   api,
   comboLabel,
   compareImageUrl,
+  defaultCombo,
   EFFORT_LABEL,
   MODEL_LABEL,
+  modelFullLabel,
+  presetModels,
   useCompare,
+  useConnect,
   type Combo,
   type CompareState,
   type Lang,
@@ -124,15 +128,19 @@ const MAX = 4;
 
 export function ComboPicker({ value, onChange }: { value: Combo; onChange: (c: Combo) => void }) {
   const t = useT(M);
+  const { data: conn } = useConnect();
+  // 연결된 회사의 모델만 (Claude만 연결이 기본). 작품 분석과 번역에 다른 회사를 섞어도 된다
+  const gptOnly = !!conn && !conn.claude_ready && conn.openai.ready;
+  const ids = [...(gptOnly ? [] : Object.keys(MODEL_LABEL)), ...(conn?.openai.ready ? presetModels(conn.gpt_presets) : [])];
   const field = (k: keyof Combo, label: string) => {
     const [m, e] = value[k].split(":");
     return (
       <label className="combo-field">
         <span className="small muted">{label}</span>
         <select className="field" value={m} onChange={(ev) => onChange({ ...value, [k]: `${ev.target.value}:${e}` })}>
-          {Object.entries(MODEL_LABEL).map(([id, l]) => (
+          {(ids.includes(m) ? ids : [m, ...ids]).map((id) => (
             <option key={id} value={id}>
-              {l}
+              {modelFullLabel(id)}
             </option>
           ))}
         </select>
@@ -258,12 +266,14 @@ export function CompareSheet({
   const m = useT(M);
   const qc = useQueryClient();
   const { data: cmp } = useCompare();
-  const [picked, setPicked] = useState<string[]>(presets.map((p) => p.id));
+  const { data: conn } = useConnect();
+  // 처음에는 프리셋 셋까지 (두 회사가 다 연결돼 프리셋이 여섯이어도 한 번에 최대 4개 조합)
+  const [picked, setPicked] = useState<string[]>(presets.slice(0, 3).map((p) => p.id));
   const isPreset = (c: Combo) => presets.some((p) => p.analysis === c.analysis && p.translation === c.translation);
   // 직접 고른 조합이 프리셋과 같으면 처음엔 끈다 (같은 조합을 두 번 돌리지 않게)
   const [useCustom, setUseCustom] = useState(!!initial.custom && !isPreset(initial.custom));
   const [custom, setCustom] = useState<Combo>(
-    initial.custom && !isPreset(initial.custom) ? initial.custom : { analysis: "opus:high", translation: "sonnet:low" },
+    initial.custom && !isPreset(initial.custom) ? initial.custom : defaultCombo(conn),
   );
   const chosen = presets.filter((p) => picked.includes(p.id)).map((p) => ({ analysis: p.analysis, translation: p.translation }));
   const dup = useCustom && chosen.some((c) => c.analysis === custom.analysis && c.translation === custom.translation);
