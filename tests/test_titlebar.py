@@ -6,6 +6,7 @@ AppKit 부분(창 스타일·끌기·전체 화면)은 기기에서 본다. 여�
 import inspect
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -189,15 +190,65 @@ def test_band_inset_follows_the_measured_window_buttons():
     from kotonoha import titlebar
 
     assert titlebar.lights_end(73) == 84 and titlebar.lights_end(79) == 90 and titlebar.lights_end(78.4) == 90
-    src = (ROOT / "src" / "kotonoha" / "titlebar.py").read_text(encoding="utf-8")
-    assert "_measure_lights(window)" in src and "window.events.loaded += lambda: _send_lights(window)" in src
 
 
-def test_mac_launcher_keeps_the_sdk_it_was_built_with():
-    # PyInstaller가 낮춘 SDK 표시(Python 14.2)를 부트로더의 것으로 되돌려야 macOS 26의 창 모양(신호등 크기)이 나온다
+def test_measured_button_end_reaches_the_band_on_show_and_on_every_load(monkeypatch):
+    # 창에서 잰 확대 버튼 끝(창 좌표) → 화면의 CSS 변수. 이름은 styles.css가 읽는 것과 같아야 한다
+    import sys
+    from types import SimpleNamespace as NS
+
+    var = re.search(r"padding-left: var\((--[\w-]+), 84px\)",
+                    block(':root[data-frame="inset"]:not([data-fullscreen]) .toolbar')).group(1)
+    monkeypatch.setitem(sys.modules, "AppKit", NS(NSWindowZoomButton=2))
+    monkeypatch.setattr(titlebar, "_lights", {})
+
+    class Now:  # 스레드를 바로 돌린다
+        def __init__(self, target, args, daemon):
+            self.run = lambda: target(*args)
+
+        def start(self):
+            self.run()
+
+    monkeypatch.setattr(titlebar.threading, "Thread", Now)
+    calls = []
+    zoom = NS(bounds=lambda: "bounds",  # 버튼 안 좌표: 창 좌표로 바꿔야 한다 (superview 좌표 frame()이 아니라)
+              convertRect_toView_=lambda rect, view: NS(origin=NS(x=65.0), size=NS(width=14.0))
+              if rect == "bounds" and view is None else None)
+    monkeypatch.setattr(titlebar.sys, "platform", "darwin")
+    win = _window()
+    win.native = NS(standardWindowButton_=lambda which: zoom if which == 2 else None)
+    win.run_js = calls.append
+    titlebar.attach(win)
+    win.events.loaded.handlers[0]()  # 재기 전에 페이지가 먼저 뜨면 아직 보낼 것이 없다
+    assert calls == []
+    titlebar._measure_lights(win)
+    js = f"document.documentElement.style.setProperty('{var}', '90px')"
+    assert calls == [js]
+    win.events.loaded.handlers[0]()  # 다시 읽으면(새로 고침) 다시 보낸다
+    assert calls == [js, js]
+    assert "_measure_lights(window)" in inspect.getsource(titlebar._style)  # 창 스타일을 바꾼 뒤 잰다
+
+
+@pytest.mark.parametrize(("exe_sdk", "fixed"), [((14, 2, 0), True), ((26, 2, 0), False)])
+def test_mac_launcher_keeps_the_sdk_it_was_built_with(monkeypatch, exe_sdk, fixed):
+    # PyInstaller가 낮춘 SDK 표시(Python 14.2)를 부트로더(runw)의 것으로 되돌리고 다시 서명해야 macOS 26의 창 모양
+    # (신호등 크기)이 나온다. CI에는 macOS 빌드가 없으니 spec의 그 부분을 가짜 osx로 돌려 본다
+    import sys
+    from types import SimpleNamespace as NS
+
+    pytest.importorskip("PyInstaller")
+    import PyInstaller.utils
+
     spec = (ROOT / "packaging" / "kotonoha.spec").read_text(encoding="utf-8")
-    assert "osx.set_macos_sdk_version(exe.name, *boot_sdk)" in spec and "osx.sign_binary(exe.name, None)" in spec
-    assert spec.index("set_macos_sdk_version") < spec.index("coll = COLLECT(")  # 묶기 전에
+    part = spec[spec.index('if sys.platform == "darwin":'):spec.index("coll = COLLECT(")]  # 묶기 전에
+    log, boot = [], (26, 2, 0)
+    osx = NS(get_macos_sdk_version=lambda p: boot if p.replace("\\", "/").endswith("Darwin-64bit/runw") else exe_sdk,
+             set_macos_sdk_version=lambda name, *v: log.append(("set", name, v)),
+             sign_binary=lambda name, identity: log.append(("sign", name, identity)))
+    monkeypatch.setattr(PyInstaller.utils, "osx", osx, raising=False)
+    monkeypatch.setitem(sys.modules, "PyInstaller.utils.osx", osx)
+    exec(part, {"sys": NS(platform="darwin"), "Path": Path, "exe": NS(name="/b/Kotonoha")})  # noqa: S102 — 우리 spec
+    assert log == ([("set", "/b/Kotonoha", boot), ("sign", "/b/Kotonoha", None)] if fixed else [])
 
 
 def test_line_and_blur_only_when_content_scrolls_under_the_band():
@@ -475,9 +526,36 @@ def test_dev_run_on_mac_uses_a_launcher_built_with_the_current_sdk():
     mac = ROOT / "packaging" / "macos"
     assert "Py_BytesMain(argc, argv)" in (mac / "dev-launcher.c").read_text(encoding="utf-8")
     sh = (mac / "dev.sh").read_text(encoding="utf-8")
+    if not (ROOT / ".git").exists():
+        pytest.skip("git 저장소가 아니다 (소스 묶음)")
     # 실행할 수 있다: git에 기록된 모드로 본다 (Windows 파일 시스템에는 실행 비트가 없다)
     mode = subprocess.run(["git", "ls-files", "--stage", "packaging/macos/dev.sh"], cwd=ROOT,
                           capture_output=True, text=True, check=True).stdout
     assert mode.startswith("100755"), mode
-    assert 'exec uv run kotonoha "$@"' in sh and 'exec "$stub" .venv/bin/kotonoha "$@"' in sh
-    assert "$stub -ot $src" in sh and "$stub -ot .venv/pyvenv.cfg" in sh  # 실행기·Python이 바뀌면 다시 빌드
+    # 도구가 없거나(/usr/bin/xcrun은 늘 있어서 xcode-select로 본다) 빌드가 안 되면 uv run으로. 폴더는 옮기지 않는다
+    assert 'fallback() { exec uv run --project "$root" kotonoha "$@"; }' in sh
+    assert 'xcode-select -p >/dev/null 2>&1 || fallback "$@"' in sh and '-o "$stub" || fallback "$@"' in sh
+    assert "\ncd " not in sh and 'exec "$stub" "$root/.venv/bin/kotonoha" "$@"' in sh
+    assert "$stub -ot $src" in sh and "$stub -ot $cfg" in sh  # 실행기·Python이 바뀌면 다시 빌드
+    assert "--inexact" in sh  # uv run처럼 손으로 넣은 패키지를 지우지 않는다
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS 개발 실행기")
+def test_dev_launcher_builds_and_runs_python_from_the_venv(tmp_path):
+    # dev.sh와 같은 플래그로 빌드한 실행기가 이 .venv의 Python을 띄운다 (링크·rpath·Py_BytesMain)
+    if subprocess.run(["xcode-select", "-p"], capture_output=True, check=False).returncode != 0:
+        pytest.skip("개발자 도구 없음")
+    venv = Path(sys.prefix)
+    cfg = (venv / "pyvenv.cfg").read_text(encoding="utf-8")
+    home = Path(re.search(r"^home = (.+)$", cfg, re.MULTILINE).group(1)).parent
+    ver = f"{sys.version_info[0]}.{sys.version_info[1]}"
+    stub = venv / "bin" / "kotonoha-mac-test"  # .venv/bin에 둬야 그 .venv를 찾는다
+    try:
+        subprocess.run(["xcrun", "clang", "-O2", f"-I{home}/include/python{ver}",
+                        str(ROOT / "packaging" / "macos" / "dev-launcher.c"), f"-L{home}/lib", f"-lpython{ver}",
+                        f"-Wl,-rpath,{home}/lib", "-o", str(stub)], check=True, capture_output=True, timeout=60)
+        out = subprocess.run([str(stub), "-c", "import sys, kotonoha; print(sys.prefix)"],
+                             capture_output=True, text=True, timeout=60, check=True)
+        assert Path(out.stdout.strip()) == venv
+    finally:
+        stub.unlink(missing_ok=True)
