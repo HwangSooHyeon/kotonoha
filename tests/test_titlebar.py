@@ -5,6 +5,7 @@ AppKit 부분(창 스타일·끌기·전체 화면)은 기기에서 본다. 여�
 
 import inspect
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -446,6 +447,9 @@ def test_dev_run_on_mac_uses_a_launcher_built_with_the_current_sdk():
     mac = ROOT / "packaging" / "macos"
     assert "Py_BytesMain(argc, argv)" in (mac / "dev-launcher.c").read_text(encoding="utf-8")
     sh = (mac / "dev.sh").read_text(encoding="utf-8")
-    assert (mac / "dev.sh").stat().st_mode & 0o111  # 실행할 수 있다
+    # 실행할 수 있다: git에 기록된 모드로 본다 (Windows 파일 시스템에는 실행 비트가 없다)
+    mode = subprocess.run(["git", "ls-files", "--stage", "packaging/macos/dev.sh"], cwd=ROOT,
+                          capture_output=True, text=True, check=True).stdout
+    assert mode.startswith("100755"), mode
     assert 'exec uv run kotonoha "$@"' in sh and 'exec "$stub" .venv/bin/kotonoha "$@"' in sh
     assert "$stub -ot $src" in sh and "$stub -ot .venv/pyvenv.cfg" in sh  # 실행기·Python이 바뀌면 다시 빌드
