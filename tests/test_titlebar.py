@@ -238,6 +238,9 @@ def test_search_lives_in_the_band_and_filters_the_library():
     assert "<SearchField" in APP.split('<div className="band-tools">')[1].split("</header>")[0]
     assert "query={query}" in APP  # 서재가 받는다
     assert "const next = searchOver(view.kind, q);" in APP  # 다른 화면에서 치면 서재가 덮인다 (searchNav.ts)
+    # 덮개를 걷을 때는 검색어를 전환 안에서 지운다: 먼저 지우면 서재 전체가 옛 화면으로 찍혀 깜빡인다
+    assert "if (!next) return withTransition(() => {\n      setQuery(q);\n      setOverNow(false);\n    });" in APP
+    assert APP.split("const search = (q: string) => {")[1].split("};")[0].count("setQuery(q)") == 3
     # ⌘F(macOS) / Ctrl+F 로 들어가고, Esc로 지운다
     assert 'e.key.toLowerCase() === "f"' in COMPONENTS and 'e.key === "Escape"' in COMPONENTS
     lib = (ROOT / "ui" / "src" / "Library.tsx").read_text(encoding="utf-8")

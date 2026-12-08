@@ -373,9 +373,16 @@ export default function App() {
   // (Esc·지우기 단추·뒤로) 덮개만 걷혀 하던 화면이 그대로 돌아온다. 검색 결과에서 작품을 열면 그 화면으로 옮긴다.
   const [query, setQuery] = useState("");
   const search = (q: string) => {
-    setQuery(q);
     const next = searchOver(view.kind, q);
-    if (next !== over) withTransition(() => setOverNow(next));
+    if (next === over) return setQuery(q);
+    // 덮개를 걷을 때는 검색어도 화면 전환 안에서 지운다. 먼저 지우면 걸러지지 않은 서재 전체가 전환의 옛 화면으로
+    // 찍혀, 사라지는 동안 검색에 안 맞던 작품들이 깜빡 보인다.
+    if (!next) return withTransition(() => {
+      setQuery(q);
+      setOverNow(false);
+    });
+    setQuery(q);
+    withTransition(() => setOverNow(true));
   };
   const shown: View = over ? { kind: "library" } : view; // 띠·배경이 따르는 화면
   // 파일 고르기 대화상자는 앱 창(pywebview)에 뜬다. 같은 엔진에 붙은 브라우저(개발용)에서는 경로 입력으로.
