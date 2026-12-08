@@ -22,6 +22,7 @@ dependencies = [
     "winrt-windows-ui-notifications>=4.0.1 ; sys_platform == 'win32'",
     "winrt-windows-foundation>=4.0.1 ; sys_platform == 'win32'",
     "winrt-windows-foundation-collections>=4.0.1 ; sys_platform == 'win32'",
+    "cryptography>=45",
 ]
 
 [project.scripts]

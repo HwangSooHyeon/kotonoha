@@ -1,6 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { api, imageUrl, LANG_LABEL, useConnect, type ImportPlan, type Lang, type PlannedBundle, type PlannedWork } from "./api";
+import {
+  api,
+  defaultCombo,
+  imageUrl,
+  LANG_LABEL,
+  usablePresets,
+  useConnect,
+  type ImportPlan,
+  type Lang,
+  type PlannedBundle,
+  type PlannedWork,
+} from "./api";
 import { CompareSheet, ComboPicker, type Choice } from "./Compare";
 import { Button, Icon, Segmented, Sheet } from "./components";
 import { STATUS_LABEL } from "./format";
@@ -272,7 +283,7 @@ export function ImportSheet({ paths, onClose, onDone }: { paths: string[]; onClo
   });
   const [plan, setPlan] = useState<ImportPlan | null>(null);
   const { data: conn } = useConnect();
-  const presets = conn?.presets ?? [];
+  const presets = usablePresets(conn); // 연결된 회사의 프리셋 (없으면 Claude 것: 작업은 연결을 기다린다)
   const [choice, setChoice] = useState<Choice | null>(null); // null: 설정의 기본 조합
   const current: Choice = choice ?? { preset: conn?.custom ? "" : (conn?.preset ?? "balanced"), custom: conn?.custom ?? null };
   const [comparing, setComparing] = useState(false);
@@ -353,7 +364,7 @@ export function ImportSheet({ paths, onClose, onDone }: { paths: string[]; onClo
                 onChange={(v) =>
                   setChoice(
                     v === "custom"
-                      ? { preset: "", custom: current.custom ?? { analysis: "opus:high", translation: "sonnet:medium" } }
+                      ? { preset: "", custom: current.custom ?? defaultCombo(conn) }
                       : { preset: v, custom: null },
                   )
                 }

@@ -45,6 +45,9 @@ const M = msgs({
     relogin: "다시 로그인",
     keyBroken: "API 키를 쓸 수 없어요. 키를 확인하세요.",
     loginNeeded: "Claude Code 로그인이 필요해요.",
+    noAi: (names: string) => `${names}가 연결되지 않았어요. 번역하려면 설정에서 연결하세요.`,
+    noAnyAi: "AI가 연결되지 않았어요. 번역하려면 설정에서 Claude나 GPT를 연결하세요.",
+    aiRecheck: "AI 연결을 다시 확인해야 해요.",
     resumeAfter: "로그인하면 멈춘 작업을 이어서 해요.",
     login: "로그인",
     retry: "다시 시도",
@@ -81,6 +84,9 @@ const M = msgs({
     relogin: "Sign in again",
     keyBroken: "The API key can't be used. Check the key.",
     loginNeeded: "Claude Code needs you to sign in.",
+    noAi: (names: string) => `${names} isn't connected. Connect it in Settings to translate.`,
+    noAnyAi: "No AI is connected. Connect Claude or GPT in Settings to translate.",
+    aiRecheck: "Check your AI connection again.",
     resumeAfter: "Paused jobs continue once you sign in.",
     login: "Sign in",
     retry: "Try again",
@@ -117,6 +123,9 @@ const M = msgs({
     relogin: "ログインし直す",
     keyBroken: "APIキーを使えません。キーを確認してください。",
     loginNeeded: "Claude Code へのログインが必要です。",
+    noAi: (names: string) => `${names} が接続されていません。翻訳するには設定で接続してください。`,
+    noAnyAi: "AI が接続されていません。翻訳するには設定で Claude か GPT を接続してください。",
+    aiRecheck: "AI の接続を確認し直してください。",
     resumeAfter: "ログインすると、止まったジョブを再開します。",
     login: "ログイン",
     retry: "再試行",
@@ -230,7 +239,12 @@ function StatusBanners({ onSetup }: { onSetup: () => void }) {
       )}
       {!s.ready && !authJob && (
         <Banner tone="warn" action={setup(m.connect)}>
-          {s.connection === "api_key" ? m.noKey : m.noClaude} {m.connectToTranslate}
+          {/* 기본 조합이 Claude만 쓰면 전처럼 자세히, GPT가 끼면 연결할 회사 이름으로 */}
+          {!s.ai_ready
+            ? m.noAnyAi
+            : s.need.some((c) => c === "gpt")
+              ? m.noAi(s.need.map((c) => (c === "gpt" ? "GPT" : "Claude")).join("·"))
+              : `${s.connection === "api_key" ? m.noKey : m.noClaude} ${m.connectToTranslate}`}
         </Banner>
       )}
       {s.ready && s.login_expiring && (
@@ -252,7 +266,7 @@ function StatusBanners({ onSetup }: { onSetup: () => void }) {
             </div>
           }
         >
-          {s.connection === "api_key" ? m.keyBroken : m.loginNeeded} {m.resumeAfter}
+          {s.uses.includes("gpt") ? m.aiRecheck : s.connection === "api_key" ? m.keyBroken : m.loginNeeded} {m.resumeAfter}
         </Banner>
       )}
       {s.runner === "busy" && <Banner tone="info">{m.busy}</Banner>}
@@ -292,16 +306,21 @@ export default function App() {
   );
   const [importPaths, setImportPaths] = useState<string[] | null>(null);
   const [pasting, setPasting] = useState(false);
-  // 첫 실행: 모델·연결·안내가 준비되지 않았으면 시작하기 화면 (나중에 하기를 누르면 이번에는 다시 띄우지 않는다)
-  const [setupDismissed, setSetupDismissed] = useState(false);
-  const needsSetup = !!status && (status.assets_missing.length > 0 || !status.ready || !status.notice_seen);
+  // 첫 실행: 시작하기(모델·AI 연결·데이터 안내)를 다 마치기 전에는 시작하기를 떠날 수 없다. 서재로 버튼도 그때 켜진다.
+  // 한 번 마친 뒤로는(setup_done) 연결이 끊겨도 다시 가두지 않는다: 서재 알림으로만 알린다.
+  // finished: 서재로를 누른 순간 (서버의 setup_done이 상태에 실려 오기 전에 되돌아오지 않게)
+  const [finished, setFinished] = useState(false);
+  const locked = !!status && !status.setup_done && !finished;
   useEffect(() => {
-    if (needsSetup && !setupDismissed && view.kind === "library") setView({ kind: "setup", first: true });
-  }, [needsSetup, setupDismissed, view.kind]);
+    if (locked && !(view.kind === "setup" && view.first)) setView({ kind: "setup", first: true });
+  }, [locked, view]);
 
-  const openImport = useCallback((paths: string[]) => {
-    if (paths.length) setImportPaths(paths);
-  }, []);
+  const openImport = useCallback(
+    (paths: string[]) => {
+      if (paths.length && !locked) setImportPaths(paths);
+    },
+    [locked],
+  );
   useEngineEvents({ onDrop: openImport });
   const dragging = useDragOverlay(useCallback(() => setPasting(true), []));
 
@@ -334,7 +353,9 @@ export default function App() {
       : view.kind === "viewer" || view.kind === "bible"
         ? { kind: "work", id: view.workId }
         : { kind: "library" };
-  const openSetup = () => setView({ kind: "setup", first: false, from: view.kind === "setup" ? view.from : view });
+  // 시작하기를 마치기 전(locked)에는 뒤로·톱니바퀴·가져오기·검색이 모두 꺼져 있다
+  const goBack = () => setView(back());
+  const openSetup = () => !locked && setView({ kind: "setup", first: false, from: view.kind === "setup" ? view.from : view });
   // macOS 앱 메뉴의 「설정…」(⌘,)도 같은 화면을 연다 (titlebar.py)
   const openSetupRef = useRef(openSetup);
   openSetupRef.current = openSetup;
@@ -404,29 +425,30 @@ export default function App() {
       <header ref={band} className={under ? "toolbar under" : "toolbar"}>
         <div className="row gap-sm grow min0">
           {/* 검색 덮개에서 뒤로 = 검색어를 지우고 하던 화면으로 */}
-          {(over || view.kind !== "library") && (
-            <Button size="sm" icon="back" onClick={() => (over ? search("") : setView(back()))} title={m.back} />
+          {(over || view.kind !== "library") && !locked && (
+            <Button size="sm" icon="back" onClick={() => (over ? search("") : goBack())} title={m.back} />
           )}
           <Title view={shown} />
         </div>
         <div className="band-tools">
           {health.error && <span className="err small">{m.noEngine}</span>}
-          <SearchField value={query} onChange={search} placeholder={m.search} clearTitle={m.clearSearch} />
+          <SearchField value={query} onChange={search} placeholder={m.search} clearTitle={m.clearSearch} disabled={locked} />
           <div className="band-group" data-no-drag>
             {/* 설정 화면에서 한 번 더 누르면 닫는다 (뒤로와 같이 열기 직전 화면으로) */}
             <Button
               kind="plain"
               icon="gear"
-              onClick={() => (shown.kind === "setup" ? setView(back()) : openSetup())}
+              onClick={() => (shown.kind === "setup" ? goBack() : openSetup())}
+              disabled={locked}
               title={m.settings}
               on={shown.kind === "setup"}
             />
             <ActivityButton onView={viewJob} onOpenWork={(id) => setView({ kind: "work", id })} />
           </div>
           {canPick ? (
-            <ImportMenu onPick={pick} onBibleFile={importBible} />
+            <ImportMenu onPick={pick} onBibleFile={importBible} disabled={locked} />
           ) : (
-            <Button kind="primary" icon="plus" onClick={() => setPasting(true)}>
+            <Button kind="primary" icon="plus" onClick={() => setPasting(true)} disabled={locked}>
               {m.import}
             </Button>
           )}
@@ -445,7 +467,7 @@ export default function App() {
           <Setup
             first={view.first}
             onDone={() => {
-              setSetupDismissed(true);
+              if (view.first) setFinished(true);
               setView(view.first || !view.from ? { kind: "library" } : resume(view.from));
             }}
           />
@@ -534,7 +556,15 @@ export default function App() {
   );
 }
 
-function ImportMenu({ onPick, onBibleFile }: { onPick: (k: "files" | "folder") => void; onBibleFile: () => void }) {
+function ImportMenu({
+  onPick,
+  onBibleFile,
+  disabled,
+}: {
+  onPick: (k: "files" | "folder") => void;
+  onBibleFile: () => void;
+  disabled?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const m = useT(M);
   const ref = useRef<HTMLDivElement>(null);
@@ -546,7 +576,7 @@ function ImportMenu({ onPick, onBibleFile }: { onPick: (k: "files" | "folder") =
   }, [open]);
   return (
     <div className="menu-wrap" ref={ref}>
-      <Button kind="primary" icon="plus" onClick={() => setOpen(!open)}>
+      <Button kind="primary" icon="plus" onClick={() => setOpen(!open)} disabled={disabled}>
         {m.import}
       </Button>
       {open && (

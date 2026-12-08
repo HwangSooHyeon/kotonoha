@@ -430,3 +430,78 @@ def test_bible_files_move_a_series_bible_between_libraries(api, tmp_path):
     with pytest.raises(KeyError):
         lib.work(k["work_id"])
     assert client.delete(f"/api/kept-bibles/{k['work_id']}", headers=H).status_code == 404  # 이미 없다
+
+
+def test_setup_is_done_once_and_stays_done(api, tmp_path, monkeypatch):
+    # 시작하기: 모델·AI 연결·데이터 안내를 다 마치면 setup_done. 그 뒤로는 연결이 끊겨도 다시 가두지 않는다 (12-09)
+    from types import SimpleNamespace
+
+    from kotonoha import assets
+    from kotonoha import connect as C
+
+    monkeypatch.setenv("KOTONOHA_DATA_DIR", str(tmp_path / "data"))
+    client, st, _ = api
+    st.conn = C.Connection(status=lambda: {"installed": True, "logged_in": True})
+    done = lambda: client.get("/api/status", headers=H).json()["setup_done"]
+    # 셋 가운데 하나라도 빠지면 마치지 않았다 (검증 리뷰 12-09: 안내·연결이 빠진 경우를 보지 않았다)
+    monkeypatch.setattr(assets, "missing", lambda _: [])
+    assert done() is False  # 데이터 안내를 아직 확인하지 않았다
+    client.patch("/api/connect", json={"notice_seen": True, "claude_off": True}, headers=H)
+    assert done() is False  # AI가 연결되지 않았다
+    client.patch("/api/connect", json={"claude_off": False}, headers=H)
+    monkeypatch.setattr(assets, "missing", lambda _: [SimpleNamespace(name="base")])
+    assert done() is False  # 모델이 아직 없다
+    monkeypatch.setattr(assets, "missing", lambda _: [])
+    assert done() is True
+    assert C.Connection().settings.setup_done  # 마친 순간 저장된다 (다른 설정을 바꾸지 않아도)
+    client.patch("/api/connect", json={"claude_off": True}, headers=H)
+    s = client.get("/api/status", headers=H).json()
+    assert not s["ready"] and s["setup_done"] is True and C.Connection().settings.setup_done  # 저장됐다
+
+
+def test_people_who_already_have_works_are_not_sent_back_to_first_run(api, tmp_path, monkeypatch):
+    from kotonoha import connect as C
+
+    monkeypatch.setenv("KOTONOHA_DATA_DIR", str(tmp_path / "data"))
+    client, st, _ = api
+    st.conn = C.Connection(status=lambda: {"installed": False, "logged_in": False})
+    assert client.get("/api/status", headers=H).json()["setup_done"] is False
+    root, _ = make_bundle(tmp_path / "vol")
+    plan = client.post("/api/import/plan", json={"paths": [str(root)]}, headers=H).json()
+    client.post("/api/import/commit", json={"plan": plan}, headers=H)
+    assert client.get("/api/status", headers=H).json()["setup_done"] is True
+
+
+def test_status_says_ai_when_no_company_is_connected(api, tmp_path, monkeypatch):
+    # 서재 알림: 아무 회사도 연결되지 않았으면 Claude가 아니라 「AI」를 연결하라고 한다 (QA 12-09)
+    from kotonoha import connect as C
+
+    monkeypatch.setenv("KOTONOHA_DATA_DIR", str(tmp_path / "data"))
+    client, st, _ = api
+    st.conn = C.Connection(status=lambda: {"installed": True, "logged_in": True})
+    assert client.get("/api/status", headers=H).json()["ai_ready"] is True
+    client.patch("/api/connect", json={"claude_off": True}, headers=H)
+    assert client.get("/api/status", headers=H).json()["ai_ready"] is False
+
+
+def test_status_reports_what_the_default_profile_uses_and_needs(api, tmp_path, monkeypatch):
+    # 검증 리뷰 12-09: ai_ready·uses·need가 상태 응답까지 이어지는지 (GPT만 연결된 경우 포함)
+    from kotonoha import connect as C
+
+    monkeypatch.setenv("KOTONOHA_DATA_DIR", str(tmp_path / "data"))
+    client, st, _ = api
+    st.conn = C.Connection(status=lambda: {"installed": True, "logged_in": True, "expiring": True})
+    s = lambda: client.get("/api/status", headers=H).json()
+    assert (s()["uses"], s()["need"], s()["login_expiring"]) == (["claude"], [], True)
+    client.patch("/api/connect", json={"claude_off": True}, headers=H)
+    st.conn.save_openai_key("sk-test-0000", check=lambda k: None)
+    d = s()
+    # 기본 조합을 고른 적이 없으면 연결된 GPT의 추천을 따른다
+    assert d["ai_ready"] is True and (d["uses"], d["need"], d["ready"]) == (["gpt"], [], True)
+    assert d["login_expiring"] is False  # Claude를 끊었으면 Claude Code 만료를 알리지 않는다
+    client.patch("/api/connect", json={"preset": "balanced"}, headers=H)  # Claude 조합을 고르면 Claude가 필요하다
+    d = s()
+    assert (d["uses"], d["need"], d["ready"], d["ai_ready"]) == (["claude"], ["claude"], False, True)
+    client.patch("/api/connect", json={"preset": "gpt-balanced", "claude_off": False}, headers=H)
+    d = s()
+    assert (d["uses"], d["need"], d["ready"], d["login_expiring"]) == (["gpt"], [], True, False)

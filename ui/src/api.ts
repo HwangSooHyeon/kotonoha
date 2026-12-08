@@ -50,10 +50,14 @@ export type Status = {
   connection: "claude_code" | "api_key";
   login_expiring: boolean;
   notice_seen: boolean;
+  setup_done: boolean; // 시작하기를 한 번 다 마쳤다 (그 전에는 시작하기를 떠날 수 없다)
   runner: "running" | "busy" | "auth" | "error" | "stopped" | "none";
   library: string;
   can_pick: boolean;
   presets: string[];
+  uses: ("claude" | "gpt")[]; // 기본 조합이 쓰는 회사
+  need: ("claude" | "gpt")[]; // 그 가운데 연결되지 않은 회사
+  ai_ready: boolean; // 어느 회사든 연결돼 있다
   /** 화면 언어 (""은 운영체제 언어) */
   ui_lang: "" | "ko" | "en" | "ja";
   reduce_transparency: boolean;
@@ -332,8 +336,11 @@ export const cropUrl = (s: Scene, w: number) => imageUrl(`/canvases/${s.canvas_i
 export type TaskState = { state: "idle" | "running" | "waiting" | "done" | "failed" | "cancelled"; output: string; error: string };
 export type PresetInfo = { id: string; label: string; help: string; analysis: string; translation: string };
 export type Combo = { analysis: string; translation: string };
+export type LoginState = { state: "idle" | "waiting" | "done" | "failed" | "cancelled"; error: string; url: string };
 export type Connect = {
   connection: "claude_code" | "api_key";
+  claude_off: boolean; // 구독 연결을 이 앱에서만 끊었다 (Claude Code 로그인은 그대로)
+  claude_ready: boolean;
   preset: string;
   recommended: string;
   custom: Combo | null;
@@ -356,6 +363,21 @@ export type Connect = {
   };
   api_key: { saved: boolean; hint: string };
   presets: PresetInfo[];
+  gpt_presets: PresetInfo[];
+  // GPT (ADR-0008): ChatGPT 요금제 로그인 또는 OpenAI API 키. 고른 쪽만 쓴다
+  openai: {
+    connection: "" | "chatgpt" | "api_key";
+    ready: boolean;
+    chatgpt: {
+      connected: boolean;
+      account: string;
+      expires_at?: number;
+      expiring?: boolean;
+      revoke_unconfirmed?: boolean; // 지난 연결 끊기에서 OpenAI가 폐기를 확인해 주지 않았다
+      login: LoginState;
+    };
+    api_key: { saved: boolean; hint: string };
+  };
   install: TaskState;
   login: TaskState & { url: string };
   assets: {
@@ -393,6 +415,35 @@ export const compareImageUrl = (k: number, page: number, w: number, stamp: strin
   imageUrl("/compare/image", w) + `&k=${k}&page=${page}&s=${encodeURIComponent(stamp)}`;
 
 export const MODEL_LABEL: Record<string, string> = { opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" };
+export const isGpt = (model: string) => model.startsWith("gpt-");
+/** 모델 이름: opus → Opus, gpt-6.2-astra → Astra (버전은 프리셋 설명에 쓴다) */
+export const modelLabel = (model: string) => {
+  if (MODEL_LABEL[model]) return MODEL_LABEL[model];
+  const g = /^gpt-[\d.]+-([a-z]+)$/.exec(model);
+  return g ? g[1][0].toUpperCase() + g[1].slice(1) : model;
+};
+/** 프리셋들이 쓰는 모델 (나온 차례대로, 한 번씩) */
+export const presetModels = (ps: PresetInfo[]) => [
+  ...new Set(ps.flatMap((p) => [p.analysis, p.translation].map((s) => s.split(":")[0]))),
+];
+/** GPT 모델의 전체 이름: gpt-6.2-astra → GPT-6.2 Astra (고르는 목록처럼 회사가 섞이는 곳에) */
+export const modelFullLabel = (model: string) => {
+  const g = /^gpt-([\d.]+)-([a-z]+)$/.exec(model);
+  return g ? `GPT-${g[1]} ${modelLabel(model)}` : modelLabel(model);
+};
+/** 직접 고르기를 처음 열 때의 조합: 쓸 수 있는 회사의 균형 프리셋 */
+export const defaultCombo = (c: Connect | undefined): Combo => {
+  const p = usablePresets(c).find((x) => x.id.endsWith("balanced"));
+  return p ? { analysis: p.analysis, translation: p.translation } : { analysis: "opus:high", translation: "sonnet:medium" };
+};
+/** 가져오기에서 고를 수 있는 프리셋: 연결된 회사의 것 (아무것도 연결되지 않았으면 Claude 것: 작업은 연결될 때까지
+ * 기다린다). 둘 다면 GPT 것에 회사 이름을 붙여 구분한다 */
+export const usablePresets = (c: Connect | undefined): PresetInfo[] => {
+  if (!c) return [];
+  const gpt = c.openai.ready, claude = c.claude_ready || !gpt;
+  if (claude && gpt) return [...c.presets, ...c.gpt_presets.map((p) => ({ ...p, label: `GPT ${p.label}` }))];
+  return gpt ? c.gpt_presets : c.presets;
+};
 export const EFFORT_LABEL = live<Record<string, string>>({
   ko: { low: "낮음", medium: "보통", high: "높음" },
   en: { low: "Low", medium: "Medium", high: "High" },
@@ -400,7 +451,7 @@ export const EFFORT_LABEL = live<Record<string, string>>({
 });
 export const comboLabel = (spec: string) => {
   const [m, e] = spec.split(":");
-  return `${MODEL_LABEL[m] ?? m} · ${EFFORT_LABEL[e] ?? e}`;
+  return `${modelLabel(m)} · ${EFFORT_LABEL[e] ?? e}`;
 };
 
 // ---------- 질의 ----------

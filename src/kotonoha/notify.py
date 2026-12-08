@@ -60,8 +60,9 @@ def alert_text(kind: str) -> str:
                      "Translation failed. See the job list for why.", "翻訳できませんでした。理由はジョブ一覧で確認できます。"),
         "pilot": tr("시험 번역이 끝났어요. 확인하고 이어서 번역해 주세요.",
                     "The trial pages are ready. Check them to continue.", "お試し翻訳が終わりました。確認して続けてください。"),
-        "auth": tr("Claude Code에 다시 로그인해야 이어서 번역해요.",
-                   "Sign in to Claude Code again to continue.", "続けるには Claude Code に再ログインしてください。"),
+        "auth": tr("AI에 다시 로그인하거나 API 키를 확인해야 이어서 번역해요.",
+                   "Sign in to the AI again or check the API key to continue.",
+                   "続けるには AI に再ログインするか、APIキーを確認してください。"),
         "limit": tr("사용 한도에 닿아 멈췄어요. 한도가 풀리면 이어서 번역할 수 있어요.",
                     "Paused at the usage limit. Continue once it resets.", "利用上限で止まりました。上限が戻ったら続けられます。"),
     }[kind]

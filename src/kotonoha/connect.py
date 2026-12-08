@@ -5,10 +5,11 @@
     Installer().start()                    # 공식 설치 프로그램 (사용자가 동의한 뒤에만)
     Login(exe).start(); .submit(code)      # `claude auth login`: 브라우저 로그인, 콜백이 안 되면 코드 붙여 넣기
     KeyStore().save(key)                   # API 키는 운영체제 키체인에만
-    ProviderSwitch(make)                   # 연결 방식을 바꾸면 다음 호출부터 새 제공자로
+    ProviderSwitch(make)                   # 연결 방식을 바꾸면 다음 호출부터 새 제공자로 (모델 이름으로 Claude·GPT를 가른다)
 
-앱은 로그인 정보를 읽거나 저장하거나 중계하지 않는다. 로그인은 Claude Code 자체 흐름으로만 하고, 앱은 그 프로세스를
+Claude: 앱은 로그인 정보를 읽거나 저장하거나 중계하지 않는다. 로그인은 Claude Code 자체 흐름으로만 하고, 앱은 그 프로세스를
 띄우고 출력에 나온 주소를 보여 줄 뿐이다(ADR-0001).
+GPT: ChatGPT 요금제 연결(chatgpt.py, OpenAI가 오픈소스 앱에 문서로 허용한 OAuth) 또는 OpenAI API 키 (ADR-0008).
 """
 
 from __future__ import annotations
@@ -37,7 +38,9 @@ from .i18n import tr
 EXPIRY_WARN_DAYS = 7  # 0단계 검증 1: 로그인은 약 4주 뒤 만료된다. 이만큼 남으면 다시 로그인하라고 알린다
 KEYRING_SERVICE = "Kotonoha"
 KEYRING_USER = "anthropic-api-key"
-CONNECTIONS = ("claude_code", "api_key")
+OPENAI_KEYRING_USER = "openai-api-key"
+CONNECTIONS = ("claude_code", "api_key")  # Claude
+OPENAI_CONNECTIONS = ("", "chatgpt", "api_key")  # GPT: 없음 | ChatGPT 요금제 | OpenAI API 키
 
 # 공식 설치 프로그램 (https://code.claude.com/docs/en/setup.md, 2026-11-30 확인). 관리자 권한이 필요 없다.
 INSTALL_COMMAND = (
@@ -61,20 +64,39 @@ def preset_info(pid: str) -> tuple[str, str]:
                     tr("작품 분석은 Sonnet, 번역은 Haiku. 사용량이 가장 적어요. 먼저 조합 비교로 품질을 확인하세요.",
                        "Sonnet analyzes, Haiku translates. Uses the least. Compare profiles first to check quality.",
                        "作品分析はSonnet、翻訳はHaiku。使用量がいちばん少なくなります。先に組み合わせ比較で品質を確認してください。")),
+        "gpt-quality": (tr("품질 우선", "Quality", "品質優先"),
+                        tr("작품 분석과 번역 모두 GPT-6.2 Astra. 사용량이 가장 많아요.",
+                           "GPT-6.2 Astra for both analysis and translation. Uses the most.",
+                           "作品分析も翻訳もGPT-6.2 Astra。使用量がいちばん多くなります。")),
+        "gpt-balanced": (tr("균형", "Balanced", "バランス"),
+                         tr("작품 분석은 GPT-6.2 Astra, 번역은 GPT-6.2 Sol. 사용량이 적당해요.",
+                            "GPT-6.2 Astra analyzes, GPT-6.2 Sol translates. Moderate usage.",
+                            "作品分析はGPT-6.2 Astra、翻訳はGPT-6.2 Sol。使用量はほどほどです。")),
+        "gpt-economy": (tr("절약", "Economy", "節約"),
+                        tr("작품 분석은 GPT-6.2 Sol, 번역은 GPT-6.1 Terra. 사용량이 가장 적어요. 먼저 조합 비교로 품질을 확인하세요.",
+                           "GPT-6.2 Sol analyzes, GPT-6.1 Terra translates. Uses the least. Compare profiles first to check quality.",
+                           "作品分析はGPT-6.2 Sol、翻訳はGPT-6.1 Terra。使用量がいちばん少なくなります。先に組み合わせ比較で品質を確認してください。")),
     }[pid]
 
 
 PRESET_IDS = ("quality", "balanced", "economy")
+GPT_PRESET_IDS = ("gpt-quality", "gpt-balanced", "gpt-economy")
 
 
 # ---------- 설정 ----------
-PREFS = ("connection", "preset", "custom", "notice_seen", "ui_lang", "reduce_transparency", "check_updates", "pilot",
+PREFS = ("setup_done", "connection", "claude_off", "openai", "preset", "custom", "notice_seen", "ui_lang", "reduce_transparency", "check_updates", "pilot",
          "backdrop")
 
 
 @dataclass
 class Settings:
-    connection: str = "claude_code"  # claude_code (구독 로그인) | api_key
+    # 시작하기를 한 번 다 마쳤다 (모델·AI 연결·데이터 안내). 그 전에는 시작하기를 떠날 수 없고,
+    # 그 뒤로는 연결이 끊겨도 다시 가두지 않는다 (서재 알림으로만 알린다)
+    setup_done: bool = False
+    connection: str = "claude_code"  # Claude: claude_code (구독 로그인) | api_key
+    # 구독 연결을 Kotonoha에서만 끊었다: Claude Code 로그인(터미널에서도 쓰는 것)은 그대로 두고 이 앱만 쓰지 않는다
+    claude_off: bool = False
+    openai: str = ""  # GPT: "" (연결 안 함) | chatgpt (ChatGPT 요금제) | api_key (OpenAI API 키)
     preset: str = ""  # 기본 프리셋. 비어 있으면 추천을 쓴다
     custom: dict | None = None  # {"analysis": "opus:high", "translation": "sonnet:medium"} (직접 고른 조합)
     notice_seen: bool = False  # "이미지와 글자가 AI 제공자로 전송된다" 안내와 저작권 안내를 확인함
@@ -101,6 +123,8 @@ class Settings:
         s = cls(**known, extra={k: v for k, v in d.items() if k not in known})
         if s.connection not in CONNECTIONS:
             s.connection = "claude_code"
+        if s.openai not in OPENAI_CONNECTIONS:
+            s.openai = ""
         if s.backdrop not in BACKDROP_MODES:
             s.backdrop = "cover"
         return s
@@ -296,26 +320,29 @@ class Login(Task):
 
 # ---------- API 키 ----------
 class KeyStore:
-    """API 키는 운영체제의 안전한 저장소(키체인, 자격 증명 관리자)에만 둔다 (ADR-0008)."""
+    """API 키는 운영체제의 안전한 저장소(키체인, 자격 증명 관리자)에만 둔다 (ADR-0008). user: 어느 회사의 키인가."""
+
+    def __init__(self, user: str = KEYRING_USER):
+        self.user = user
 
     def get(self) -> str | None:
         import keyring
 
         try:
-            return keyring.get_password(KEYRING_SERVICE, KEYRING_USER)
+            return keyring.get_password(KEYRING_SERVICE, self.user)
         except Exception:  # noqa: BLE001 — 키체인을 쓸 수 없는 환경
             return None
 
     def save(self, key: str) -> None:
         import keyring
 
-        keyring.set_password(KEYRING_SERVICE, KEYRING_USER, key)
+        keyring.set_password(KEYRING_SERVICE, self.user, key)
 
     def delete(self) -> None:
         import keyring
 
         with suppress(Exception):  # 없으면 그만
-            keyring.delete_password(KEYRING_SERVICE, KEYRING_USER)
+            keyring.delete_password(KEYRING_SERVICE, self.user)
 
 
 def key_hint(key: str | None) -> str:
@@ -349,15 +376,35 @@ class NoKey:
     """API 키 연결을 골랐는데 키가 없다: 부르면 로그인 필요 오류 (작업은 멈추고 화면이 키를 넣으라고 알린다).
     Claude Code로 대신 부르지 않는다: 사용자가 고르지 않은 계정의 사용량을 쓰게 되므로."""
 
+    def __init__(self, message: str | None = None):
+        self.message = message
+
     def complete(self, *a, **kw) -> Completion:
         from .ai.provider import AuthRequired
 
-        raise AuthRequired(tr("API 키가 없습니다. 설정에서 키를 넣으세요.", "No API key. Add one in Settings.",
-                              "APIキーがありません。設定でキーを入力してください。"))
+        raise AuthRequired(self.message or tr("API 키가 없습니다. 설정에서 키를 넣으세요.", "No API key. Add one in Settings.",
+                                              "APIキーがありません。設定でキーを入力してください。"))
 
 
-def make_provider(settings: Callable[[], Settings], keys: KeyStore):
-    """설정대로 제공자를 만든다: 구독 연결이면 Claude Code, API 키 연결이면 그 키 (없으면 NoKey)."""
+def is_gpt(model: str) -> bool:
+    """모델 이름으로 회사를 가른다: gpt-… 는 OpenAI, 나머지(opus, sonnet, haiku)는 Claude."""
+    return model.startswith("gpt-")
+
+
+class Router:
+    """작품 분석과 번역에 서로 다른 회사의 모델을 고를 수 있다 (product-decisions "모델 조합"): 모델 이름으로 보낼 곳을 정한다."""
+
+    def __init__(self, claude, openai):
+        self.claude, self.openai = claude, openai
+
+    def complete(self, system: str, content: list[Block], schema: dict, model: str, effort: str) -> Completion:
+        return (self.openai if is_gpt(model) else self.claude).complete(system, content, schema, model, effort)
+
+
+def make_provider(settings: Callable[[], Settings], keys: KeyStore, openai_keys: KeyStore | None = None,
+                  chatgpt=None):
+    """설정대로 제공자를 만든다. Claude: 구독 연결이면 Claude Code, API 키 연결이면 그 키 (없으면 NoKey).
+    GPT: ChatGPT 요금제 연결이면 그 토큰, API 키면 그 키. 고르지 않은 연결로 대신 부르지 않는다."""
 
     def make():
         s = settings()
@@ -365,17 +412,40 @@ def make_provider(settings: Callable[[], Settings], keys: KeyStore):
             if key := keys.get():
                 from .ai.claude_api import ClaudeAPI
 
-                return ClaudeAPI(key)
-            return NoKey()
-        return ClaudeCodeCLI()
+                claude = ClaudeAPI(key)
+            else:
+                claude = NoKey()
+        elif s.claude_off:  # 연결을 끊었다: 로그인돼 있는 Claude Code로 대신 부르지 않는다
+            claude = NoKey(tr("Claude 연결을 끊었습니다. 설정에서 다시 연결하세요.", "Claude is disconnected. Reconnect it in Settings.",
+                              "Claude の接続を解除しました。設定で接続し直してください。"))
+        else:
+            claude = ClaudeCodeCLI()
+        return Router(claude, make_openai(s, openai_keys, chatgpt))
 
     return make
 
 
-def presets() -> list[dict]:
+def make_openai(s: Settings, openai_keys: KeyStore | None, chatgpt):
+    from .ai.openai_responses import OpenAIResponses
+
+    if s.openai == "chatgpt" and chatgpt is not None and chatgpt.connected():
+        return OpenAIResponses(chatgpt.token, chatgpt.refresh)
+    if s.openai == "api_key" and openai_keys is not None and (key := openai_keys.get()):
+        return OpenAIResponses(lambda: key)
+    if s.openai == "chatgpt":
+        return NoKey(tr("ChatGPT에 로그인해 주세요.", "Sign in with ChatGPT.", "ChatGPT でログインしてください。"))
+    if s.openai == "api_key":
+        return NoKey(tr("OpenAI API 키가 없습니다. 설정에서 키를 넣으세요.", "No OpenAI API key. Add one in Settings.",
+                        "OpenAI の APIキーがありません。設定でキーを入力してください。"))
+    return NoKey(tr("GPT가 연결되어 있지 않습니다. 설정에서 연결하세요.", "GPT isn't connected. Connect it in Settings.",
+                    "GPT が接続されていません。設定で接続してください。"))
+
+
+def presets(ids: tuple[str, ...] = PRESET_IDS) -> list[dict]:
+    """프리셋 목록. 기본은 Claude 것, GPT_PRESET_IDS를 주면 GPT 것."""
     return [{"id": k, "label": preset_info(k)[0], "help": preset_info(k)[1],
-             "analysis": f"{a.model}:{a.effort}", "translation": f"{t.model}:{t.effort}"}
-            for k, (a, t) in PRESETS.items() if k in PRESET_IDS]
+             "analysis": f"{PRESETS[k][0].model}:{PRESETS[k][0].effort}",
+             "translation": f"{PRESETS[k][1].model}:{PRESETS[k][1].effort}"} for k in ids]
 
 
 # ---------- 앱이 쥐는 연결 상태 ----------
@@ -479,11 +549,18 @@ class Connection:
 
     def __init__(self, on_change: Callable[[str], None] = lambda _: None, keys: KeyStore | None = None,
                  installer: Installer | None = None, assets_from: Path | None = None,
-                 status: Callable[[], dict] = claude_status):
+                 status: Callable[[], dict] = claude_status, openai_keys: KeyStore | None = None,
+                 chatgpt_store=None):
+        from .chatgpt import ChatGPTAuth, ChatGPTLogin, ChatGPTStore
+
         self.keys = keys or KeyStore()
+        self.openai_keys = openai_keys or KeyStore(OPENAI_KEYRING_USER)
+        self.chatgpt_store = chatgpt_store or ChatGPTStore()
+        self.chatgpt = ChatGPTAuth(self.chatgpt_store)
+        self.chatgpt_login = ChatGPTLogin(self.chatgpt_store, self._chatgpt_signed_in, lambda: on_change("chatgpt"))
         self._status = status
         self.settings = Settings.load()
-        self.switch = ProviderSwitch(make_provider(lambda: self.settings, self.keys))
+        self.switch = ProviderSwitch(make_provider(lambda: self.settings, self.keys, self.openai_keys, self.chatgpt))
         self.on_change = on_change
         self.installer = installer or Installer()
         self.installer.on_change = self._install_changed
@@ -498,6 +575,8 @@ class Connection:
 
     def _login_changed(self) -> None:
         if self.login.state == "done":
+            if self.settings.claude_off:  # 다시 로그인하면 다시 연결한 것
+                self.update(claude_off=False)
             self._status_cache = None
             self.switch.reset()
         self.on_change("login")
@@ -508,26 +587,86 @@ class Connection:
             self._status_cache = (time.monotonic(), self._status())
         return self._status_cache[1]
 
-    def ready(self) -> bool:
-        """번역을 시작할 수 있게 연결됐나."""
+    def _chatgpt_signed_in(self, tok: dict) -> None:
+        self.chatgpt.accept(tok)
+        if self.settings.openai != "chatgpt":
+            self.update(openai="chatgpt")
+        self.switch.reset()
+
+    def claude_ready(self) -> bool:
         if self.settings.connection == "api_key":
             return bool(self.keys.get())
+        if self.settings.claude_off:
+            return False
         c = self.claude()
         return c.get("installed", False) and c.get("logged_in", False)
+
+    def openai_ready(self) -> bool:
+        o = self.settings.openai
+        return (o == "chatgpt" and self.chatgpt.connected()) or (o == "api_key" and bool(self.openai_keys.get()))
+
+    def combo(self) -> tuple[str, str]:
+        """기본 조합의 (작품 분석 모델, 번역 모델)."""
+        from .ai import PRESETS
+
+        s = self.settings
+        if s.custom:
+            return s.custom["analysis"].partition(":")[0], s.custom["translation"].partition(":")[0]
+        a, t = PRESETS.get(s.preset or self.recommended(None), PRESETS["balanced"])
+        return a.model, t.model
+
+    def recommended(self, claude_status: dict | None) -> str:
+        """권하는 프리셋: Claude가 연결돼 있으면 요금제를 보고, Claude 없이 GPT만 연결돼 있으면 GPT 균형."""
+        if not self.claude_ready() and self.openai_ready():
+            return "gpt-balanced"
+        return recommend(self.settings.connection, claude_status)
+
+    def uses(self) -> list[str]:
+        """기본 조합이 쓰는 회사 ("claude" | "gpt", 나온 차례대로)."""
+        return list(dict.fromkeys("gpt" if is_gpt(m) else "claude" for m in self.combo()))
+
+    def need(self) -> list[str]:
+        """기본 조합이 쓰는데 연결되지 않은 회사: 서재 알림이 그 회사 이름으로 연결하라고 한다."""
+        return [c for c in self.uses() if not (self.openai_ready() if c == "gpt" else self.claude_ready())]
+
+    def ready(self) -> bool:
+        """번역을 시작할 수 있게 연결됐나: 기본 조합이 쓰는 회사가 모두 연결됐다."""
+        return all(self.openai_ready() if is_gpt(m) else self.claude_ready() for m in self.combo())
 
     def to_dict(self) -> dict:
         s = self.settings
         claude = self.claude()
         key = self.keys.get()
-        rec = recommend(s.connection, claude)
+        rec = self.recommended(claude)
         return {
-            "connection": s.connection, "preset": s.preset or rec, "recommended": rec, "custom": s.custom,
+            "connection": s.connection, "claude_off": s.claude_off, "claude_ready": self.claude_ready(), "preset": s.preset or rec, "recommended": rec,
+            "custom": s.custom,
             "notice_seen": s.notice_seen, "ready": self.ready(), "claude": claude,
             "ui_lang": s.ui_lang, "reduce_transparency": s.reduce_transparency, "check_updates": s.check_updates,
             "pilot": s.pilot, "backdrop": s.backdrop, "backdrop_image": backdrop_version(),
             "api_key": {"saved": bool(key), "hint": key_hint(key)}, "presets": presets(),
+            "gpt_presets": presets(GPT_PRESET_IDS),
+            "openai": self.openai_dict(),
             "install": self.installer.to_dict(), "login": self.login.to_dict(), "assets": self.download.to_dict(),
         }
+
+    def openai_dict(self) -> dict:
+        key = self.openai_keys.get()
+        info = self.chatgpt_store.info()
+        return {"connection": self.settings.openai, "ready": self.openai_ready(),
+                "chatgpt": {"connected": self.chatgpt.connected(), "account": info.get("account", ""),
+                            # 지난 연결 끊기에서 OpenAI가 폐기를 확인해 주지 않았다 (다음 로그인까지)
+                            "revoke_unconfirmed": bool(info.get("revoke_unconfirmed")),
+                            **self._chatgpt_expiry(info.get("refresh_expires_at")),
+                            "login": self.chatgpt_login.to_dict()},
+                "api_key": {"saved": bool(key), "hint": key_hint(key)}}
+
+    @staticmethod
+    def _chatgpt_expiry(ts) -> dict:
+        """ChatGPT 로그인이 이어지는 기한 (Claude의 expires_at·expiring과 같은 모양). 쓰면 refresh로 늘어난다."""
+        if not isinstance(ts, (int, float)) or ts <= 0:
+            return {}
+        return {"expires_at": ts, "expiring": ts - time.time() < EXPIRY_WARN_DAYS * 86400}
 
     def update(self, **changes) -> None:
         s = self.settings
@@ -535,6 +674,11 @@ class Connection:
             if changes["connection"] not in CONNECTIONS:
                 raise ValueError(f"bad connection {changes['connection']}")
             s.connection = changes["connection"]
+            self.switch.reset()
+        if "openai" in changes:
+            if changes["openai"] not in OPENAI_CONNECTIONS:
+                raise ValueError(f"bad openai connection {changes['openai']}")
+            s.openai = changes["openai"]
             self.switch.reset()
         if "preset" in changes:
             if changes["preset"] and changes["preset"] not in PRESETS:
@@ -555,6 +699,11 @@ class Connection:
         for k in ("reduce_transparency", "check_updates", "pilot"):
             if k in changes:
                 setattr(s, k, bool(changes[k]))
+        if "setup_done" in changes:
+            s.setup_done = bool(changes["setup_done"])
+        if "claude_off" in changes:
+            s.claude_off = bool(changes["claude_off"])
+            self.switch.reset()
         s.save()
 
     def save_key(self, key: str, check: Callable[[str], None] | None = None) -> None:
@@ -576,15 +725,51 @@ class Connection:
         self.keys.delete()
         self.switch.reset()
 
+    # ---------- GPT ----------
+    def save_openai_key(self, key: str, check: Callable[[str], None] | None = None) -> None:
+        """OpenAI API 키: 쓸 수 있는지 먼저 확인하고(요금이 들지 않는 모델 목록 조회) 키체인에 넣는다."""
+        from .ai.openai_responses import list_models
+
+        key = key.strip()
+        if not key.startswith("sk-"):
+            raise ValueError(tr("OpenAI API 키는 sk-로 시작합니다", "OpenAI API keys start with sk-",
+                                 "OpenAI の APIキーは sk- で始まります"))
+        (check or (lambda k: list_models(k, plan=False)))(key)
+        self.openai_keys.save(key)
+        self.update(openai="api_key")
+        self.switch.reset()
+
+    def delete_openai_key(self) -> None:
+        self.openai_keys.delete()
+        self.switch.reset()
+
+    def chatgpt_disconnect(self) -> None:
+        self.chatgpt_login.cancel()
+        self.chatgpt.disconnect()
+        self.switch.reset()
+
+    def openai_models(self) -> list[dict]:
+        """지금 GPT 연결로 고를 수 있는 모델 (계정마다 다르다)."""
+        from .ai.openai_responses import list_models
+
+        if self.settings.openai == "chatgpt" and self.chatgpt.connected():
+            return list_models(self.chatgpt.token(), plan=True)
+        if self.settings.openai == "api_key" and (key := self.openai_keys.get()):
+            return list_models(key, plan=False)
+        return []
+
+
+GPT_MODEL = re.compile(r"^gpt-[a-z0-9][a-z0-9.\-]{0,60}$")
+
 
 def valid_combo(c: dict) -> dict:
-    """직접 고른 조합: {"analysis": "모델:노력치", "translation": "모델:노력치"}."""
+    """직접 고른 조합: {"analysis": "모델:노력치", "translation": "모델:노력치"}. GPT 모델은 계정마다 달라 모양만 본다."""
     from .ai import EFFORTS, MODEL_NAMES
 
     out = {}
     for k in ("analysis", "translation"):
         model, _, effort = str(c.get(k, "")).partition(":")
-        if model not in MODEL_NAMES or effort not in EFFORTS:
+        if (model not in MODEL_NAMES and not GPT_MODEL.match(model)) or effort not in EFFORTS:
             raise ValueError(f"bad {k} {c.get(k)}")
         out[k] = f"{model}:{effort}"
     return out

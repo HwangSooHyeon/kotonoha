@@ -59,6 +59,10 @@ PRESETS = {
     "quality": (ModelChoice("opus", "high"), ModelChoice("opus", "medium")),
     "balanced": (ModelChoice("opus", "high"), ModelChoice("sonnet", "medium")),
     "economy": (ModelChoice("sonnet", "high"), ModelChoice("haiku", "medium")),  # 조합 비교로 품질을 먼저 확인
+    # GPT: 같은 짜임 (2026-12-08 같은 3쪽 비교. 절약은 Luna가 쪽 번호를 빠뜨려서 Terra)
+    "gpt-quality": (ModelChoice("gpt-6.2-astra", "high"), ModelChoice("gpt-6.2-astra", "medium")),
+    "gpt-balanced": (ModelChoice("gpt-6.2-astra", "high"), ModelChoice("gpt-6.2-sol", "medium")),
+    "gpt-economy": (ModelChoice("gpt-6.2-sol", "high"), ModelChoice("gpt-6.1-terra", "medium")),
 }
 MODEL_NAMES = ("opus", "sonnet", "haiku")
 EFFORTS = ("low", "medium", "high")

@@ -7,6 +7,9 @@ import {
   api,
   comboLabel,
   dropKeptBible,
+  modelFullLabel,
+  modelLabel,
+  presetModels,
   LANG_LABEL,
   token,
   useConnect,
@@ -18,6 +21,7 @@ import {
   type BackdropPref,
   type Connect,
   type KeptBible,
+  type PresetInfo,
   type Update,
 } from "./api";
 import { backdropImageUrl } from "./Backdrop";
@@ -30,11 +34,17 @@ const PLAN_LABEL: Record<string, string> = { max_5x: "Max (5x)", max_20x: "Max (
 const date = (t?: number) => (t ? new Date(t * 1000).toLocaleDateString(LOCALE[uiLang()], { month: "long", day: "numeric" }) : "");
 const REPO = "https://github.com/HwangSooHyeon/kotonoha";
 
+/** 을/를: 마지막 한글 글자에 받침이 있으면 「을」 (「AI 연결」을, 「모델과 글꼴 받기」를) */
+function josa(s: string) {
+  const h = [...s].reverse().find((ch) => ch >= "가" && ch <= "힣");
+  return h && (h.charCodeAt(0) - 0xac00) % 28 ? "을" : "를";
+}
+
 const M = msgs({
   ko: {
     firstTitle: "시작하기",
     settingsTitle: "설정",
-    firstLead: "번역에 필요한 것을 차례로 준비해요. 터미널은 필요 없어요.",
+    firstLead: "번역에 필요한 것을 차례로 준비해요.",
     settingsLead: "화면, 연결, 모델 조합, 모델 파일을 바꿀 수 있어요.",
     language: "화면 언어",
     auto: (name: string) => `운영체제 따라가기 (${name})`,
@@ -49,7 +59,6 @@ const M = msgs({
     refetch: "다시 받기",
     fetchFailed: (e: string) => `받지 못했어요: ${e}`,
     // 2. 연결
-    connectTitle: "Claude 연결",
     subscription: "Claude 구독 (Claude Code)",
     apiKey: "API 키",
     needClaudeCode: "구독으로 번역하려면 Claude Code가 필요해요. Anthropic의 공식 설치 프로그램(claude.ai)을 내려받아 실행해요. 관리자 권한은 필요 없어요.",
@@ -76,10 +85,25 @@ const M = msgs({
     newKey: "새 키로 바꾸기",
     checking: "확인하는 중…",
     checkSave: "확인하고 저장",
+    limitNote: (app: string) => `사용 한도는 ${app} 앱과 공유해요. Kotonoha가 쓴 만큼 ${app}에서 쓸 수 있는 양이 줄어요.`,
+    // GPT
+    aiTitle: "AI 연결",
+    aiCaption: "둘 다 연결해 두면 작품 분석과 번역에 서로 다른 회사의 모델을 고를 수도 있어요.",
+    aiLater: "나중에 설정에서 바꿀 수 있어요.",
+    connected: "연결됨",
+    claudeHow: "Claude 구독(Pro 이상)이나 Anthropic API 키로 연결해요.",
+    gptHow: "ChatGPT 유료 요금제나 OpenAI API 키로 연결해요.",
+    chatgptLogin: "ChatGPT 로그인",
+    gptLoginLead: "ChatGPT 유료 요금제(Plus, Pro, Business 등) 계정으로 로그인해요. 무료 요금제로는 쓸 수 없어요.",
+    disconnect: "연결 끊기",
+    reconnect: "다시 연결",
+    gptKeyLead: "OpenAI API 키로 연결해요(platform.openai.com에서 발급). 사용한 만큼 키에 청구돼요. 키는 이 PC의 키체인에만 저장해요.",
     // 3. 안내
     noticeTitle: "보내는 데이터와 저작권",
     dataNotice:
-      "번역할 때 페이지 이미지(줄인 것)와 인식한 글자가 Anthropic으로 전송돼요. 앱은 그 밖에 아무것도 수집하지 않고, 오류 기록도 이 PC에만 남겨요. 전송된 데이터를 모델 학습에 쓸지는 Claude 계정의 개인정보 설정이나 API 조직 설정을 따르니, 필요하면 먼저 확인하세요.",
+      "번역할 때 페이지 이미지(줄인 것)와 인식한 글자가 고른 모델의 회사(Claude는 Anthropic, GPT는 OpenAI)로 전송돼요. 앱은 그 밖에 아무것도 수집하지 않고, 오류 기록도 이 PC에만 남겨요. 전송된 데이터를 모델 학습에 쓸지는 각 계정의 데이터 설정이나 API 조직 설정을 따르니, 필요하면 먼저 확인하세요.",
+    privacyChatGPT: "ChatGPT 데이터 설정",
+    privacyOpenAI: "OpenAI 개인정보 처리방침",
     privacyClaude: "Claude 개인정보 설정",
     privacyCenter: "Anthropic 개인정보 센터",
     apiTerms: "API 이용 약관",
@@ -94,6 +118,12 @@ const M = msgs({
     apiRecommend: "API 키는 사용한 만큼 청구돼서 균형을 추천해요.",
     planRecommend: (plan: string) => `요금제(${plan})에 맞춰 추천했어요.`,
     presetHint: "가져오기 화면에서 작품마다 바꾸거나, 샘플 몇 쪽으로 조합을 비교해 볼 수 있어요.",
+    gptRecommend: (label: string) => `GPT를 연결해서 ${label}을 추천했어요.`,
+    gptPresets: "GPT로 번역해요.",
+    needConnect: (co: string) => `${co}를 연결하면 고를 수 있어요.`,
+    needAi: "AI를 연결하면 고를 수 있어요.",
+    revokeUnconfirmed:
+      "이 기기에서는 연결을 끊었지만, OpenAI가 로그인 정보 폐기를 확인해 주지 않았어요. ChatGPT 설정에서 Kotonoha 연결을 지워 주세요.",
     // 일반
     generalTitle: "일반",
     reduceTransparency: "투명도 줄이기",
@@ -160,13 +190,13 @@ const M = msgs({
     notices: "제3자 고지 전문",
     // 아래
     toLibrary: "서재로",
-    later: "나중에 하기",
+    remaining: (steps: string) => `${steps}${josa(steps)} 마치면 서재로 갈 수 있어요.`,
     close: "닫기",
   },
   en: {
     firstTitle: "Get started",
     settingsTitle: "Settings",
-    firstLead: "Let's get everything ready for translating, one step at a time. No terminal needed.",
+    firstLead: "Let's get everything ready for translating, one step at a time.",
     settingsLead: "Change the display, connection, model profile and model files.",
     language: "Language",
     auto: (name: string) => `Follow the system (${name})`,
@@ -179,7 +209,6 @@ const M = msgs({
     fetch: (mb: string) => `Download (${mb})`,
     refetch: "Try again",
     fetchFailed: (e: string) => `Couldn't download: ${e}`,
-    connectTitle: "Connect Claude",
     subscription: "Claude subscription (Claude Code)",
     apiKey: "API key",
     needClaudeCode: "Translating with a subscription needs Claude Code. Kotonoha downloads and runs Anthropic's official installer (claude.ai). No admin rights needed.",
@@ -206,9 +235,23 @@ const M = msgs({
     newKey: "Replace with a new key",
     checking: "Checking…",
     checkSave: "Check and save",
+    limitNote: (app: string) => `Usage limits are shared with the ${app} app. Whatever Kotonoha uses comes out of what you can use in ${app}.`,
+    aiTitle: "Connect AI",
+    aiCaption: "Connect both and you can even pick models from different companies for analysis and translation.",
+    aiLater: "You can change this later in Settings.",
+    connected: "Connected",
+    claudeHow: "Connect with a Claude subscription (Pro or higher) or an Anthropic API key.",
+    gptHow: "Connect with a paid ChatGPT plan or an OpenAI API key.",
+    chatgptLogin: "ChatGPT sign-in",
+    gptLoginLead: "Sign in with a paid ChatGPT plan (Plus, Pro, Business and so on). The free plan can't be used.",
+    disconnect: "Disconnect",
+    reconnect: "Reconnect",
+    gptKeyLead: "Connect with an OpenAI API key (from platform.openai.com). Usage is billed to the key. The key is stored only in this computer's keychain.",
     noticeTitle: "Data and copyright",
     dataNotice:
-      "When translating, reduced page images and the recognized text are sent to Anthropic. The app collects nothing else, and error logs stay on this computer. Whether sent data is used for model training follows your Claude account's privacy settings or your API organization's settings, so check them first if it matters to you.",
+      "When translating, reduced page images and the recognized text are sent to the company of the model you picked (Anthropic for Claude, OpenAI for GPT). The app collects nothing else, and error logs stay on this computer. Whether sent data is used for model training follows each account's data settings or your API organization's settings, so check them first if it matters to you.",
+    privacyChatGPT: "ChatGPT data controls",
+    privacyOpenAI: "OpenAI privacy policy",
     privacyClaude: "Claude privacy settings",
     privacyCenter: "Anthropic Privacy Center",
     apiTerms: "API commercial terms",
@@ -222,6 +265,12 @@ const M = msgs({
     apiRecommend: "API keys are billed by usage, so Balanced is recommended.",
     planRecommend: (plan: string) => `Recommended for your plan (${plan}).`,
     presetHint: "You can change it per work in the import screen, or compare profiles on a few sample pages.",
+    gptRecommend: (label: string) => `GPT is connected, so ${label} is recommended.`,
+    gptPresets: "Translates with GPT.",
+    needConnect: (co: string) => `Connect ${co} to pick these.`,
+    needAi: "Connect an AI to pick these.",
+    revokeUnconfirmed:
+      "Disconnected on this computer, but OpenAI didn't confirm revoking the sign-in. Remove Kotonoha in your ChatGPT settings.",
     generalTitle: "General",
     reduceTransparency: "Reduce transparency",
     backdrop: "Background",
@@ -284,13 +333,13 @@ const M = msgs({
     credits: "Models, fonts and libraries used",
     notices: "Full third-party notices",
     toLibrary: "Go to library",
-    later: "Later",
+    remaining: (steps: string) => `Finish ${steps} to go to the library.`,
     close: "Close",
   },
   ja: {
     firstTitle: "はじめに",
     settingsTitle: "設定",
-    firstLead: "翻訳に必要なものを順番に準備します。ターミナルは必要ありません。",
+    firstLead: "翻訳に必要なものを順番に準備します。",
     settingsLead: "表示、接続、モデルの組み合わせ、モデルファイルを変更できます。",
     language: "表示言語",
     auto: (name: string) => `OSに合わせる (${name})`,
@@ -303,7 +352,6 @@ const M = msgs({
     fetch: (mb: string) => `ダウンロード (${mb})`,
     refetch: "再試行",
     fetchFailed: (e: string) => `ダウンロードできませんでした: ${e}`,
-    connectTitle: "Claude との接続",
     subscription: "Claude のサブスクリプション (Claude Code)",
     apiKey: "APIキー",
     needClaudeCode: "サブスクリプションで翻訳するには Claude Code が必要です。Anthropic の公式インストーラー (claude.ai) をダウンロードして実行します。管理者権限は不要です。",
@@ -330,9 +378,23 @@ const M = msgs({
     newKey: "新しいキーに変更",
     checking: "確認中…",
     checkSave: "確認して保存",
+    limitNote: (app: string) => `使用上限は ${app} アプリと共有されます。Kotonoha が使った分だけ ${app} で使える量が減ります。`,
+    aiTitle: "AI の接続",
+    aiCaption: "両方つないでおくと、作品分析と翻訳に別の会社のモデルを選ぶこともできます。",
+    aiLater: "あとから設定で変えられます。",
+    connected: "接続済み",
+    claudeHow: "Claude のサブスクリプション (Pro 以上) か Anthropic の APIキーで接続します。",
+    gptHow: "ChatGPT の有料プランか OpenAI の APIキーで接続します。",
+    chatgptLogin: "ChatGPT ログイン",
+    gptLoginLead: "ChatGPT の有料プラン (Plus、Pro、Business など) のアカウントでログインします。無料プランでは使えません。",
+    disconnect: "接続を解除",
+    reconnect: "接続し直す",
+    gptKeyLead: "OpenAI の APIキー (platform.openai.com で発行) で接続します。使った分だけキーに請求されます。キーはこのPCのキーチェーンにだけ保存します。",
     noticeTitle: "送信するデータと著作権",
     dataNotice:
-      "翻訳するときに、縮小したページ画像と認識した文字が Anthropic に送信されます。アプリはそれ以外を何も収集せず、エラーの記録もこのPCにだけ残します。送信したデータをモデルの学習に使うかどうかは、Claude アカウントのプライバシー設定または API の組織設定に従います。必要に応じて先に確認してください。",
+      "翻訳するときに、縮小したページ画像と認識した文字が、選んだモデルの会社 (Claude は Anthropic、GPT は OpenAI) に送信されます。アプリはそれ以外を何も収集せず、エラーの記録もこのPCにだけ残します。送信したデータをモデルの学習に使うかどうかは、各アカウントのデータ設定または API の組織設定に従います。必要に応じて先に確認してください。",
+    privacyChatGPT: "ChatGPT のデータコントロール",
+    privacyOpenAI: "OpenAI プライバシーポリシー",
     privacyClaude: "Claude のプライバシー設定",
     privacyCenter: "Anthropic プライバシーセンター",
     apiTerms: "API 利用規約",
@@ -346,6 +408,11 @@ const M = msgs({
     apiRecommend: "APIキーは使った分だけ請求されるため、バランスをおすすめします。",
     planRecommend: (plan: string) => `プラン (${plan}) に合わせておすすめしました。`,
     presetHint: "取り込み画面で作品ごとに変えたり、数ページのサンプルで組み合わせを比較したりできます。",
+    gptRecommend: (label: string) => `GPT を接続したので${label}をおすすめしました。`,
+    gptPresets: "GPT で翻訳します。",
+    needConnect: (co: string) => `${co} を接続すると選べます。`,
+    needAi: "AI を接続すると選べます。",
+    revokeUnconfirmed: "このパソコンでは接続を解除しましたが、OpenAI がログイン情報の破棄を確認しませんでした。ChatGPT の設定で Kotonoha を削除してください。",
     generalTitle: "一般",
     reduceTransparency: "透明度を下げる",
     backdrop: "背景",
@@ -408,7 +475,7 @@ const M = msgs({
     credits: "使用しているモデル・フォント・ライブラリ",
     notices: "サードパーティ通知の全文",
     toLibrary: "ライブラリへ",
-    later: "あとで",
+    remaining: (steps: string) => `${steps}を済ませるとライブラリへ進めます。`,
     close: "閉じる",
   },
 });
@@ -790,6 +857,201 @@ function Models({ c, act }: { c: Connect; act: Act }) {
 }
 
 // ---------- 연결 ----------
+// ---------- 연결 (Claude·GPT 공용 부품: 같은 상황은 같은 모양과 같은 문구) ----------
+type Co = "claude" | "gpt";
+const APP_OF: Record<Co, string> = { claude: "Claude", gpt: "ChatGPT" };
+
+/** 연결 방법: 요금제 로그인 | API 키 */
+function MethodPicker({ value, login, onChange }: { value: string; login: [string, string]; onChange: (v: string) => void }) {
+  const m = useT(M);
+  return (
+    <Segmented
+      value={value}
+      options={[
+        { value: login[0], label: login[1] },
+        { value: "api_key", label: m.apiKey },
+      ]}
+      onChange={onChange}
+    />
+  );
+}
+
+/** 연결된 상태 한 줄 */
+function OkLine({ children }: { children: ReactNode }) {
+  return (
+    <div className="setup-ok">
+      <Icon name="check" size={16} /> {children}
+    </div>
+  );
+}
+
+/** 요금제 연결의 한도 안내 (API 키에는 없다) */
+function LimitNote({ co }: { co: Co }) {
+  const m = useT(M);
+  return <div className="small muted">{m.limitNote(APP_OF[co])}</div>;
+}
+
+/** 브라우저 로그인 기다리기: 스피너, 열리지 않았을 때의 주소, (Claude: 코드 칸) 취소 */
+function WaitLogin({ url, onCancel, children }: { url: string; onCancel: () => void; children?: ReactNode }) {
+  const m = useT(M);
+  return (
+    <>
+      <div className="setup-wait">
+        <span className="spinner" /> {m.loginWait}
+      </div>
+      {url && (
+        <div className="small muted">
+          {m.loginUrl} <span className="setup-url">{url}</span>
+        </div>
+      )}
+      <div className="row gap-sm">
+        {children}
+        <Button size="sm" kind="plain" onClick={onCancel}>
+          {m.cancel}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+function LoginFailed({ error }: { error: string }) {
+  const m = useT(M);
+  return <div className="err small">{m.loginFailed(error)}</div>;
+}
+
+/** 연결된 요금제: 상태 줄(…· 로그인은 …까지) → (곧 만료) → 한도 → (다시 로그인 실패) → [다시 로그인] [연결 끊기] */
+function ConnectedBox({
+  co,
+  line,
+  expiresAt,
+  expiring,
+  login,
+  onRelogin,
+  onDisconnect,
+}: {
+  co: Co;
+  line: ReactNode;
+  expiresAt?: number;
+  expiring?: boolean;
+  login: { state: string; error: string };
+  onRelogin: () => void;
+  onDisconnect: () => void;
+}) {
+  const m = useT(M);
+  return (
+    <div className="setup-col">
+      <OkLine>
+        {line}
+        {expiresAt && <span className="muted">{m.loginUntil(date(expiresAt))}</span>}
+      </OkLine>
+      {expiring && <div className="warn-text small">{m.expiring}</div>}
+      <LimitNote co={co} />
+      {login.state === "failed" && <LoginFailed error={login.error} />}
+      <div className="row gap-sm">
+        <Button size="sm" onClick={onRelogin} disabled={login.state === "running"}>
+          {m.relogin}
+        </Button>
+        <Button size="sm" onClick={onDisconnect}>
+          {m.disconnect}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** 아직 로그인하지 않은 요금제 연결: 안내 → 한도 → (실패) → 브라우저로 로그인. 기다리는 동안은 WaitLogin만 */
+function LoginBox({
+  co,
+  lead,
+  login,
+  busy = false,
+  startLabel,
+  onStart,
+  onCancel,
+  waitExtra,
+}: {
+  co: Co;
+  lead: string;
+  login: { state: string; url: string; error: string };
+  busy?: boolean;
+  startLabel?: string;
+  onStart: () => void;
+  onCancel: () => void;
+  waitExtra?: ReactNode;
+}) {
+  const m = useT(M);
+  if (login.state === "waiting")
+    return (
+      <div className="setup-col">
+        <WaitLogin url={login.url} onCancel={onCancel}>
+          {waitExtra}
+        </WaitLogin>
+      </div>
+    );
+  return (
+    <div className="setup-col">
+      <p>{lead}</p>
+      <LimitNote co={co} />
+      {login.state === "failed" && <LoginFailed error={login.error} />}
+      <div className="row gap-sm">
+        <Button kind="primary" onClick={onStart} disabled={busy}>
+          {login.state === "failed" ? m.relogin : (startLabel ?? m.browserLogin)}
+        </Button>
+        {busy && <span className="spinner" />}
+      </div>
+    </div>
+  );
+}
+
+/** API 키 칸: 안내, 저장된 키, 새 키 넣기 (확인하고 저장) */
+function ApiKeyBox({
+  lead,
+  placeholder,
+  saved,
+  path,
+  act,
+}: {
+  lead: string;
+  placeholder: string;
+  saved: { saved: boolean; hint: string };
+  path: string;
+  act: Act;
+}) {
+  const m = useT(M);
+  const [key, setKey] = useState("");
+  return (
+    <div className="setup-col">
+      <p>{lead}</p>
+      {saved.saved && (
+        <OkLine>
+          {m.savedKey(saved.hint)}
+          <Button size="sm" kind="plain" onClick={() => act.mutate({ path, method: "DELETE" })}>
+            {m.remove}
+          </Button>
+        </OkLine>
+      )}
+      <div className="row gap-sm">
+        <input
+          className="field grow"
+          type="password"
+          autoComplete="off"
+          value={key}
+          onChange={(e) => setKey(e.target.value)}
+          placeholder={saved.saved ? m.newKey : placeholder}
+        />
+        <Button
+          kind="primary"
+          size="sm"
+          disabled={!key.trim() || act.isPending}
+          onClick={() => act.mutate({ path, method: "PUT", json: { key } }, { onSuccess: () => setKey("") })}
+        >
+          {act.isPending ? m.checking : m.checkSave}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function ClaudeCode({ c, act }: { c: Connect; act: Act }) {
   const m = useT(M);
   const [code, setCode] = useState("");
@@ -816,108 +1078,152 @@ function ClaudeCode({ c, act }: { c: Connect; act: Act }) {
       </div>
     );
   }
-  if (cl.logged_in && c.login.state !== "waiting") {
+  const L = c.login;
+  const setOff = (off: boolean) => act.mutate({ path: "/connect", method: "PATCH", json: { claude_off: off } });
+  if (cl.logged_in && !c.claude_off && L.state !== "waiting") {
     return (
-      <div className="setup-col">
-        <div className="setup-ok">
-          <Icon name="check" size={16} /> Claude Code {cl.version} · {planLabel}
-          {cl.expires_at && <span className="muted">{m.loginUntil(date(cl.expires_at))}</span>}
-        </div>
-        {cl.expiring && <div className="warn-text small">{m.expiring}</div>}
-        <div className="row gap-sm">
-          <Button size="sm" onClick={() => act.mutate({ path: "/connect/login" })}>
-            {m.relogin}
-          </Button>
-        </div>
-      </div>
+      <ConnectedBox
+        co="claude"
+        line={`Claude Code ${cl.version} · ${planLabel}`}
+        expiresAt={cl.expires_at}
+        expiring={cl.expiring}
+        login={L}
+        onRelogin={() => act.mutate({ path: "/connect/login" })}
+        onDisconnect={() => setOff(true)}
+      />
     );
   }
-  const L = c.login;
+  // 끊었지만 Claude Code에는 로그인돼 있다: 브라우저 없이 다시 연결만
+  const quick = cl.logged_in && c.claude_off;
   return (
-    <div className="setup-col">
-      <p>{m.loginLead}</p>
-      {L.state === "waiting" ? (
+    <LoginBox
+      co="claude"
+      lead={m.loginLead}
+      login={L}
+      busy={L.state === "running"}
+      startLabel={quick ? m.reconnect : undefined}
+      onStart={() => (quick ? setOff(false) : act.mutate({ path: "/connect/login" }))}
+      onCancel={() => act.mutate({ path: "/connect/login", method: "DELETE" })}
+      waitExtra={
         <>
-          <div className="setup-wait">
-            <span className="spinner" /> {m.loginWait}
-          </div>
-          {L.url && (
-            <div className="small muted">
-              {m.loginUrl} <span className="setup-url">{L.url}</span>
-            </div>
-          )}
-          <div className="row gap-sm">
-            <input className="field grow" value={code} onChange={(e) => setCode(e.target.value)} placeholder={m.codePlaceholder} />
-            <Button size="sm" onClick={() => act.mutate({ path: "/connect/login/code", json: { code } })} disabled={!code.trim()}>
-              {m.send}
-            </Button>
-            <Button size="sm" kind="plain" onClick={() => act.mutate({ path: "/connect/login", method: "DELETE" })}>
-              {m.cancel}
-            </Button>
-          </div>
+          <input className="field grow" value={code} onChange={(e) => setCode(e.target.value)} placeholder={m.codePlaceholder} />
+          <Button size="sm" onClick={() => act.mutate({ path: "/connect/login/code", json: { code } })} disabled={!code.trim()}>
+            {m.send}
+          </Button>
         </>
-      ) : (
-        <div className="row gap-sm">
-          <Button kind="primary" onClick={() => act.mutate({ path: "/connect/login" })} disabled={L.state === "running"}>
-            {m.browserLogin}
-          </Button>
-          {L.state === "running" && <span className="spinner" />}
-        </div>
-      )}
-      {L.state === "failed" && <div className="err small">{m.loginFailed(L.error)}</div>}
-    </div>
+      }
+    />
   );
 }
 
-function ApiKey({ c, act }: { c: Connect; act: Act }) {
+function ChatGPT({ c, act }: { c: Connect; act: Act }) {
   const m = useT(M);
-  const [key, setKey] = useState("");
+  const g = c.openai.chatgpt;
+  const L = g.login;
+  if (g.connected && L.state !== "waiting") {
+    return (
+      <ConnectedBox
+        co="gpt"
+        line={`ChatGPT${g.account ? ` · ${g.account}` : ""}`}
+        expiresAt={g.expires_at}
+        expiring={g.expiring}
+        login={L}
+        onRelogin={() => act.mutate({ path: "/connect/chatgpt" })}
+        onDisconnect={() => act.mutate({ path: "/connect/chatgpt", method: "DELETE" })}
+      />
+    );
+  }
   return (
-    <div className="setup-col">
-      <p>{m.keyLead}</p>
-      {c.api_key.saved && (
-        <div className="setup-ok">
-          <Icon name="check" size={16} /> {m.savedKey(c.api_key.hint)}
-          <Button size="sm" kind="plain" onClick={() => act.mutate({ path: "/connect/api-key", method: "DELETE" })}>
-            {m.remove}
-          </Button>
-        </div>
-      )}
-      <div className="row gap-sm">
-        <input
-          className="field grow"
-          type="password"
-          autoComplete="off"
-          value={key}
-          onChange={(e) => setKey(e.target.value)}
-          placeholder={c.api_key.saved ? m.newKey : "sk-ant-…"}
-        />
-        <Button
-          kind="primary"
-          size="sm"
-          disabled={!key.trim() || act.isPending}
-          onClick={() => act.mutate({ path: "/connect/api-key", method: "PUT", json: { key } }, { onSuccess: () => setKey("") })}
-        >
-          {act.isPending ? m.checking : m.checkSave}
-        </Button>
-      </div>
-    </div>
+    <>
+      {g.revoke_unconfirmed && <div className="warn-text small">{m.revokeUnconfirmed}</div>}
+      <LoginBox
+        co="gpt"
+        lead={m.gptLoginLead}
+        login={L}
+        onStart={() => act.mutate({ path: "/connect/chatgpt" })}
+        onCancel={() => act.mutate({ path: "/connect/chatgpt/login", method: "DELETE" })}
+      />
+    </>
   );
 }
 
-function ConnectBox({ c, act }: { c: Connect; act: Act }) {
+function ClaudeConnect({ c, act }: { c: Connect; act: Act }) {
   const m = useT(M);
   return (
     <>
-      <Segmented
+      <MethodPicker
         value={c.connection}
-        options={[
-          { value: "claude_code", label: m.subscription },
-          { value: "api_key", label: m.apiKey },
-        ]}
+        login={["claude_code", m.subscription]}
         onChange={(v) => act.mutate({ path: "/connect", method: "PATCH", json: { connection: v } })}
       />
-      {c.connection === "claude_code" ? <ClaudeCode c={c} act={act} /> : <ApiKey c={c} act={act} />}
+      {c.connection === "claude_code" ? (
+        <ClaudeCode c={c} act={act} />
+      ) : (
+        <ApiKeyBox lead={m.keyLead} placeholder="sk-ant-…" saved={c.api_key} path="/connect/api-key" act={act} />
+      )}
+    </>
+  );
+}
+
+function GptConnect({ c, act }: { c: Connect; act: Act }) {
+  const m = useT(M);
+  // 아직 고르지 않았으면 ChatGPT 로그인을 먼저 보여 준다 (고르는 순간 저장)
+  const method = c.openai.connection || "chatgpt";
+  return (
+    <>
+      <MethodPicker
+        value={method}
+        login={["chatgpt", m.chatgptLogin]}
+        onChange={(v) => act.mutate({ path: "/connect", method: "PATCH", json: { openai: v } })}
+      />
+      {method === "chatgpt" ? (
+        <ChatGPT c={c} act={act} />
+      ) : (
+        <ApiKeyBox lead={m.gptKeyLead} placeholder="sk-…" saved={c.openai.api_key} path="/connect/openai-key" act={act} />
+      )}
+    </>
+  );
+}
+
+/** 회사 이름 옆의 모델들: GPT-6.2 Astra · Sol · GPT-6.1 Terra (같은 판이면 앞을 생략) */
+function modelsLine(ps: PresetInfo[]) {
+  let prev = "";
+  return presetModels(ps)
+    .map((id) => {
+      const full = modelFullLabel(id);
+      const ver = full.startsWith("GPT-") ? full.split(" ")[0] : "";
+      const out = ver && ver === prev ? modelLabel(id) : full;
+      prev = ver;
+      return out;
+    })
+    .join(" · ");
+}
+
+/** AI 연결 (시작하기 2단계와 설정이 같다): 회사를 고르고 그 회사의 연결 칸. 회사가 늘어도 카드만 는다 */
+function AiConnect({ c, act, first }: { c: Connect; act: Act; first: boolean }) {
+  const m = useT(M);
+  const [co, setCo] = useState<Co>(c.openai.ready && !c.claude_ready ? "gpt" : "claude");
+  const card = (id: Co, name: string, models: string, how: string, ready: boolean) => (
+    <button key={id} type="button" className={`preset-card${co === id ? " on" : ""}`} onClick={() => setCo(id)}>
+      <div className="row gap-sm baseline">
+        <b>{name}</b>
+        {ready && <span className="lang-tag ok-tag">{m.connected}</span>}
+      </div>
+      <div className="small muted">{models}</div>
+      <div className="small">{how}</div>
+    </button>
+  );
+  return (
+    <>
+      <div className="preset-cards">
+        {card("claude", "Claude", modelsLine(c.presets), m.claudeHow, c.claude_ready)}
+        {card("gpt", "GPT", modelsLine(c.gpt_presets), m.gptHow, c.openai.ready)}
+      </div>
+      <div className="small muted">
+        {m.aiCaption}
+        {first && ` ${m.aiLater}`}
+      </div>
+      {co === "claude" ? <ClaudeConnect c={c} act={act} /> : <GptConnect c={c} act={act} />}
     </>
   );
 }
@@ -932,6 +1238,8 @@ function Notice({ c, act, confirm }: { c: Connect; act: Act; confirm: boolean })
         {ext("https://claude.ai/settings/data-privacy-controls", m.privacyClaude)}
         {ext("https://privacy.claude.com/", m.privacyCenter)}
         {ext("https://www.anthropic.com/legal/commercial-terms", m.apiTerms)}
+        {ext("https://chatgpt.com/#settings/DataControls", m.privacyChatGPT)}
+        {ext("https://openai.com/policies/privacy-policy/", m.privacyOpenAI)}
       </div>
       <p>{m.copyrightNotice}</p>
       {confirm && !c.notice_seen && (
@@ -948,13 +1256,42 @@ function Notice({ c, act, confirm }: { c: Connect; act: Act; confirm: boolean })
 function Presets({ c, act }: { c: Connect; act: Act }) {
   const m = useT(M);
   const planLabel = PLAN_LABEL[c.claude.plan ?? ""] ?? (c.claude.plan || c.claude.subscription || m.loggedIn);
+  // 고른 탭이 없으면 지금 기본 조합의 회사 (연결하면서 추천이 바뀌면 따라간다)
+  const [picked, setCo] = useState<Co | null>(null);
+  const co: Co = picked ?? (c.preset.startsWith("gpt-") ? "gpt" : "claude");
+  const list = co === "gpt" ? c.gpt_presets : c.presets;
+  // 두 회사가 같은 규칙: 연결된 회사의 조합만 고를 수 있다 (QA 12-09: 전에는 아무것도 연결되지 않으면 Claude 것만 켜져 있었다)
+  const usable = co === "gpt" ? c.openai.ready : c.claude_ready;
+  const rec = c.gpt_presets.find((p) => p.id === c.recommended);
+  const caption = !usable
+    ? c.claude_ready || c.openai.ready
+      ? m.needConnect(co === "gpt" ? "GPT" : "Claude")
+      : m.needAi
+    : co === "gpt"
+      ? rec && !c.claude_ready
+        ? m.gptRecommend(rec.label)
+        : m.gptPresets
+      : c.connection === "api_key"
+        ? m.apiRecommend
+        : m.planRecommend(planLabel);
   return (
     <div className="setup-col">
+      <div className="row">
+        <Segmented
+          value={co}
+          options={[
+            { value: "claude", label: "Claude" },
+            { value: "gpt", label: "GPT" },
+          ]}
+          onChange={(v) => setCo(v as Co)}
+        />
+      </div>
       <div className="preset-cards">
-        {c.presets.map((p) => (
+        {list.map((p) => (
           <button
             key={p.id}
             type="button"
+            disabled={!usable}
             className={`preset-card${c.preset === p.id && !c.custom ? " on" : ""}`}
             onClick={() => act.mutate({ path: "/connect", method: "PATCH", json: { preset: p.id, custom: null } })}
           >
@@ -970,7 +1307,7 @@ function Presets({ c, act }: { c: Connect; act: Act }) {
         ))}
       </div>
       <div className="small muted">
-        {c.connection === "api_key" ? m.apiRecommend : m.planRecommend(planLabel)} {m.presetHint}
+        {caption} {usable && m.presetHint}
       </div>
     </div>
   );
@@ -1089,7 +1426,24 @@ export function Setup({ onDone, first }: { onDone: () => void; first: boolean })
   if (!c) return <div className="loading" />;
   const baseReady = c.assets.missing.length === 0;
   const allDone = baseReady && c.ready && c.notice_seen;
-  const err = act.error && <div className="err small">{String((act.error as Error).message).replace(/^\d+ /, "")}</div>;
+  // AI 연결 단계는 어느 회사든 연결되면 끝난다. 기본 조합의 회사가 연결되지 않았으면(c.ready 아님) 기본 조합 단계가 남는다
+  // (정확성 리뷰 12-09: GPT가 「연결됨」인데 AI 연결이 남았다고 했다)
+  const anyAi = c.claude_ready || c.openai.ready;
+  // 첫 실행에서 아직 남은 단계 (서재로 버튼 옆에 적는다. 다 마치면 사라지고 버튼이 켜진다)
+  const left = [
+    !baseReady && m.assetsTitle,
+    !anyAi && m.aiTitle,
+    !c.notice_seen && m.noticeTitle,
+    anyAi && !c.ready && m.presetTitle,
+  ].filter(
+    (x): x is string => !!x,
+  );
+  const finish = () =>
+    first ? act.mutate({ path: "/connect", method: "PATCH", json: { setup_done: true } }, { onSuccess: onDone }) : onDone();
+  // 연결 오류는 그 회사의 칸 아래에 (설정에서는 Claude·GPT 칸이 따로 있다)
+  const errCo: Co = /openai|chatgpt/.test(act.variables?.path ?? "") || "openai" in ((act.variables?.json as object) ?? {}) ? "gpt" : "claude";
+  const errFor = (co: Co) =>
+    act.error && errCo === co && <div className="err small">{String((act.error as Error).message).replace(/^\d+ /, "")}</div>;
   return (
     <section className="page setup">
       <header className="setup-head">
@@ -1109,14 +1463,15 @@ export function Setup({ onDone, first }: { onDone: () => void; first: boolean })
           <Step n={1} title={m.assetsTitle} done={baseReady && c.assets.state !== "running"}>
             <FirstAssets c={c} act={act} />
           </Step>
-          <Step n={2} title={m.connectTitle} done={c.ready}>
-            <ConnectBox c={c} act={act} />
-            {err}
+          <Step n={2} title={m.aiTitle} done={anyAi}>
+            <AiConnect c={c} act={act} first />
+            {errFor("claude")}
+            {errFor("gpt")}
           </Step>
           <Step n={3} title={m.noticeTitle} done={c.notice_seen}>
             <Notice c={c} act={act} confirm />
           </Step>
-          <Step n={4} title={m.presetTitle} done={!!c.preset}>
+          <Step n={4} title={m.presetTitle} done={anyAi && c.ready}>
             <Presets c={c} act={act} />
           </Step>
         </>
@@ -1125,9 +1480,10 @@ export function Setup({ onDone, first }: { onDone: () => void; first: boolean })
           <Section title={m.generalTitle}>
             <General c={c} act={act} />
           </Section>
-          <Section title={m.connectTitle}>
-            <ConnectBox c={c} act={act} />
-            {err}
+          <Section title={m.aiTitle}>
+            <AiConnect c={c} act={act} first={false} />
+            {errFor("claude")}
+            {errFor("gpt")}
           </Section>
           <Section title={m.presetTitle}>
             <Presets c={c} act={act} />
@@ -1146,8 +1502,9 @@ export function Setup({ onDone, first }: { onDone: () => void; first: boolean })
       )}
 
       <footer className="setup-foot">
-        <Button kind={allDone ? "primary" : "glass"} onClick={onDone}>
-          {allDone ? m.toLibrary : first ? m.later : m.close}
+        {first && left.length > 0 && <span className="muted small">{m.remaining(left.map((x) => `「${x}」`).join(", "))}</span>}
+        <Button kind={allDone ? "primary" : "glass"} onClick={finish} disabled={first && !allDone}>
+          {allDone || first ? m.toLibrary : m.close}
         </Button>
       </footer>
     </section>

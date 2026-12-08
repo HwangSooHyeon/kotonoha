@@ -398,7 +398,7 @@ def test_the_screen_under_the_search_stays_alive_and_comes_back_as_it_was():
     assert 'inert={over}' in APP and '${over ? " under-search" : ""}' in APP
     assert re.search(r'\{over && \(\n\s*<div ref=\{searchLayer\} className="content search-layer">', APP)
     assert "setOverNow(false);\n        setViewNow(v);" in APP  # 다른 화면으로 옮기면 덮개를 걷는다
-    assert 'onClick={() => (over ? search("") : setView(back()))}' in APP  # 덮개에서 뒤로 = 지우기
+    assert 'onClick={() => (over ? search("") : goBack())}' in APP  # 덮개에서 뒤로 = 지우기
     assert "const under = useScrolledUnder(over ? searchLayer : scroller" in APP
     assert "paused={over}" in APP
     viewer = (ROOT / "ui" / "src" / "Viewer.tsx").read_text(encoding="utf-8")
@@ -408,7 +408,35 @@ def test_the_screen_under_the_search_stays_alive_and_comes_back_as_it_was():
 
 
 def test_the_settings_button_closes_settings_when_pressed_again():
-    assert 'onClick={() => (shown.kind === "setup" ? setView(back()) : openSetup())}' in APP
+    assert 'onClick={() => (shown.kind === "setup" ? goBack() : openSetup())}' in APP
+
+
+def test_first_run_cannot_be_left_until_it_is_finished():
+    # 12-09: 「나중에 하기」 대신, 다 마치기 전에는 시작하기를 떠날 수 없다 (서재로는 꺼져 있고 남은 단계를 옆에 적는다)
+    assert 'const locked = !!status && !status.setup_done && !finished;' in APP
+    assert re.search(r'if \(locked && !\(view\.kind === "setup" && view\.first\)\) setView\(\{ kind: "setup", first: true \}\)', APP)
+    for guard in ('(over || view.kind !== "library") && !locked &&', 'disabled={locked} />', "disabled={locked}\n",
+                  "<ImportMenu onPick={pick} onBibleFile={importBible} disabled={locked} />",
+                  'const openSetup = () => !locked &&', "if (paths.length && !locked) setImportPaths(paths);"):
+        assert guard in APP, guard
+    setup = (ROOT / "ui" / "src" / "Setup.tsx").read_text(encoding="utf-8")
+    assert 'disabled={first && !allDone}' in setup and "later:" not in setup
+    assert "m.remaining(left." in setup and 'json: { setup_done: true }' in setup
+
+
+def test_presets_follow_one_rule_for_both_companies_and_empty_library_does_not_scroll():
+    # QA 12-09: 연결되지 않은 회사의 조합은 Claude든 GPT든 꺼진다. 빈 서재는 알림 띠가 있어도 스크롤이 없다
+    setup = (ROOT / "ui" / "src" / "Setup.tsx").read_text(encoding="utf-8")
+    assert 'const usable = co === "gpt" ? c.openai.ready : c.claude_ready;' in setup
+    # 검증 리뷰 12-09: 위 줄만 남고 동작이 깨져도 통과하지 않게, 쓰는 자리까지
+    assert "disabled={!usable}" in setup
+    assert "const allDone = baseReady && c.ready && c.notice_seen;" in setup
+    assert "const anyAi = c.claude_ready || c.openai.ready;" in setup and "done={anyAi}" in setup
+    assert "anyAi && !c.ready && m.presetTitle" in setup and "done={anyAi && c.ready}" in setup
+    assert "if (view.first) setFinished(true);" in APP
+    assert "{!s.ai_ready\n            ? m.noAnyAi" in APP
+    css = (ROOT / "ui" / "src" / "styles.css").read_text(encoding="utf-8")
+    assert ".content:has(> .empty) {\n  display: flex;\n  flex-direction: column;" in css and ".content > .empty {\n  flex: 1;\n  height: auto;" in css
 
 
 def test_search_finds_an_original_title_by_its_names_in_other_languages(tmp_path):

@@ -102,7 +102,8 @@ shorten(region, text, capacity, profile) -> str               # 말풍선에 안
       # 오류 종류: LimitReached(reset_at?), Refused, Transient, BadOutput, AuthRequired
   ```
 
-  - 어댑터: `ClaudeCodeCLI`(구독 로그인), `ClaudeAPI`(API 키), GPT(SIWC 로그인, API 키)
+  - 어댑터: `ClaudeCodeCLI`(구독 로그인), `ClaudeAPI`(API 키), `OpenAIResponses`(SIWC 로그인 또는 API 키. 요청은 같고 토큰만 다르다)
+  - 모델 이름으로 회사를 가른다: `gpt-…`는 OpenAI, 나머지는 Claude (`connect.Router`)
   - v1.x에 추가: Grok CLI, Gemini API
 
 ### 2.5 지우기 `cleaning`

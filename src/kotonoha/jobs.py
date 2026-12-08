@@ -280,7 +280,7 @@ class Runner:
                 self.lib.pause(job_id, "limit")
         except AuthRequired as e:
             self.lib.pause(job_id, "auth")
-            note(tr("Claude Code 로그인이 필요합니다: {e}", "Sign in to Claude Code: {e}", "Claude Code へのログインが必要です: {e}", e=e))
+            note(tr("AI 연결을 확인해 주세요: {e}", "Check the AI connection: {e}", "AI の接続を確認してください: {e}", e=e))
             result = "auth"
         except Transient as e:
             self.lib.wait(job_id, self.clock() + TRANSIENT_WAIT, "transient")
