@@ -237,7 +237,7 @@ def test_scrollbar_has_no_track_and_starts_below_the_band():
 def test_search_lives_in_the_band_and_filters_the_library():
     assert "<SearchField" in APP.split('<div className="band-tools">')[1].split("</header>")[0]
     assert "query={query}" in APP  # 서재가 받는다
-    assert "if (step.go) setView(resume(step.go));" in APP  # 다른 화면에서 치면 서재로 (searchNav.ts)
+    assert "const next = searchOver(view.kind, q);" in APP  # 다른 화면에서 치면 서재가 덮인다 (searchNav.ts)
     # ⌘F(macOS) / Ctrl+F 로 들어가고, Esc로 지운다
     assert 'e.key.toLowerCase() === "f"' in COMPONENTS and 'e.key === "Escape"' in COMPONENTS
     lib = (ROOT / "ui" / "src" / "Library.tsx").read_text(encoding="utf-8")
@@ -353,33 +353,36 @@ def run_search_nav(tmp_path, body: str):
         pytest.skip("node 없음")
     script = tmp_path / "nav.mts"
     src = (ROOT / "ui" / "src" / "searchNav.ts").as_uri()
-    script.write_text(f'import {{ searchStep, forgetOnLeave }} from "{src}";\n{body}\n', encoding="utf-8")
+    script.write_text(f'import {{ searchOver }} from "{src}";\n{body}\n', encoding="utf-8")
     out = subprocess.run([node, "--experimental-strip-types", "--no-warnings", str(script)],
                          capture_output=True, text=True, timeout=30, check=True)
     return json.loads(out.stdout)
 
 
-def test_clearing_a_search_returns_to_the_screen_it_started_from(tmp_path):
+def test_searching_from_another_screen_covers_it_and_clearing_pops_back(tmp_path):
     got = run_search_nav(tmp_path, """
-const lib = { kind: "library" }, work = { kind: "work", id: 3 }, other = { kind: "work", id: 9 };
-let from = null, view = work; const trail = [];
-const type = (q) => { const s = searchStep(view, q, from, lib); from = s.from; if (s.go) view = s.go; trail.push(view.kind + (view.id ?? "")); };
-type("b"); type("bj"); type("");                         // 작품 3에서 검색 → 서재 → 지우면 작품 3
-const back = view;
-view = work; type("b"); view = other; from = forgetOnLeave(view, from); type("");   // 결과에서 작품 9를 열고 지움
-const stay = view;
-view = work; type("b"); view = other; from = forgetOnLeave(view, from); view = lib; from = forgetOnLeave(view, from); type("");
-const leftAndBack = view;                                 // 결과에서 작품 9를 열었다 서재로 돌아와 지움 → 서재에 그대로
-view = lib; from = null; type("b"); type("");             // 서재에서 시작했으면 서재에 그대로
-console.log(JSON.stringify({ trail, back, stay, leftAndBack, end: view }));""")
-    assert got["trail"][:3] == ["library", "library", "work3"]
-    assert got["back"] == {"kind": "work", "id": 3}
-    assert got["stay"] == {"kind": "work", "id": 9}  # 검색 결과에서 연 작품에 그대로
-    assert got["end"] == {"kind": "library"}
-    assert got["leftAndBack"] == {"kind": "library"}  # 작품 3으로 끌려가지 않는다
+const steps = [];
+for (const [kind, q] of [["viewer", "b"], ["viewer", "bj"], ["viewer", ""], ["library", "b"], ["library", ""], ["setup", "x"]]) {
+  steps.push(searchOver(kind, q));
+}
+console.log(JSON.stringify(steps));""")
+    # 결과 보기에서 검색 → 덮임(계속) → 지우면 걷힘 / 서재에서 검색하면 덮지 않음 / 설정에서도 덮임
+    assert got == [True, True, False, False, False, True]
+
+
+def test_the_screen_under_the_search_stays_alive_and_comes_back_as_it_was():
+    # 밑 화면은 지우지 않고 숨기기만 한다: 편집 중·고른 영역·스크롤이 그대로 (내비게이션의 pop처럼)
+    assert 'inert={over}' in APP and '${over ? " under-search" : ""}' in APP
+    assert re.search(r'\{over && \(\n\s*<div ref=\{searchLayer\} className="content search-layer">', APP)
+    assert "setOverNow(false);\n        setViewNow(v);" in APP  # 다른 화면으로 옮기면 덮개를 걷는다
+    assert 'onClick={() => (over ? search("") : setView(back()))}' in APP  # 덮개에서 뒤로 = 지우기
+    assert "const under = useScrolledUnder(over ? searchLayer : scroller" in APP
+    assert "paused={over}" in APP
+    viewer = (ROOT / "ui" / "src" / "Viewer.tsx").read_text(encoding="utf-8")
+    assert 'if (paused || t.tagName === "INPUT"' in viewer and "}, [pages.length, editing, paused]);" in viewer
+    assert re.search(r"(?m)^\.content\.under-search \{\n  visibility: hidden;\n\}", CSS)
+    assert re.search(r"(?m)^\.search-layer \{\n  position: absolute;\n  inset: 0;\n\}", CSS)
 
 
 def test_the_settings_button_closes_settings_when_pressed_again():
-    assert 'onClick={() => (view.kind === "setup" ? setView(back()) : openSetup())}' in APP
-    assert "const step = searchStep<View>(view, q, searchFrom.current, { kind: \"library\" });" in APP
-    assert "searchFrom.current = forgetOnLeave(view, searchFrom.current);\n  }, [view]);" in APP
+    assert 'onClick={() => (shown.kind === "setup" ? setView(back()) : openSetup())}' in APP

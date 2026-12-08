@@ -90,7 +90,7 @@ console.log(JSON.stringify([
 def test_each_view_gets_its_own_backdrop():
     # 작품·설정집: 표지를 깔고, 결과 보기: 색만, 서재·설정: 표지 없음 — 그 위에 설정(pref)이 고른 방식
     assert (
-        'mode={view.kind === "work" || view.kind === "bible" ? "cover" : view.kind === "viewer" ? "tint" : "none"}'
+        'mode={shown.kind === "work" || shown.kind === "bible" ? "cover" : shown.kind === "viewer" ? "tint" : "none"}'
         in APP
     )
     assert 'pref={status?.backdrop ?? { mode: "cover", image: null }}' in APP

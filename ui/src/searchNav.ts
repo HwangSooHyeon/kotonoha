@@ -1,14 +1,8 @@
-// 띠의 검색과 화면 옮기기. 다른 화면에서 검색을 시작하면 서재로 가고, 서재에 있는 채로 검색어를 지우면
-// 검색을 시작한 화면으로 돌아간다. 검색 결과에서 다른 화면으로 옮겼으면 돌아가지 않는다 (그 화면이 새 자리다).
-type Kinded = { kind: string };
+// 띠의 검색. 서재가 아닌 화면에서 검색하면 서재를 그 위에 덮어 보이고(밑 화면은 그대로 살려 둔다), 검색어를 지우면
+// 덮개만 걷는다: 밑 화면이 편집 중이던 것·고른 영역·스크롤까지 그대로 돌아온다 (내비게이션의 pop처럼).
+// 검색 결과에서 작품을 열거나 다른 화면으로 옮기면 덮개와 밑 화면을 함께 바꾼다 (App.tsx setView).
 
-/** 검색어가 q로 바뀔 때: 옮겨 갈 화면(없으면 null)과 기억해 둘 "검색을 시작한 화면". */
-export function searchStep<V extends Kinded>(view: V, q: string, from: V | null, library: V): { go: V | null; from: V | null } {
-  if (q) return view.kind === "library" ? { go: null, from } : { go: library, from: view };
-  return { go: from && view.kind === "library" ? from : null, from: null };
-}
-
-/** 화면이 바뀔 때: 서재를 떠났으면 시작한 화면은 잊는다. */
-export function forgetOnLeave<V extends Kinded>(view: V, from: V | null): V | null {
-  return view.kind === "library" ? from : null;
+/** 검색어가 q로 바뀔 때 서재를 덮어 보일지. kind: 밑에 있는(덮개가 아닌) 화면. */
+export function searchOver(kind: string, q: string): boolean {
+  return !!q && kind !== "library";
 }

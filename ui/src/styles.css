@@ -678,6 +678,14 @@ img {
   padding: calc(var(--band) + 12px) 14px 14px;
   overflow: hidden;
 }
+/* 검색 덮개 (App.tsx): 다른 화면 위에 서재를 띄운다. 밑 화면은 숨기기만 한다(상태·스크롤을 그대로 둔다) */
+.search-layer {
+  position: absolute;
+  inset: 0;
+}
+.content.under-search {
+  visibility: hidden;
+}
 .page {
   max-width: 1180px;
   margin: 0 auto;

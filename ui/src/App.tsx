@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityButton } from "./Activity";
 import { Backdrop } from "./Backdrop";
 import { useDragZone, useScrolledUnder } from "./band";
-import { forgetOnLeave, searchStep } from "./searchNav";
+import { searchOver } from "./searchNav";
 import { BibleScreen } from "./Bible";
 import {
   api,
@@ -279,8 +279,17 @@ export default function App() {
     document.documentElement.toggleAttribute("data-reduce-transparency", !!status?.reduce_transparency);
   }, [status?.reduce_transparency]);
   const [view, setViewNow] = useState<View>({ kind: "library" });
+  // 검색 덮개: 다른 화면에서 검색하는 동안 서재를 그 위에 보인다 (searchNav.ts). 화면을 옮기면 걷힌다.
+  const [over, setOverNow] = useState(false);
   // 화면을 바꿀 때는 짧게 겹쳐 바뀐다 (지원하는 웹뷰에서만)
-  const setView = useCallback((v: View) => withTransition(() => setViewNow(v)), []);
+  const setView = useCallback(
+    (v: View) =>
+      withTransition(() => {
+        setOverNow(false);
+        setViewNow(v);
+      }),
+    [],
+  );
   const [importPaths, setImportPaths] = useState<string[] | null>(null);
   const [pasting, setPasting] = useState(false);
   // 첫 실행: 모델·연결·안내가 준비되지 않았으면 시작하기 화면 (나중에 하기를 누르면 이번에는 다시 띄우지 않는다)
@@ -360,38 +369,38 @@ export default function App() {
       window.removeEventListener("pywebviewready", ready);
     };
   }, []);
-  // 띠의 검색: 서재의 작품을 제목·지은이로 거른다. 다른 화면에서 치면 서재로 가고, 그 자리에서 검색어를 지우면
-  // (Esc·지우기 단추) 검색을 시작한 화면으로 돌아간다. 검색 결과에서 작품을 열었으면 그 화면에 그대로 있는다.
+  // 띠의 검색: 서재의 작품을 제목·지은이로 거른다. 다른 화면에서 치면 서재가 그 위에 덮이고, 검색어를 지우면
+  // (Esc·지우기 단추·뒤로) 덮개만 걷혀 하던 화면이 그대로 돌아온다. 검색 결과에서 작품을 열면 그 화면으로 옮긴다.
   const [query, setQuery] = useState("");
-  const searchFrom = useRef<View | null>(null);
-  useEffect(() => {
-    searchFrom.current = forgetOnLeave(view, searchFrom.current);
-  }, [view]);
   const search = (q: string) => {
     setQuery(q);
-    const step = searchStep<View>(view, q, searchFrom.current, { kind: "library" });
-    searchFrom.current = step.from;
-    if (step.go) setView(resume(step.go));
+    const next = searchOver(view.kind, q);
+    if (next !== over) withTransition(() => setOverNow(next));
   };
+  const shown: View = over ? { kind: "library" } : view; // 띠·배경이 따르는 화면
   // 파일 고르기 대화상자는 앱 창(pywebview)에 뜬다. 같은 엔진에 붙은 브라우저(개발용)에서는 경로 입력으로.
   const canPick = (status?.can_pick ?? false) && !!window.pywebview;
   // 창 맨 위 띠: 빈 곳을 끌면 창이 움직이고(macOS), 내용이 밑으로 스크롤되면 흐림과 가는 줄이 생긴다
   const band = useRef<HTMLElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const searchLayer = useRef<HTMLDivElement>(null);
   useDragZone(band);
-  const under = useScrolledUnder(scroller, view);
+  const under = useScrolledUnder(over ? searchLayer : scroller, over ? "search" : view);
 
   return (
     <main className="app" data-engine={health.data ? "ok" : health.error ? "error" : "pending"}>
       <Backdrop
-        workId={view.kind === "work" ? view.id : view.kind === "bible" || view.kind === "viewer" ? view.workId : -1}
-        mode={view.kind === "work" || view.kind === "bible" ? "cover" : view.kind === "viewer" ? "tint" : "none"}
+        workId={shown.kind === "work" ? shown.id : shown.kind === "bible" || shown.kind === "viewer" ? shown.workId : -1}
+        mode={shown.kind === "work" || shown.kind === "bible" ? "cover" : shown.kind === "viewer" ? "tint" : "none"}
         pref={status?.backdrop ?? { mode: "cover", image: null }}
       />
       <header ref={band} className={under ? "toolbar under" : "toolbar"}>
         <div className="row gap-sm grow min0">
-          {view.kind !== "library" && <Button size="sm" icon="back" onClick={() => setView(back())} title={m.back} />}
-          <Title view={view} />
+          {/* 검색 덮개에서 뒤로 = 검색어를 지우고 하던 화면으로 */}
+          {(over || view.kind !== "library") && (
+            <Button size="sm" icon="back" onClick={() => (over ? search("") : setView(back()))} title={m.back} />
+          )}
+          <Title view={shown} />
         </div>
         <div className="band-tools">
           {health.error && <span className="err small">{m.noEngine}</span>}
@@ -401,9 +410,9 @@ export default function App() {
             <Button
               kind="plain"
               icon="gear"
-              onClick={() => (view.kind === "setup" ? setView(back()) : openSetup())}
+              onClick={() => (shown.kind === "setup" ? setView(back()) : openSetup())}
               title={m.settings}
-              on={view.kind === "setup"}
+              on={shown.kind === "setup"}
             />
             <ActivityButton onView={viewJob} onOpenWork={(id) => setView({ kind: "work", id })} />
           </div>
@@ -417,7 +426,13 @@ export default function App() {
         </div>
       </header>
 
-      <div ref={scroller} className={view.kind === "viewer" ? "content content-full" : "content"}>
+      {/* 검색 덮개가 있는 동안 밑 화면은 보이지 않고 누를 수 없지만 그대로 살아 있다 (걷으면 그 상태로 돌아온다) */}
+      <div
+        ref={scroller}
+        className={`${view.kind === "viewer" ? "content content-full" : "content"}${over ? " under-search" : ""}`}
+        inert={over}
+        aria-hidden={over || undefined}
+      >
         {view.kind !== "viewer" && view.kind !== "setup" && <StatusBanners onSetup={openSetup} />}
         {view.kind === "setup" && (
           <Setup
@@ -459,10 +474,24 @@ export default function App() {
             jobId={view.jobId}
             startCanvas={view.canvas}
             onPage={(canvas) => (lastCanvas.current[view.jobId] = canvas)}
+            paused={over}
             onBible={(target) => setView({ kind: "bible", workId: view.workId, target })}
           />
         )}
       </div>
+
+      {over && (
+        <div ref={searchLayer} className="content search-layer">
+          <StatusBanners onSetup={openSetup} />
+          <Library
+            onOpen={(id) => setView({ kind: "work", id })}
+            onPick={pick}
+            canPick={canPick}
+            onPaste={() => setPasting(true)}
+            query={query}
+          />
+        </div>
+      )}
 
       {dragging && (
         <div className="drop-overlay">
