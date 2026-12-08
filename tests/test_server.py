@@ -1,9 +1,11 @@
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
 from kotonoha import __version__
 from kotonoha.jobs import Runner
-from kotonoha.library import DONE, PAUSED, QUEUED, Library
+from kotonoha.library import DONE, PAUSED, QUEUED, RUNNING, Library
 from kotonoha.server import AppState, create_app
 from kotonoha.typesetting import FontBook
 
@@ -304,3 +306,121 @@ def test_ui_language_header_sets_engine_messages_and_new_jobs_display_language(a
     en = {**H, "X-Kotonoha-Lang": "en"}
     assert client.post("/api/import/plan", json={"paths": [str(tmp_path / "x")]}, headers=en).json()["skipped"][0][
         "reason"] == "Not found"
+
+
+def test_jobs_can_leave_the_list_and_works_can_leave_the_library(api, tmp_path):
+    client, _, lib = api
+    ids = {}
+    for name in ("a", "b"):
+        root, _ = make_bundle(tmp_path / name)
+        plan = client.post("/api/import/plan", json={"paths": [str(root)]}, headers=H).json()
+        (ids[name],) = client.post("/api/import/commit", json={"plan": plan}, headers=H).json()["jobs"]
+    a, b = ids["a"], ids["b"]
+    assert client.post(f"/api/jobs/{a}/hide", headers=H).status_code == 409  # 기다리는 작업
+    lib.claim(a)
+    lib.finish(a)
+    assert client.post(f"/api/jobs/{a}/hide", headers=H).json()["hidden"] is True
+    work_a = lib.job(a).work_id
+    assert any(w["id"] == work_a for w in client.get("/api/works", headers=H).json())  # 서재에는 남는다
+    lib.cancel(b)
+    assert client.post("/api/jobs/hide-finished", headers=H).json() == {"hidden": 1}
+
+    work_b = lib.job(b).work_id
+    lib._update("UPDATE job SET status=? WHERE id=?", (RUNNING, b))
+    assert client.delete(f"/api/works/{work_b}", headers=H).status_code == 409  # 돌고 있다
+    assert client.delete(f"/api/works/{work_a}", headers=H).json() == {"deleted": work_a, "kept_bible": False}
+    assert [w["id"] for w in client.get("/api/works", headers=H).json()] == [work_b]
+    assert client.delete(f"/api/works/{work_a}", headers=H).status_code == 404
+
+
+def test_bible_files_move_a_series_bible_between_libraries(api, tmp_path):
+    import json
+
+    client, st, lib = api
+    root, _ = make_bundle(tmp_path / "vol")
+    plan = client.post("/api/import/plan", json={"paths": [str(root)]}, headers=H).json()
+    plan["works"][0]["title"] = "ブラよろ: 1"
+    (jid,) = client.post("/api/import/commit", json={"plan": plan}, headers=H).json()["jobs"]
+    work = lib.job(jid).work_id
+    lib.save_bible(jid, {"characters": [{"id": "eiji", "name_source": "斉藤英二郎", "name_target": "사이토"}],
+                         "terms": [{"source": "研修医", "target": "수련의"}]})
+    assert client.get(f"/api/works/{work}", headers=H).json()["has_bible"] is True
+
+    # 내보내기: 저장 대화상자가 고른 곳에, 이름은 제목에서 (파일 이름에 못 쓰는 글자는 뺀다)
+    assert client.post(f"/api/works/{work}/bible/export", headers=H).status_code == 501  # 창이 없다
+    st.save_as = lambda name: str(tmp_path / name)
+    out = client.post(f"/api/works/{work}/bible/export", headers=H).json()
+    assert out["path"] == str(tmp_path / "ブラよろ 1.kotonoha-bible.json") and out["targets"] == ["ko"]
+    saved = json.loads(Path(out["path"]).read_text(encoding="utf-8"))
+    assert saved["format"] == "kotonoha-bible" and saved["work"] == {"title": "ブラよろ: 1", "author": ""}
+    assert str(tmp_path) not in json.dumps(saved, ensure_ascii=False)  # 경로·이미지 없이 글만
+    st.save_as = lambda name: None
+    assert client.post(f"/api/works/{work}/bible/export", headers=H).json() == {"path": None}  # 취소
+
+    # 고른 파일만 읽는다
+    assert client.post(f"/api/works/{work}/bible/from-file", json={"path": out["path"]}, headers=H).status_code == 403
+    bad = tmp_path / "x.json"
+    bad.write_text('{"format": "other"}', encoding="utf-8")
+    st.pick = lambda kind: [str(bad)] if kind == "bible" else []
+    assert client.post("/api/bible-file/pick", headers=H).status_code == 422
+    bad.write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")  # 지나치게 깊은 중첩 (200KB)
+    assert client.post("/api/bible-file/pick", headers=H).status_code == 422
+
+    # 다른 사람이 고친 파일을 합치기 / 덮어쓰기 (초안만 — 저장은 화면의 미리보기·적용으로)
+    other = dict(saved, bibles={"ko": {"characters": [{"id": "eiji", "name_source": "斉藤英二郎", "name_target": "사이토 에이지로"},
+                                                      {"id": "kita", "name_source": "北", "name_target": "기타"}]}})
+    theirs = tmp_path / "theirs.kotonoha-bible.json"
+    theirs.write_text(json.dumps(other, ensure_ascii=False), encoding="utf-8")
+    st.pick = lambda kind: [str(theirs)]
+    picked = client.post("/api/bible-file/pick", headers=H).json()
+    assert picked == {"path": str(theirs), "title": "ブラよろ: 1", "author": "", "targets": ["ko"]}
+    merged = client.post(f"/api/works/{work}/bible/from-file", json={"path": str(theirs), "mode": "merge"}, headers=H).json()
+    names = {c["id"]: c["name_target"] for c in merged["data"]["characters"]}
+    assert names == {"eiji": "사이토", "kita": "기타"}  # 지금 표기는 그대로, 새 인물은 더한다
+    assert merged["data"]["terms"] == [{"source": "研修医", "target": "수련의", "note": ""}]
+    replaced = client.post(f"/api/works/{work}/bible/from-file", json={"path": str(theirs), "mode": "replace"},
+                           headers=H).json()
+    assert [c["name_target"] for c in replaced["data"]["characters"]] == ["사이토 에이지로", "기타"]
+    assert lib.latest_bible(work, "ko").version == 1  # 아직 저장하지 않았다
+    en = client.post(f"/api/works/{work}/bible/from-file", json={"path": str(theirs), "target": "en"}, headers=H).json()
+    assert en["from_target"] == "ko" and en["data"]["characters"][0]["name_target"] == ""  # 원작 정보만
+
+    # 서재에서 가져오기: 같은 제목이 서재에 있으면 그 작품 설정집 화면으로
+    assert client.post("/api/bible-file/import", json={"path": str(theirs)}, headers=H).json() == {
+        "action": "open", "work_id": work, "title": "ブラよろ: 1"}
+
+    # 새 컴퓨터: 서재가 비었으면 보관했다가, 같은 만화를 가져오면 이어 쓴다
+    assert client.delete(f"/api/works/{work}?keep_bible=false", headers=H).json() == {"deleted": work, "kept_bible": False}
+    r = client.post("/api/bible-file/import", json={"path": str(theirs)}, headers=H).json()
+    assert r["action"] == "kept" and r["title"] == "ブラよろ: 1"
+    assert client.get("/api/works", headers=H).json() == []
+    (kept,) = client.get("/api/kept-bibles", headers=H).json()
+    assert (kept["id"], kept["targets"]) == (r["work_id"], ["ko"])
+    again = client.post("/api/bible-file/import", json={"path": str(theirs)}, headers=H).json()
+    assert again == r and lib.latest_bible(r["work_id"], "ko").version == 2  # 같은 보관 작품에 합친다
+    again_root, _ = make_bundle(tmp_path / "ブラよろ")  # 파일 이름의 제목이 비슷하면 후보로 (보관한 설정집 표시)
+    plan = client.post("/api/import/plan", json={"paths": [str(again_root)]}, headers=H).json()
+    assert {"id": r["work_id"], "title": "ブラよろ: 1", "author": "", "kept": True} in plan["works"][0]["candidates"]
+    lib._update("UPDATE work SET title=? WHERE id=?", ("ブラよろ", r["work_id"]))
+    plan = client.post("/api/import/plan", json={"paths": [str(again_root)]}, headers=H).json()
+    assert plan["works"][0]["work_id"] == r["work_id"]  # 제목이 같으면 미리 골라 둔다
+    client.post("/api/import/commit", json={"plan": plan}, headers=H)
+    assert [w["id"] for w in client.get("/api/works", headers=H).json()] == [r["work_id"]]
+    assert client.get("/api/kept-bibles", headers=H).json() == []
+
+    # 보관한 설정집 지우기: 서재에 있는 작품은 여기서 못 지운다
+    assert client.delete(f"/api/kept-bibles/{r['work_id']}", headers=H).status_code == 404
+
+    # 보관한 설정집은 지우면 사라진다 (작품 기록까지)
+    other_file = tmp_path / "other.kotonoha-bible.json"
+    other_file.write_text(json.dumps(dict(other, work={"title": "다른 만화", "author": ""}), ensure_ascii=False),
+                          encoding="utf-8")
+    st.pick = lambda kind: [str(other_file)]
+    client.post("/api/bible-file/pick", headers=H)
+    k = client.post("/api/bible-file/import", json={"path": str(other_file)}, headers=H).json()
+    assert k["action"] == "kept"
+    assert client.delete(f"/api/kept-bibles/{k['work_id']}", headers=H).json() == {"deleted": k["work_id"]}
+    assert client.get("/api/kept-bibles", headers=H).json() == []
+    with pytest.raises(KeyError):
+        lib.work(k["work_id"])
+    assert client.delete(f"/api/kept-bibles/{k['work_id']}", headers=H).status_code == 404  # 이미 없다

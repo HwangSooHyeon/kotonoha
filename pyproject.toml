@@ -16,6 +16,12 @@ dependencies = [
     "fonttools>=4.55",
     "anthropic>=2.14.0",
     "keyring>=25.7.0",
+    "pyobjc-framework-usernotifications>=11 ; sys_platform == 'darwin'",
+    "winrt-runtime>=4.0.1 ; sys_platform == 'win32'",
+    "winrt-windows-data-xml-dom>=4.0.1 ; sys_platform == 'win32'",
+    "winrt-windows-ui-notifications>=4.0.1 ; sys_platform == 'win32'",
+    "winrt-windows-foundation>=4.0.1 ; sys_platform == 'win32'",
+    "winrt-windows-foundation-collections>=4.0.1 ; sys_platform == 'win32'",
 ]
 
 [project.scripts]

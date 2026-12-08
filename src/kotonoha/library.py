@@ -38,7 +38,7 @@ from .export import ExportOptions
 from .importing import read_bundle, strips
 from .vision import Box, DetectedRegion, GlyphMask
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 FAILED_FLAGS = {FLAG_UNTRANSLATED, FLAG_STALE, FLAG_REDO}  # 번역에 실패한 대사 (작업 끝에 한 번 다시 보낸다)
 
 # 번역 작업 상태
@@ -223,11 +223,28 @@ ALTER TABLE job ADD COLUMN prev_output TEXT;                             -- 설�
     5: """
 ALTER TABLE translation ADD COLUMN retried INTEGER NOT NULL DEFAULT 0;   -- 번역 실패를 작업 끝에 한 번 다시 보냈다 (다시 실패해도 또 보내지 않는다)
 """,
+    6: """
+ALTER TABLE job ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;            -- 작업 목록에서 지움 (결과는 작품에 그대로)
+""",
 }
 
 
 class RunnerBusy(Exception):
     """다른 실행기(앱이나 다른 명령줄)가 이 저장소의 대기열을 처리하고 있다."""
+
+
+class WorkBusy(Exception):
+    """작품의 작업이 돌고 있어 지금은 지울 수 없다 (멈추거나 끝난 뒤에)."""
+
+
+class NotKept(Exception):
+    """보관한 설정집만 지우려 했는데 그 작품에 권이 있다 (그사이 그 만화를 가져왔다)."""
+
+
+# 조각 파일은 내용 주소라 여러 작품이 한 파일을 같이 쓴다. 쓰는 쪽은 파일을 먼저 두고(put_file) 그 키를 가리키는
+# 행을 나중에 적으므로, 그 사이에는 어느 행도 그 파일을 가리키지 않는다. 그래서 지우는 쪽은 최근에 쓰이거나
+# 다시 쓰인(put_file이 시각을 새로 찍는다) 파일은 남겨 두고, 앱을 켤 때 sweep_files가 오래된 것만 치운다.
+FILE_GRACE = 600.0  # 초
 
 
 class BibleConflict(Exception):
@@ -285,6 +302,17 @@ class BundleRec:
     format: str
     volume: float | None
     source_lang: str
+
+
+@dataclass(frozen=True)
+class KeptBible:
+    """권 없이 설정집만 남은 작품."""
+
+    work_id: int
+    title: str
+    author: str
+    targets: list[str]
+    updated_at: float
 
 
 @dataclass(frozen=True)
@@ -365,6 +393,7 @@ class Job:
     created_at: float
     pilot: str = ""  # '' | pending | approved
     prev_output: Path | None = None  # 내보내기 설정을 바꾸기 전의 출력 (다 그린 페이지를 다시 꺼낼 곳)
+    hidden: bool = False  # 작업 목록에서 지웠다 (결과는 작품에 남는다)
 
 
 @dataclass(frozen=True)
@@ -427,6 +456,7 @@ class Library:
         self.root.mkdir(parents=True, exist_ok=True)
         self.files_dir = self.root / "files"
         self._lock = threading.RLock()
+        self._files_lock = threading.Lock()  # 같은 프로세스 안에서 "있나 보고 시각 찍기"와 "오래됐나 보고 지우기"를 나눈다
         self._db = sqlite3.connect(self.root / "library.sqlite3", timeout=30, check_same_thread=False,
                                    isolation_level=None)
         self._db.row_factory = sqlite3.Row
@@ -491,12 +521,45 @@ class Library:
         """내용 주소로 저장한다. 같은 내용은 한 번만 쓰인다. 반환: 파일 키."""
         key = hashlib.sha256(data).hexdigest() + ext
         path = self.files_dir / key[:2] / key
-        if not path.exists():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_name(f".{key}.{os.getpid()}.{threading.get_ident()}.part")
-            tmp.write_bytes(data)
-            os.replace(tmp, path)
+        with self._files_lock:
+            try:
+                os.utime(path)  # 이미 있으면 시각만 새로: 지우는 쪽이 "방금 쓰였다"고 보고 남긴다
+                return key
+            except FileNotFoundError:
+                pass
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".{key}.{os.getpid()}.{threading.get_ident()}.part")
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
         return key
+
+    def _used_files(self, db) -> set[str]:
+        return {r[0] for r in db.execute(
+            "SELECT glyph_file FROM region UNION SELECT brush_file FROM canvas UNION SELECT patch_file FROM job_canvas")}
+
+    def _unlink_old(self, keys, before: float) -> int:
+        """before보다 오래된 조각 파일만 지운다 (그 뒤에 쓰인 것은 누가 막 쓰려는 것일 수 있다). 반환: 지운 수."""
+        n = 0
+        with self._files_lock:
+            for key in keys:
+                path = self.files_dir / key[:2] / key
+                try:
+                    if path.stat().st_mtime < before:
+                        path.unlink()
+                        n += 1
+                except FileNotFoundError:
+                    pass
+        return n
+
+    def sweep_files(self) -> int:
+        """어느 행도 가리키지 않는 오래된 조각 파일을 치운다 (앱을 켤 때 뒤에서). 반환: 지운 수."""
+        if not self.files_dir.is_dir():
+            return 0
+        before = time.time() - FILE_GRACE
+        on_disk = [p.name for p in self.files_dir.glob("*/*") if p.is_file() and not p.name.startswith(".")]
+        with self._lock:
+            used = self._used_files(self._db)
+        return self._unlink_old([k for k in on_disk if k not in used], before)
 
     def read_file(self, key: str) -> bytes:
         return (self.files_dir / key[:2] / key).read_bytes()
@@ -558,13 +621,32 @@ class Library:
             raise KeyError(f"no work #{work_id}")
         return Work(r["id"], r["title"], r["author"])
 
-    def works(self) -> list[Work]:
-        """최근에 손댄 작품부터 (작업이 바뀐 때, 없으면 만든 때)."""
+    def works(self, kept: bool = False) -> list[Work]:
+        """서재의 작품: 최근에 손댄 것부터 (작업이 바뀐 때, 없으면 만든 때). 권이 하나도 없는 작품은 서재에 없다.
+        kept=True면 그런 작품도 넣는다 (지울 때 남긴 설정집, 파일에서 보관한 설정집 — 같은 제목을 가져오면 이어 쓴다)."""
         rows = self._all(
             "SELECT w.*, MAX(COALESCE((SELECT MAX(j.updated_at) FROM job j WHERE j.bundle_id=b.id), b.created_at), "
             "w.created_at) AS touched FROM work w LEFT JOIN bundle b ON b.work_id=w.id GROUP BY w.id "
-            "ORDER BY touched DESC, w.id DESC")
+            + ("" if kept else "HAVING COUNT(b.id) > 0 ") + "ORDER BY touched DESC, w.id DESC")
         return [Work(r["id"], r["title"], r["author"]) for r in rows]
+
+    def kept_bibles(self) -> list[KeptBible]:
+        """권 없이 설정집만 남은 작품 (보관한 설정집). 최근에 고친 것부터."""
+        rows = self._all(
+            "SELECT w.id, w.title, w.author, GROUP_CONCAT(DISTINCT bi.target_lang) langs, MAX(bi.created_at) at "
+            "FROM work w JOIN bible bi ON bi.work_id=w.id WHERE NOT EXISTS (SELECT 1 FROM bundle b WHERE b.work_id=w.id) "
+            "GROUP BY w.id ORDER BY at DESC, w.id DESC")
+        return [KeptBible(r["id"], r["title"], r["author"], sorted(r["langs"].split(",")), r["at"]) for r in rows]
+
+    def has_bible(self, work_id: int) -> bool:
+        return self._one("SELECT 1 FROM bible WHERE work_id=? LIMIT 1", (work_id,)) is not None
+
+    def latest_bibles(self, work_id: int) -> dict[str, dict]:
+        """번역 언어 → 가장 새 설정집 (설정집 파일로 내보낼 때)."""
+        rows = self._all("SELECT target_lang, data FROM bible b WHERE work_id=? AND version="
+                         "(SELECT MAX(version) FROM bible WHERE work_id=b.work_id AND target_lang=b.target_lang) "
+                         "ORDER BY target_lang", (work_id,))
+        return {r["target_lang"]: json.loads(r["data"]) for r in rows}
 
     def canvas(self, canvas_id: int) -> CanvasRec:
         if (r := self._one("SELECT * FROM canvas WHERE id=?", (canvas_id,))) is None:
@@ -768,6 +850,63 @@ class Library:
         if ok and not running:  # 돌고 있으면 실행기가 멈추면서 치운다
             self.clear_staging(job_id)
         return ok
+
+    def hide_job(self, job_id: int) -> bool:
+        """작업 목록에서 지운다. 끝난(완료·실패·취소) 작업만. 결과와 작품은 그대로 남는다."""
+        return self._update("UPDATE job SET hidden=1 WHERE id=? AND hidden=0 AND status IN (?,?,?)",
+                            (job_id, DONE, FAILED, CANCELLED))
+
+    def hide_finished(self) -> int:
+        """끝난 작업을 모두 목록에서 지운다. 반환: 지운 수."""
+        with self._tx() as db:
+            return db.execute("UPDATE job SET hidden=1 WHERE hidden=0 AND status IN (?,?,?)",
+                              (DONE, FAILED, CANCELLED)).rowcount
+
+    def delete_work(self, work_id: int, keep_bible: bool = True, only_kept: bool = False) -> bool:
+        """작품을 서재에서 지운다: 권·페이지·영역·작업·번역과 앱 저장소의 조각 파일까지.
+        원본 파일과 내보낸 결과는 사용자의 파일이라 건드리지 않는다. 작업이 돌고 있으면 WorkBusy.
+
+        keep_bible이고 설정집이 있으면 작품 기록(제목·지은이)과 설정집은 남긴다 — 권이 없으니 서재에는 보이지
+        않고, 같은 제목의 만화를 다시 가져오면 그 작품에 붙어 설정집을 이어 쓴다. 반환: 설정집을 남겼는가.
+        (얼굴과 근거 장면은 지운 페이지를 가리키므로 함께 지운다. 다시 분석하면 다시 생긴다.)
+        only_kept: 보관한 설정집만 지운다 — 그사이 권이 생겼으면 아무것도 지우지 않고 NotKept."""
+        self.work(work_id)  # 없으면 KeyError
+        keep = keep_bible and self.has_bible(work_id)
+        with self._tx() as db:
+            if only_kept and db.execute("SELECT 1 FROM bundle WHERE work_id=?", (work_id,)).fetchone():
+                raise NotKept(work_id)
+            if db.execute("SELECT 1 FROM job j JOIN bundle b ON b.id=j.bundle_id WHERE b.work_id=? AND j.status=?",
+                          (work_id, RUNNING)).fetchone():
+                raise WorkBusy(work_id)
+            bundles = "SELECT id FROM bundle WHERE work_id=?"
+            canvases = f"SELECT id FROM canvas WHERE bundle_id IN ({bundles})"
+            jobs = f"SELECT id FROM job WHERE bundle_id IN ({bundles})"
+            job_ids = [r[0] for r in db.execute(jobs, (work_id,))]
+            files = {r[0] for r in db.execute(
+                f"SELECT glyph_file FROM region WHERE canvas_id IN ({canvases}) AND glyph_file IS NOT NULL "
+                f"UNION SELECT brush_file FROM canvas WHERE bundle_id IN ({bundles}) AND brush_file IS NOT NULL "
+                f"UNION SELECT patch_file FROM job_canvas WHERE job_id IN ({jobs}) AND patch_file IS NOT NULL",
+                (work_id, work_id, work_id))}
+            db.execute("DELETE FROM scene WHERE work_id=?", (work_id,))
+            if keep:
+                db.execute("UPDATE bible SET job_id=NULL WHERE work_id=?", (work_id,))  # 그 작업은 지운다
+            else:
+                db.execute("DELETE FROM bible WHERE work_id=?", (work_id,))
+            for table in ("call", "missing_region", "translation", "job_canvas"):
+                db.execute(f"DELETE FROM {table} WHERE job_id IN ({jobs})", (work_id,))  # 표 이름은 위 목록에서만
+            db.execute(f"DELETE FROM job WHERE id IN ({jobs})", (work_id,))
+            db.execute(f"DELETE FROM region WHERE canvas_id IN ({canvases})", (work_id,))
+            db.execute(f"DELETE FROM canvas WHERE bundle_id IN ({bundles})", (work_id,))
+            db.execute("DELETE FROM bundle WHERE work_id=?", (work_id,))
+            if not keep:
+                db.execute("DELETE FROM work WHERE id=?", (work_id,))
+            # 같은 내용의 조각을 다른 작품이 같이 쓰고 있으면 남긴다 (내용 주소 저장)
+            still = self._used_files(db)
+        # 막 쓰인 것은 다른 작품이 행을 적기 직전일 수 있어 남긴다 (FILE_GRACE, 나중에 sweep_files가 치운다)
+        self._unlink_old(files - still, time.time() - FILE_GRACE)
+        for jid in job_ids:
+            shutil.rmtree(self.staging_dir(jid), ignore_errors=True)
+        return keep
 
     def requeue(self, job_id: int) -> bool:
         """실행기가 멈출 때 돌던 작업을 대기열로 돌려놓는다."""
@@ -1343,7 +1482,7 @@ def _canvas(r: sqlite3.Row) -> CanvasRec:
 def _job(r: sqlite3.Row) -> Job:
     return Job(r["id"], r["bundle_id"], r["work_id"], JobSpec.from_json(r["spec"]), r["status"], r["pause_reason"],
                r["resume_at"], r["error"], r["bible_version"], Path(r["output_path"]), r["exported_at"] is not None,
-               r["created_at"], r["pilot"], Path(r["prev_output"]) if r["prev_output"] else None)
+               r["created_at"], r["pilot"], Path(r["prev_output"]) if r["prev_output"] else None, bool(r["hidden"]))
 
 
 if os.name == "nt":

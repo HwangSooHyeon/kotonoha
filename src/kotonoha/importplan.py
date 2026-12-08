@@ -60,6 +60,7 @@ class WorkCandidate:
     id: int
     title: str
     author: str
+    kept: bool = False  # 권 없이 설정집만 남은 작품 (가져오면 그 설정집을 이어 쓴다)
 
 
 @dataclass
@@ -257,7 +258,8 @@ def plan_import(paths: list[Path], lib: Library) -> ImportPlan:
     sources, skipped = discover(paths)
     plan = ImportPlan(skipped=skipped)
     groups: dict[str, PlannedWork] = {}
-    existing_works = lib.works()
+    existing_works = lib.works(kept=True)  # 설정집만 남은 작품도 고를 수 있다
+    kept_ids = {k.work_id for k in lib.kept_bibles()}
     for src in sources:
         try:
             b = read_bundle(src)
@@ -293,7 +295,7 @@ def plan_import(paths: list[Path], lib: Library) -> ImportPlan:
         g.author = g.author or author
     for g in groups.values():
         g.bundles.sort(key=lambda x: (x.volume is None, x.volume or 0, x.name))
-        g.candidates = _candidates(g, existing_works)
+        g.candidates = _candidates(g, existing_works, kept_ids)
         if g.work_id is None and g.candidates and norm_title(g.candidates[0].title) == norm_title(g.title):
             c = g.candidates[0]
             if not (g.author and c.author and norm_title(g.author) != norm_title(c.author)):
@@ -302,7 +304,7 @@ def plan_import(paths: list[Path], lib: Library) -> ImportPlan:
     return plan
 
 
-def _candidates(g: PlannedWork, works) -> list[WorkCandidate]:
+def _candidates(g: PlannedWork, works, kept_ids: frozenset[int] | set[int] = frozenset()) -> list[WorkCandidate]:
     t = norm_title(g.title)
     scored = []
     for w in works:
@@ -313,7 +315,7 @@ def _candidates(g: PlannedWork, works) -> list[WorkCandidate]:
         if score >= 0.6:
             scored.append((score, w))
     scored.sort(key=lambda x: -x[0])
-    return [WorkCandidate(w.id, w.title, w.author) for _, w in scored[:5]]
+    return [WorkCandidate(w.id, w.title, w.author, w.id in kept_ids) for _, w in scored[:5]]
 
 
 def commit_import(lib: Library, plan: dict, spec: JobSpec, targets: list[str] | None = None) -> list[Job]:

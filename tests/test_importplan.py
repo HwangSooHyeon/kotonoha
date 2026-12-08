@@ -125,7 +125,7 @@ def test_plan_groups_volumes_of_one_work_in_order_and_finds_existing_work(tmp_pa
     assert by_title["別の作品"].work_id is None
     toon = by_title["webtoon"].bundles[0]
     assert toon.format == "webtoon" and toon.include  # 웹툰도 번역한다 (M6)
-    assert lib.works()[0].id == old and len(lib.works()) == 1  # 계획은 저장소를 바꾸지 않는다
+    assert [w.id for w in lib.works(kept=True)] == [old]  # 계획은 저장소를 바꾸지 않는다 (권 없는 작품이라 서재 목록에는 없다)
 
 
 def test_commit_creates_works_and_queues_jobs_then_replan_marks_them_done(tmp_path, lib):

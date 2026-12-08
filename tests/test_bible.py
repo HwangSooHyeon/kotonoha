@@ -1,5 +1,7 @@
 """설정집: 옛 모양 읽기, 이어 쓰기, 바뀐 항목과 영향받는 대사, 한국어 조사 검사."""
 
+import pytest
+
 from kotonoha import bible as B
 from kotonoha.korean import particle_errors
 
@@ -143,3 +145,17 @@ def test_wrong_particles_after_names_are_fixed_when_the_form_is_certain():
     assert fix_particles("하룬야!", names) == "하룬야!" and particle_errors("하룬야!", names)
     ok = ["하룬은 어디 있어?", "하룬이가 왔어", "하룬 씨는?", "하룬아!", "하루토야!", "카일로 정했어", "마하룬는"]
     assert all(fix_particles(t, names) == t for t in ok)
+
+
+def test_bible_files_carry_text_only_and_refuse_what_they_cannot_read():
+    f = B.to_file("作品: 1/2", "작가", {"ko": {"characters": [{"id": "a", "name_target": "에이"}]}, "xx": {}}, app="K 1")
+    assert list(f["bibles"]) == ["ko"] and f["work"] == {"title": "作品: 1/2", "author": "작가"}
+    assert B.read_file(f).bibles["ko"]["characters"][0]["name_target"] == "에이"
+    assert B.file_name("作品: 1/2") == "作品 1 2.kotonoha-bible.json" and B.file_name("..") == "bible.kotonoha-bible.json"
+    for bad in ({}, {"format": "x"}, {**f, "version": B.FILE_VERSION + 1}, {**f, "bibles": {}}, {**f, "bibles": {"de": {}}}):
+        with pytest.raises(ValueError):
+            B.read_file(bad)
+    rf = B.read_file(f)
+    assert B.for_target(rf, "en")["characters"][0]["name_target"] == ""  # 다른 언어: 원작 정보만
+    with pytest.raises(ValueError):
+        B.combine(None, {}, "append")

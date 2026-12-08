@@ -6,6 +6,21 @@ import { statusLabel } from "./format";
 // ---------- 아이콘 (선 굵기 1.8, 24 격자) ----------
 const PATHS: Record<string, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
+  search: (
+    <>
+      <circle cx="10.5" cy="10.5" r="6.5" />
+      <path d="M15.5 15.5l5 5" />
+    </>
+  ),
+  // 작업 목록 (점이 달린 줄 셋)
+  jobs: (
+    <>
+      <path d="M9.5 6.5h11M9.5 12h11M9.5 17.5h11" />
+      <circle cx="4.5" cy="6.5" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="4.5" cy="12" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="4.5" cy="17.5" r="1.3" fill="currentColor" stroke="none" />
+    </>
+  ),
   back: <path d="M15 5l-7 7 7 7" />,
   next: <path d="M9 5l7 7-7 7" />,
   close: <path d="M6 6l12 12M18 6L6 18" />,
@@ -150,6 +165,13 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M7.5 10.5H6a1.5 1.5 0 0 0-1.5 1.5v7A1.5 1.5 0 0 0 6 20.5h12a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5h-1.5" />
     </>
   ),
+  // 파일에서 들여오기 (export의 반대: 화살표가 상자 안으로)
+  import: (
+    <>
+      <path d="M12 3.5v11M8 10.5l4 4 4-4" />
+      <path d="M7.5 10.5H6a1.5 1.5 0 0 0-1.5 1.5v7A1.5 1.5 0 0 0 6 20.5h12a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5h-1.5" />
+    </>
+  ),
   eye: (
     <>
       <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
@@ -186,24 +208,133 @@ type ButtonProps = {
   disabled?: boolean;
   title?: string;
   type?: "button" | "submit";
+  on?: boolean; // 켜진 상태 (지금 그 화면에 있다)
 };
 
-export function Button({ children, icon, kind = "glass", size = "md", onClick, disabled, title, type = "button" }: ButtonProps) {
+export function Button({ children, icon, kind = "glass", size = "md", onClick, disabled, title, type = "button", on }: ButtonProps) {
   return (
     <button
       type={type}
-      className={`btn btn-${kind} btn-${size}${children ? "" : " btn-icon"}`}
+      className={`btn btn-${kind} btn-${size}${children ? "" : " btn-icon"}${on ? " on" : ""}`}
+      aria-pressed={on}
       onClick={onClick}
       disabled={disabled}
       title={title}
       aria-label={title}
     >
-      {icon && <Icon name={icon} size={size === "sm" ? 15 : 17} />}
+      {/* 아이콘은 짝수 크기: 단추 안쪽(테두리 1px씩 뺀 26·32px)에서 가운데가 픽셀 경계에 맞는다 (1배 화면에서 흐려지거나 반 픽셀 밀리지 않게) */}
+      {icon && <Icon name={icon} size={size === "sm" ? 14 : 16} />}
       {children && (
         <span className="btn-label">
           <span>{children}</span>
         </span>
       )}
+    </button>
+  );
+}
+
+// ---------- 검색 칸 (창 맨 위 띠) ----------
+/** ⌘F(Windows·Linux: Ctrl+F)로 들어가고 Esc로 지운다. */
+export function SearchField({
+  value,
+  onChange,
+  placeholder,
+  clearTitle,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+  clearTitle: string;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey !== e.ctrlKey && e.key.toLowerCase() === "f" && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        input.current?.focus();
+        input.current?.select();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  return (
+    <label className={`search-field${value ? " filled" : ""}`}>
+      <Icon name="search" size={14} />
+      <input
+        ref={input}
+        type="search"
+        value={value}
+        placeholder={placeholder}
+        aria-label={placeholder}
+        spellCheck={false}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            onChange("");
+            input.current?.blur();
+          }
+        }}
+      />
+      {value && (
+        <button type="button" className="search-clear" title={clearTitle} aria-label={clearTitle} onClick={() => onChange("")}>
+          <Icon name="close" size={12} />
+        </button>
+      )}
+    </label>
+  );
+}
+
+// ---------- 잠깐 뜨는 안내 (화면 아래) ----------
+type Notice = { id: number; text: string; tone: "info" | "err" };
+let notices: Notice[] = [];
+let noticeSeq = 0;
+const noticeSubs = new Set<() => void>();
+const emitNotices = () => noticeSubs.forEach((f) => f());
+
+/** 화면 아래에 안내를 잠깐 띄운다 (7초, 눌러서 닫기). */
+export function notify(text: string, tone: Notice["tone"] = "info") {
+  const id = ++noticeSeq;
+  notices = [...notices.slice(-2), { id, text, tone }];
+  emitNotices();
+  window.setTimeout(() => {
+    notices = notices.filter((n) => n.id !== id);
+    emitNotices();
+  }, 7000);
+}
+
+export function NoticeHost() {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const f = () => tick((n) => n + 1);
+    noticeSubs.add(f);
+    return () => void noticeSubs.delete(f);
+  }, []);
+  // 틀은 늘 둔다: 비어도 지워지지 않아야 마지막 안내도 사라지는 움직임(useExit)을 보일 수 있다
+  return createPortal(
+    <div className="notices" role="status" aria-live="polite">
+      {notices.map((n) => (
+        <NoticeItem key={n.id} n={n} />
+      ))}
+    </div>,
+    document.body,
+  );
+}
+
+function NoticeItem({ n }: { n: Notice }) {
+  const ref = useExit<HTMLButtonElement>(); // 사라질 때도 움직인다 (.notice.leaving)
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className={`glass notice notice-${n.tone}`}
+      onClick={() => {
+        notices = notices.filter((x) => x.id !== n.id);
+        emitNotices();
+      }}
+    >
+      <Icon name={n.tone === "err" ? "alert" : "check"} size={16} />
+      <span>{n.text}</span>
     </button>
   );
 }
