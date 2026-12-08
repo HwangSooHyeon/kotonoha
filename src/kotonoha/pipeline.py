@@ -607,7 +607,11 @@ class JobPipeline:
         note = ""
         if B.needs_localizing(bible):
             try:
-                bible = B.localize(bible, self.tr.localize(bible))
+                work = self.lib.work(job.work_id)
+                loc = self.tr.localize(bible, work.title, work.author)
+                bible = B.localize(bible, loc)
+                # 서재 검색용 이 언어의 제목·지은이 (작품 분석을 다시 하지 않으니 여기서 받는다)
+                self.lib.set_work_names(job.work_id, work_names(loc, job.spec.target))
             except (Refused, BadOutput):
                 note = "localize_failed"
                 self.note(tr("번역 방침을 정하지 못해 원작 정보만으로 진행합니다.",

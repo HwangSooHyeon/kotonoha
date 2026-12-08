@@ -404,10 +404,15 @@ const w = {{ title: "ブラックジャックによろしく", author: "佐藤�
   names: ["블랙잭에게 안부를", "사토 슈호", "Give My Regards to Black Jack", "Shuho Sato"] }};
 const bare = {{ title: w.title, author: w.author }};
 const qs = ["블랙잭", "블랙 잭", "black jack", "BLACKJACK", "regards", "사토", "shuho", "ブラ", "ﾌﾞﾗ", "佐藤", "", " - ", "슈퍼맨"];
-console.log(JSON.stringify({{ w: qs.map((q) => matches(w, q)), bare: qs.map((q) => matches(bare, q)) }}));''', encoding="utf-8")
+const boys = {{ title: "20世紀少年", names: ["20th Century Boys"] }}, star = {{ title: "★★★" }};
+const extra = [matches(boys, "20"), matches(boys, "21"), matches(boys, "21世紀"), matches(boys, "century boy"), matches(w, "!"), matches(w, "★"),
+  matches(star, "★"), matches(star, " ★ "), matches(star, "!")];
+console.log(JSON.stringify({{ w: qs.map((q) => matches(w, q)), bare: qs.map((q) => matches(bare, q)), extra }}));''', encoding="utf-8")
     out = subprocess.run([node, "--experimental-strip-types", "--no-warnings", str(script)],
                          capture_output=True, text=True, timeout=30, check=True)
     got = json.loads(out.stdout)
-    assert got["w"] == [True] * 12 + [False]
+    assert got["w"] == [True] * 11 + [False, False]  # " - ": 기호만 친 검색어는 다 보이지 않는다
     # 다른 언어 이름이 없으면 원문(반각 가나도 NFKC로)과 빈 검색어만 맞는다
-    assert got["bare"] == [False] * 7 + [True, True, True, True, True, False]
+    assert got["bare"] == [False] * 7 + [True, True, True, True, False, False]
+    # 숫자도 글자처럼 견주고, 기호만 친 검색어는 다 보이지 않고 기호 그대로 견준다
+    assert got["extra"] == [True, False, False, True, False, False, True, True, False]

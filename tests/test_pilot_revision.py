@@ -323,6 +323,8 @@ def test_work_analysis_names_the_work_in_other_languages_for_search(env):
     """원문 제목만 있는 작품도 번역 언어·영어 제목으로 찾게: 작품 분석이 정하고, 서재의 제목을 실마리로 받는다."""
     root, dets, lib = env
     job, _ = enqueue(lib, root, JobSpec(pilot=0))
+    with lib._tx() as db:
+        db.execute("UPDATE work SET author='佐藤秀峰' WHERE id=?", (lib.job(job.id).work_id,))
     names = {"title_target": "블랙잭에게 안부를", "author_target": "사토 슈호",
              "title_english": "Give My Regards to Black Jack", "author_english": ""}
     provider = FakeProvider(ANALYSIS | {"work_names": names}, P1, P3)
@@ -330,4 +332,16 @@ def test_work_analysis_names_the_work_in_other_languages_for_search(env):
     assert lib.work_names(lib.job(job.id).work_id) == {"ko": {"title": "블랙잭에게 안부를", "author": "사토 슈호"},
                                                        "en": {"title": "Give My Regards to Black Jack"}}
     title = lib.work(lib.job(job.id).work_id).title
-    assert f'lists this work as "{title}"' in provider.requests[0]["system"] and "work_names" in provider.requests[0]["system"]
+    assert f'lists this work as "{title}" by 佐藤秀峰' in provider.requests[0]["system"]
+    assert "work_names" in provider.requests[0]["system"]
+
+
+def test_translating_into_english_keeps_one_english_name(env):
+    root, dets, lib = env
+    job, _ = enqueue(lib, root, JobSpec(target="en", pilot=0))
+    names = {"title_target": "Give My Regards to Black Jack", "author_target": "",
+             "title_english": "Say Hello to Black Jack", "author_english": "Shuho Sato"}
+    assert run(lib, FakeProvider(ANALYSIS | {"work_names": names}, P1, P3), dets) == "idle"
+    # 번역 언어 칸이 먼저, 빈 칸은 영어 칸으로
+    assert lib.work_names(lib.job(job.id).work_id) == {"en": {"title": "Give My Regards to Black Jack",
+                                                              "author": "Shuho Sato"}}

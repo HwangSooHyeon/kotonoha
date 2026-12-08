@@ -237,10 +237,7 @@ JA_SEGMENTS = ("For Japanese translations also give segments: the translation sp
 
 def analysis_system(src: str, tgt: str, display: str, existing: dict | None = None, title: str = "",
                     author: str = "") -> str:
-    known = ""
-    if title:
-        by = f" by {author}" if author else ""
-        known = f"\nThe library lists this work as \"{title}\"{by}, taken from file names; it may be inaccurate.\n"
+    known = _known(title, author)
     cont = ""
     if existing:
         cont = f"""
@@ -289,13 +286,27 @@ LOCALIZE_SCHEMA = {
                       "required": ["source", "target"]},
         },
         "style_notes": {"type": "string"},
+        "work_names": {
+            "type": "object",
+            "description": "the work's title and author in the target language; used only for library search",
+            "properties": {k: WORK_NAMES["properties"][k] for k in ("title_target", "author_target")},
+            "required": ["title_target", "author_target"],
+        },
     },
-    "required": ["characters", "address_relations", "terms", "style_notes"],
+    "required": ["characters", "address_relations", "terms", "style_notes", "work_names"],
 }
 
 
-def localize_system(src: str, tgt: str, display: str) -> str:
-    """같은 묶음을 다른 언어로도 옮길 때: 작품 분석을 다시 하지 않고 번역 방침만 채운다 (이미지 없음)."""
+def _known(title: str, author: str) -> str:
+    if not title:
+        return ""
+    by = f" by {author}" if author else ""
+    return f"\nThe library lists this work as \"{title}\"{by}, taken from file names; it may be inaccurate.\n"
+
+
+def localize_system(src: str, tgt: str, display: str, title: str = "", author: str = "") -> str:
+    """같은 묶음을 다른 언어로도 옮길 때: 작품 분석을 다시 하지 않고 번역 방침만 채운다 (이미지 없음).
+    서재 검색용으로 그 언어의 작품 제목·지은이도 받는다 (work_names)."""
     return f"""A {LANG[src]} comic has already been analysed into a series bible (characters, how they address each
 other per story, recurring terms). It will now also be translated into {LANG[tgt]}. Decide the {LANG[tgt]} side,
 following current official-release conventions:
@@ -303,8 +314,10 @@ following current official-release conventions:
 - target_rendering: how each form of address should be rendered in {LANG[tgt]}
 - target: each recurring term's {LANG[tgt]} rendering
 - style_notes: the translation policy for {LANG[tgt]} (dialect, register, catchphrases), written in {LANG[display]}
+- work_names: the work's title and author in {LANG[tgt]}, so people can find it in their library: the official
+  localized title when the work has one, otherwise a natural translation; leave a field empty rather than guess
 Fill only the entries listed with empty values; keep ids, stories and directions exactly.
-{CONVENTIONS.get((src, tgt), "")}"""
+{_known(title, author)}{CONVENTIONS.get((src, tgt), "")}"""
 
 
 def _story_line(bible: dict) -> str:

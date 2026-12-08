@@ -373,6 +373,8 @@ def test_work_names_merge_per_language_and_blanks_keep_what_was_there(tmp_path):
     lib.set_work_names(w, {"ko": {"title": "", "author": "사토 슈호2"}, "en": {"title": "Give My Regards to Black Jack"}})
     assert lib.work_names(w) == {"ko": {"title": "블랙잭에게 안부를", "author": "사토 슈호2"},
                                  "en": {"title": "Give My Regards to Black Jack"}}
+    lib.set_work_names(w, {})  # 분석이 거절되거나 형식이 깨짐: 있던 이름을 지우지 않는다
+    assert lib.work_names(w)["ko"]["title"] == "블랙잭에게 안부를"
     lib.set_work_names(w + 99, {"ko": {"title": "x"}})  # 없는 작품: 아무 일 없음
     lib.close()
 

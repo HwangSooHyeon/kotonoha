@@ -199,9 +199,12 @@ def test_work_names_come_back_per_language():
 
 
 def test_work_analysis_must_answer_work_names():
-    from kotonoha.ai.prompts import ANALYSIS_SCHEMA, WORK_NAMES
+    from kotonoha.ai.prompts import ANALYSIS_SCHEMA, LOCALIZE_SCHEMA, WORK_NAMES
 
     # 구조화 출력은 required가 아닌 칸을 빼먹을 수 있다: 이름 칸은 반드시 받는다 (모르면 빈 문자열)
     assert "work_names" in ANALYSIS_SCHEMA["required"] and ANALYSIS_SCHEMA["properties"]["work_names"] is WORK_NAMES
     assert set(WORK_NAMES["required"]) == set(WORK_NAMES["properties"]) == {
         "title_target", "author_target", "title_english", "author_english"}
+    # 두 번째 번역 언어(작품 분석을 다시 하지 않음)도 그 언어의 이름을 반드시 답한다
+    assert "work_names" in LOCALIZE_SCHEMA["required"]
+    assert LOCALIZE_SCHEMA["properties"]["work_names"]["required"] == ["title_target", "author_target"]
