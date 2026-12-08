@@ -38,7 +38,7 @@ from .export import ExportOptions
 from .importing import read_bundle, strips
 from .vision import Box, DetectedRegion, GlyphMask
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 FAILED_FLAGS = {FLAG_UNTRANSLATED, FLAG_STALE, FLAG_REDO}  # 번역에 실패한 대사 (작업 끝에 한 번 다시 보낸다)
 
 # 번역 작업 상태
@@ -225,6 +225,9 @@ ALTER TABLE translation ADD COLUMN retried INTEGER NOT NULL DEFAULT 0;   -- 번�
 """,
     6: """
 ALTER TABLE job ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;            -- 작업 목록에서 지움 (결과는 작품에 그대로)
+""",
+    7: """
+ALTER TABLE work ADD COLUMN names TEXT NOT NULL DEFAULT '{}';            -- 다른 언어 제목·지은이 {"ko": {"title", "author"}} (작품 분석, 서재 검색용)
 """,
 }
 
@@ -620,6 +623,24 @@ class Library:
         if (r := self._one("SELECT * FROM work WHERE id=?", (work_id,))) is None:
             raise KeyError(f"no work #{work_id}")
         return Work(r["id"], r["title"], r["author"])
+
+    def work_names(self, work_id: int) -> dict[str, dict[str, str]]:
+        """작품의 다른 언어 제목·지은이 (작품 분석이 정함, 서재 검색용). {언어: {"title", "author"}}"""
+        r = self._one("SELECT names FROM work WHERE id=?", (work_id,))
+        return json.loads(r["names"]) if r else {}
+
+    def set_work_names(self, work_id: int, names: dict[str, dict[str, str]]) -> None:
+        """언어마다 새로 받은 값으로 바꾼다. 빈 값은 있던 값을 지우지 않는다 (다음 권의 분석이 모른다고 해도 남긴다)."""
+        with self._tx() as db:
+            r = db.execute("SELECT names FROM work WHERE id=?", (work_id,)).fetchone()
+            if r is None:
+                return
+            cur = json.loads(r[0])
+            for lang, v in names.items():
+                got = {k: s.strip() for k in ("title", "author") if isinstance(s := v.get(k), str) and s.strip()}
+                if got:
+                    cur[lang] = cur.get(lang, {}) | got
+            db.execute("UPDATE work SET names=? WHERE id=?", (json.dumps(cur, ensure_ascii=False), work_id))
 
     def works(self, kept: bool = False) -> list[Work]:
         """서재의 작품: 최근에 손댄 것부터 (작업이 바뀐 때, 없으면 만든 때). 권이 하나도 없는 작품은 서재에 없다.

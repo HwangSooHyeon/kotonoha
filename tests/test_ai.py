@@ -181,3 +181,30 @@ def test_limit_carries_reset_time():
     with pytest.raises(LimitReached) as e:
         parse_stream(stream(ev), "", 1, "sonnet", 1.0)
     assert e.value.reset_at == 1795986600
+
+
+def test_work_names_come_back_per_language():
+    from kotonoha.pipeline import work_names
+
+    full = {"work_names": {"title_target": " 블랙잭에게 안부를 ", "author_target": "사토 슈호",
+                           "title_english": "Give My Regards to Black Jack", "author_english": "Shuho Sato"}}
+    assert work_names(full, "ko") == {"ko": {"title": "블랙잭에게 안부를", "author": "사토 슈호"},
+                                      "en": {"title": "Give My Regards to Black Jack", "author": "Shuho Sato"}}
+    # 영어로 번역하면 한 칸: 번역 언어 칸이 먼저, 빈 칸은 영어 칸으로 채운다
+    en = {"work_names": {"title_target": "Black Jack", "author_target": "", "title_english": "BJ",
+                         "author_english": "Shuho Sato"}}
+    assert work_names(en, "en") == {"en": {"title": "Black Jack", "author": "Shuho Sato"}}
+    assert work_names({}, "ko") == {} and work_names({"work_names": "x"}, "ko") == {}  # 거절·깨진 응답
+    assert work_names({"work_names": {"title_target": "  ", "title_english": 3}}, "ko") == {}
+
+
+def test_work_analysis_must_answer_work_names():
+    from kotonoha.ai.prompts import ANALYSIS_SCHEMA, LOCALIZE_SCHEMA, WORK_NAMES
+
+    # 구조화 출력은 required가 아닌 칸을 빼먹을 수 있다: 이름 칸은 반드시 받는다 (모르면 빈 문자열)
+    assert "work_names" in ANALYSIS_SCHEMA["required"] and ANALYSIS_SCHEMA["properties"]["work_names"] is WORK_NAMES
+    assert set(WORK_NAMES["required"]) == set(WORK_NAMES["properties"]) == {
+        "title_target", "author_target", "title_english", "author_english"}
+    # 두 번째 번역 언어(작품 분석을 다시 하지 않음)도 그 언어의 이름을 반드시 답한다
+    assert "work_names" in LOCALIZE_SCHEMA["required"]
+    assert LOCALIZE_SCHEMA["properties"]["work_names"]["required"] == ["title_target", "author_target"]

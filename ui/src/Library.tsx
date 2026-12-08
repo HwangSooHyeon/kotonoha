@@ -6,6 +6,7 @@ import { useExportBible } from "./Bible";
 import { Button, Icon, notify, Progress, Sheet, StatusChip, useExit } from "./components";
 import { isActive, jobLine, needsPilotReview } from "./format";
 import { msgs, useT } from "./i18n";
+import { matches } from "./searchNav";
 
 export const M = msgs({
   ko: {
@@ -335,13 +336,6 @@ export function DeleteWorkSheet({
       </footer>
     </Sheet>
   );
-}
-
-/** 제목·지은이에 검색어가 들어 있는가 (대소문자·전각/반각 구분 없이) */
-export function matches(w: Pick<Work, "title" | "author">, query: string): boolean {
-  const norm = (t: string) => t.normalize("NFKC").toLowerCase();
-  const q = norm(query.trim());
-  return !q || norm(w.title).includes(q) || norm(w.author ?? "").includes(q);
 }
 
 export function Library({

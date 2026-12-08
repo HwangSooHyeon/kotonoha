@@ -243,9 +243,10 @@ class Translator:
                 bad_output_retried = True
 
     # ---------- 작품 분석 ----------
-    def analyze(self, pages: list[PageInput], existing: dict | None = None) -> dict:
+    def analyze(self, pages: list[PageInput], existing: dict | None = None, title: str = "", author: str = "") -> dict:
         """이미지가 있는 페이지 가운데 견본만 (영역 번호를 그려서) 이미지로 보내고, 인식 결과 글자는 전부 보낸다.
-        existing: 같은 작품의 기존 설정집 (다음 묶음이면 이어 쓴다). 반환: ANALYSIS_SCHEMA 모양."""
+        existing: 같은 작품의 기존 설정집 (다음 묶음이면 이어 쓴다). title·author: 서재의 제목·지은이(파일 이름에서
+        온 것이라 틀릴 수 있다. 다른 언어 제목을 찾는 실마리). 반환: ANALYSIS_SCHEMA 모양."""
         content: list[Block] = [
             {"type": "text", "text": "Pages in order. Images are a sample; OCR text covers every page."}
         ]
@@ -255,15 +256,15 @@ class Translator:
             if p.number in shown:
                 content.append(encode_image(mark_regions(p.image, p.regions), ANALYSIS_EDGE))
             content.append({"type": "text", "text": "OCR:\n" + ocr_lines(p)})
-        system = prompts.analysis_system(self.source, self.target, self.display, existing)
+        system = prompts.analysis_system(self.source, self.target, self.display, existing, title, author)
         return self._call(system, content, prompts.ANALYSIS_SCHEMA, self.analysis).output
 
-    def localize(self, bible: dict) -> dict:
+    def localize(self, bible: dict, title: str = "", author: str = "") -> dict:
         """다른 번역 언어로 만든 설정집(원작 정보만, 번역 방침은 빈칸)에 이 번역 언어의 방침을 채운다.
         반환: LOCALIZE_SCHEMA 모양. 이미지 없이 글만 보낸다."""
         content: list[Block] = [{"type": "text", "text": "Series bible (empty values to fill):\n"
                                  + json.dumps(bible, ensure_ascii=False)}]
-        system = prompts.localize_system(self.source, self.target, self.display)
+        system = prompts.localize_system(self.source, self.target, self.display, title, author)
         return self._call(system, content, prompts.LOCALIZE_SCHEMA, self.analysis).output
 
     # ---------- 번역 ----------

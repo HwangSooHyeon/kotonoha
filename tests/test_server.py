@@ -66,7 +66,7 @@ def test_import_then_translate_then_browse_results(api, tmp_path):
     assert cover.status_code == 200 and cover.headers["content-type"] == "image/jpeg"
     assert client.get("/api/import/cover", params={"source": "/etc/hosts", "token": "t"}).status_code == 403
 
-    work["title"] = "내 작품"
+    work["title"], work["author"] = "내 작품", "원작가"
     r = client.post("/api/import/commit", json={"plan": plan, "preset": "balanced"}, headers=H).json()
     (job_id,) = r["jobs"]
     assert st.runner.pokes == 1 and lib.job(job_id).status == QUEUED
@@ -75,8 +75,14 @@ def test_import_then_translate_then_browse_results(api, tmp_path):
     assert w["title"] == "내 작품" and w["bundles"][0]["job"]["status"] == QUEUED and w["cover"]
 
     # 작업 실행기 대신 여기서 끝까지 돌린다
-    Runner(lib, FakeProvider(BIBLE, PAGE1, PAGE3), vision=lambda _: FakeVision(dets), fonts=FontBook.for_target,
-           inpaint=no_inpaint).run()
+    names = {"title_target": "내 작품의 한국어 제목", "author_target": "김작가", "title_english": "My Work",
+             "author_english": "원작가"}  # 원문 지은이와 같은 것은 빼고
+    Runner(lib, FakeProvider(BIBLE | {"work_names": names}, PAGE1, PAGE3), vision=lambda _: FakeVision(dets),
+           fonts=FontBook.for_target, inpaint=no_inpaint).run()
+    (w,) = client.get("/api/works", headers=H).json()
+    assert w["names"] == ["내 작품의 한국어 제목", "김작가", "My Work"]  # 서재 검색이 이것도 본다
+    lib.set_work_names(w["id"], {"ja": {"title": "내 작품", "author": "김작가"}})  # 원문 제목·겹치는 이름은 한 번도 더하지 않는다
+    assert client.get("/api/works", headers=H).json()[0]["names"] == ["내 작품의 한국어 제목", "김작가", "My Work"]
     j = client.get(f"/api/jobs/{job_id}", headers=H).json()
     assert j["status"] == DONE and j["fraction"] == 1.0 and j["stage"] == "done" and j["output_exists"]
 

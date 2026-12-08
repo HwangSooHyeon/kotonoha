@@ -154,6 +154,8 @@ export type Work = {
   id: number;
   title: string;
   author: string;
+  /** 다른 언어 제목·지은이 (작품 분석이 정함). 서재 검색이 이것도 본다 */
+  names?: string[];
   cover: number | null;
   bundle_count: number;
   /** 설정집이 있다 (지울 때 남길지 묻는다) */
