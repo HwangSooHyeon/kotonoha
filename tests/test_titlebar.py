@@ -206,7 +206,7 @@ def test_right_edge_gap_equals_the_top_gap():
     assert px(block(".toolbar"), "padding")[1] == top == 9
     assert px(block(".band-group"), "height") == [34]
     assert px(block(".search-field"), "height") == [34]
-    assert re.search(r'<div className="band-group" data-no-drag>\s*<Button kind="plain" icon="gear"', APP)
+    assert re.search(r'<div className="band-group" data-no-drag>\s*(?:\{/\*[^*]*\*/\}\s*)?<Button\s+kind="plain"\s+icon="gear"', APP)
     assert "<ActivityButton" in APP.split('<div className="band-group" data-no-drag>')[1].split("</div>")[0]
 
 
@@ -237,7 +237,7 @@ def test_scrollbar_has_no_track_and_starts_below_the_band():
 def test_search_lives_in_the_band_and_filters_the_library():
     assert "<SearchField" in APP.split('<div className="band-tools">')[1].split("</header>")[0]
     assert "query={query}" in APP  # 서재가 받는다
-    assert 'if (q && view.kind !== "library") setView({ kind: "library" })' in APP  # 다른 화면에서 치면 서재로
+    assert "if (step.go) setView(resume(step.go));" in APP  # 다른 화면에서 치면 서재로 (searchNav.ts)
     # ⌘F(macOS) / Ctrl+F 로 들어가고, Esc로 지운다
     assert 'e.key.toLowerCase() === "f"' in COMPONENTS and 'e.key === "Escape"' in COMPONENTS
     lib = (ROOT / "ui" / "src" / "Library.tsx").read_text(encoding="utf-8")
@@ -340,3 +340,46 @@ def test_fill_fills_the_visible_frame_and_a_second_double_click_restores():
 
 def _xywh(r):
     return (r.origin.x, r.origin.y, r.size.width, r.size.height)
+
+
+def run_search_nav(tmp_path, body: str):
+    """ui/src/searchNav.ts를 node로 그대로 불러 body를 돌린다."""
+    import json
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node 없음")
+    script = tmp_path / "nav.mts"
+    src = (ROOT / "ui" / "src" / "searchNav.ts").as_uri()
+    script.write_text(f'import {{ searchStep, forgetOnLeave }} from "{src}";\n{body}\n', encoding="utf-8")
+    out = subprocess.run([node, "--experimental-strip-types", "--no-warnings", str(script)],
+                         capture_output=True, text=True, timeout=30, check=True)
+    return json.loads(out.stdout)
+
+
+def test_clearing_a_search_returns_to_the_screen_it_started_from(tmp_path):
+    got = run_search_nav(tmp_path, """
+const lib = { kind: "library" }, work = { kind: "work", id: 3 }, other = { kind: "work", id: 9 };
+let from = null, view = work; const trail = [];
+const type = (q) => { const s = searchStep(view, q, from, lib); from = s.from; if (s.go) view = s.go; trail.push(view.kind + (view.id ?? "")); };
+type("b"); type("bj"); type("");                         // 작품 3에서 검색 → 서재 → 지우면 작품 3
+const back = view;
+view = work; type("b"); view = other; from = forgetOnLeave(view, from); type("");   // 결과에서 작품 9를 열고 지움
+const stay = view;
+view = work; type("b"); view = other; from = forgetOnLeave(view, from); view = lib; from = forgetOnLeave(view, from); type("");
+const leftAndBack = view;                                 // 결과에서 작품 9를 열었다 서재로 돌아와 지움 → 서재에 그대로
+view = lib; from = null; type("b"); type("");             // 서재에서 시작했으면 서재에 그대로
+console.log(JSON.stringify({ trail, back, stay, leftAndBack, end: view }));""")
+    assert got["trail"][:3] == ["library", "library", "work3"]
+    assert got["back"] == {"kind": "work", "id": 3}
+    assert got["stay"] == {"kind": "work", "id": 9}  # 검색 결과에서 연 작품에 그대로
+    assert got["end"] == {"kind": "library"}
+    assert got["leftAndBack"] == {"kind": "library"}  # 작품 3으로 끌려가지 않는다
+
+
+def test_the_settings_button_closes_settings_when_pressed_again():
+    assert 'onClick={() => (view.kind === "setup" ? setView(back()) : openSetup())}' in APP
+    assert "const step = searchStep<View>(view, q, searchFrom.current, { kind: \"library\" });" in APP
+    assert "searchFrom.current = forgetOnLeave(view, searchFrom.current);\n  }, [view]);" in APP

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityButton } from "./Activity";
 import { Backdrop } from "./Backdrop";
 import { useDragZone, useScrolledUnder } from "./band";
+import { forgetOnLeave, searchStep } from "./searchNav";
 import { BibleScreen } from "./Bible";
 import {
   api,
@@ -359,11 +360,18 @@ export default function App() {
       window.removeEventListener("pywebviewready", ready);
     };
   }, []);
-  // 띠의 검색: 서재의 작품을 제목·지은이로 거른다. 다른 화면에서 치면 서재로 간다.
+  // 띠의 검색: 서재의 작품을 제목·지은이로 거른다. 다른 화면에서 치면 서재로 가고, 그 자리에서 검색어를 지우면
+  // (Esc·지우기 단추) 검색을 시작한 화면으로 돌아간다. 검색 결과에서 작품을 열었으면 그 화면에 그대로 있는다.
   const [query, setQuery] = useState("");
+  const searchFrom = useRef<View | null>(null);
+  useEffect(() => {
+    searchFrom.current = forgetOnLeave(view, searchFrom.current);
+  }, [view]);
   const search = (q: string) => {
     setQuery(q);
-    if (q && view.kind !== "library") setView({ kind: "library" });
+    const step = searchStep<View>(view, q, searchFrom.current, { kind: "library" });
+    searchFrom.current = step.from;
+    if (step.go) setView(resume(step.go));
   };
   // 파일 고르기 대화상자는 앱 창(pywebview)에 뜬다. 같은 엔진에 붙은 브라우저(개발용)에서는 경로 입력으로.
   const canPick = (status?.can_pick ?? false) && !!window.pywebview;
@@ -389,7 +397,14 @@ export default function App() {
           {health.error && <span className="err small">{m.noEngine}</span>}
           <SearchField value={query} onChange={search} placeholder={m.search} clearTitle={m.clearSearch} />
           <div className="band-group" data-no-drag>
-            <Button kind="plain" icon="gear" onClick={openSetup} title={m.settings} on={view.kind === "setup"} />
+            {/* 설정 화면에서 한 번 더 누르면 닫는다 (뒤로와 같이 열기 직전 화면으로) */}
+            <Button
+              kind="plain"
+              icon="gear"
+              onClick={() => (view.kind === "setup" ? setView(back()) : openSetup())}
+              title={m.settings}
+              on={view.kind === "setup"}
+            />
             <ActivityButton onView={viewJob} onOpenWork={(id) => setView({ kind: "work", id })} />
           </div>
           {canPick ? (
