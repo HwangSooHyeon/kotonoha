@@ -17,6 +17,7 @@ import argparse
 import json
 import secrets
 import socket
+import sqlite3
 import sys
 import threading
 import time
@@ -86,6 +87,13 @@ def connection_deps() -> dict:
     return out
 
 
+def _sweep(lib) -> None:
+    try:
+        lib.sweep_files()
+    except (OSError, sqlite3.Error) as e:  # 치우기는 다음에 켤 때 다시 해도 된다
+        print(f"sweep_files failed: {e!r}", file=sys.stderr)
+
+
 def make_state(self_test: bool, library: Path | None = None) -> AppState:
     """서재와 작업 실행기. 자체 시험은 임시 저장소에서 실행기 없이."""
     import tempfile
@@ -103,6 +111,9 @@ def make_state(self_test: bool, library: Path | None = None) -> AppState:
 
     hub = Hub()
     lib = Library.open(library)
+    if not self_test:
+        # 작품을 지울 때 막 쓰인 조각 파일은 남겨 둔다(library.FILE_GRACE). 켤 때 뒤에서 오래된 것만 치운다.
+        threading.Thread(target=_sweep, args=(lib,), name="sweep-files", daemon=True).start()
     holder: dict = {}
 
     def changed(what: str) -> None:
@@ -143,6 +154,15 @@ def attach_window(state: AppState, window) -> threading.Event:
     def pick(kind: str) -> list[str]:
         if kind == "folder":
             r = window.create_file_dialog(webview.FileDialog.FOLDER, allow_multiple=True)
+        elif kind == "bible":
+            r = window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False,
+                                          file_types=(tr("설정집 (*.json)", "Series bible (*.json)", "設定集 (*.json)"),
+                                                      tr("모든 파일 (*.*)", "All files (*.*)", "すべてのファイル (*.*)")))
+        elif kind == "image":
+            exts = "*.jpg;*.jpeg;*.png;*.webp" + (";*.heic" if sys.platform == "darwin" else "")  # backdrop.py
+            r = window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False,
+                                          file_types=(tr(f"이미지 ({exts})", f"Images ({exts})", f"画像 ({exts})"),
+                                                      tr("모든 파일 (*.*)", "All files (*.*)", "すべてのファイル (*.*)")))
         else:
             r = window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True,
                                           file_types=(tr("만화 (*.zip;*.cbz)", "Comics (*.zip;*.cbz)", "漫画 (*.zip;*.cbz)"),
@@ -163,7 +183,14 @@ def attach_window(state: AppState, window) -> threading.Event:
             window.dom.document.events.drop += DOMEventHandler(on_drop, prevent_default=True)
             ready.set()
 
+    def save_as(name: str) -> str | None:
+        r = window.create_file_dialog(webview.FileDialog.SAVE, save_filename=name)
+        if isinstance(r, (list, tuple)):
+            r = r[0] if r else None
+        return str(r) if r else None
+
     state.pick = pick
+    state.save_as = save_as
     window.events.loaded += on_loaded
     return ready
 
@@ -348,11 +375,19 @@ def main(argv: list[str] | None = None) -> int:
     import webview  # 창이 필요할 때만 불러온다 (self-test/CI에서는 GUI 없이)
 
     url = VITE_URL if a.dev else f"http://127.0.0.1:{port}/"
+    from . import titlebar
+
+    frame = "&frame=inset" if titlebar.inset_frame() else ""  # macOS: 신호등을 화면 띠 안에 (titlebar)
     window = webview.create_window(
-        APP_NAME, f"{url}?token={token}&port={port}", width=1280, height=820, min_size=(960, 640)
+        APP_NAME, f"{url}?token={token}&port={port}{frame}", width=1280, height=820, min_size=(960, 640)
     )
+    titlebar.attach(window)
     drop_ready = attach_window(state, window)
     attach_watch(window, self_test)
+    if state.runner is not None and not self_test:
+        from . import notify
+
+        notify.attach(window, state.runner.runner.events, state.lib)  # 끝남·실패·확인할 때 알림 (OS 알림)
     if state.runner is not None:
         state.runner.start()
     if state.editor is not None:
@@ -382,7 +417,7 @@ def main(argv: list[str] | None = None) -> int:
         elif a.self_test_drop is not None:
             webview.start(run_drop_probe)
         else:
-            webview.start()
+            webview.start(menu=titlebar.app_menu(window))
     finally:
         if state.editor is not None:
             state.editor.stop()

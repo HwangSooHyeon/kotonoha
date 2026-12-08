@@ -30,6 +30,8 @@ from pathlib import Path
 from .ai import PRESETS
 from .ai.claude_cli import ClaudeCodeCLI, find_claude
 from .ai.provider import Block, Completion
+from .backdrop import MODES as BACKDROP_MODES
+from .backdrop import version as backdrop_version
 from .i18n import tr
 
 EXPIRY_WARN_DAYS = 7  # 0단계 검증 1: 로그인은 약 4주 뒤 만료된다. 이만큼 남으면 다시 로그인하라고 알린다
@@ -66,7 +68,8 @@ PRESET_IDS = ("quality", "balanced", "economy")
 
 
 # ---------- 설정 ----------
-PREFS = ("connection", "preset", "custom", "notice_seen", "ui_lang", "reduce_transparency", "check_updates", "pilot")
+PREFS = ("connection", "preset", "custom", "notice_seen", "ui_lang", "reduce_transparency", "check_updates", "pilot",
+         "backdrop")
 
 
 @dataclass
@@ -79,6 +82,7 @@ class Settings:
     reduce_transparency: bool = False  # 투명도 줄이기 (유리 효과 대신 불투명한 바탕)
     check_updates: bool = True  # 켤 때 새 버전 확인 (GitHub Releases)
     pilot: bool = True  # 가져올 때 새 이야기는 시험 번역에서 멈춘다 (가져오기 화면에서 마지막에 고른 것)
+    backdrop: str = "cover"  # 배경: cover (작품 표지를 따라감) | image (고른 이미지) | none (기본) — backdrop.py
     extra: dict = field(default_factory=dict)
 
     @staticmethod
@@ -97,6 +101,8 @@ class Settings:
         s = cls(**known, extra={k: v for k, v in d.items() if k not in known})
         if s.connection not in CONNECTIONS:
             s.connection = "claude_code"
+        if s.backdrop not in BACKDROP_MODES:
+            s.backdrop = "cover"
         return s
 
     def save(self) -> None:
@@ -518,7 +524,7 @@ class Connection:
             "connection": s.connection, "preset": s.preset or rec, "recommended": rec, "custom": s.custom,
             "notice_seen": s.notice_seen, "ready": self.ready(), "claude": claude,
             "ui_lang": s.ui_lang, "reduce_transparency": s.reduce_transparency, "check_updates": s.check_updates,
-            "pilot": s.pilot,
+            "pilot": s.pilot, "backdrop": s.backdrop, "backdrop_image": backdrop_version(),
             "api_key": {"saved": bool(key), "hint": key_hint(key)}, "presets": presets(),
             "install": self.installer.to_dict(), "login": self.login.to_dict(), "assets": self.download.to_dict(),
         }
@@ -542,6 +548,10 @@ class Connection:
             if changes["ui_lang"] not in ("", "ko", "en", "ja"):
                 raise ValueError(f"bad ui_lang {changes['ui_lang']}")
             s.ui_lang = changes["ui_lang"]
+        if "backdrop" in changes:
+            if changes["backdrop"] not in BACKDROP_MODES:
+                raise ValueError(f"bad backdrop {changes['backdrop']}")
+            s.backdrop = changes["backdrop"]
         for k in ("reduce_transparency", "check_updates", "pilot"):
             if k in changes:
                 setattr(s, k, bool(changes[k]))

@@ -2,18 +2,24 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
+  bibleFromFile,
   cropUrl,
+  exportBible,
   LANG_LABEL,
+  pickBibleFile,
   useBible,
+  useStatus,
   useWork,
   type BibleData,
+  type BibleMergeMode,
+  type PickedBibleFile,
   type Character,
   type EditSummary,
   type Lang,
   type Scene,
   type StorySpan,
 } from "./api";
-import { Button, Icon, Segmented } from "./components";
+import { Button, Icon, notify, Segmented, Sheet } from "./components";
 import { changeSummary, volumeLabel } from "./format";
 import { msgs, tr, useT } from "./i18n";
 
@@ -59,6 +65,22 @@ const M = msgs({
     noEffect: "이미 번역한 대사에는 영향이 없어요. 앞으로 번역할 페이지에 쓰여요.",
     revert: "되돌리기",
     apply: "적용",
+    exportFile: "파일로 내보내기",
+    importFile: "파일에서 가져오기",
+    fileHint: "컴퓨터를 옮기거나 다른 사람과 나눌 때 써요. 글만 담기고 그림과 번역 결과는 들어가지 않아요.",
+    exported: (path: string) => `설정집 파일을 저장했어요: ${path}`,
+    fileFailed: (e: string) => `설정집 파일을 다루지 못했어요. ${e}`,
+    importTitle: "설정집 파일 가져오기",
+    fileFrom: (t: string) => `파일: 「${t || "제목 없음"}」`,
+    otherWork: "이 작품과 제목이 달라요. 맞는 파일인지 확인하세요.",
+    otherLang: (lang: string) => `이 언어의 설정집이 파일에 없어 ${lang} 설정집에서 원작 정보(원문 이름, 말투, 용어 원문)만 가져와요.`,
+    merge: "합치기",
+    mergeHelp: "지금 이름 표기, 호칭, 용어 번역, 방침 메모는 그대로 두고, 파일에만 있는 인물과 용어를 더해요.",
+    replace: "덮어쓰기",
+    replaceHelp: "파일 내용으로 바꿔요.",
+    load: "불러오기",
+    cancel: "취소",
+    loaded: "불러왔어요. 아래에서 다시 번역될 대사를 확인하고 적용하세요.",
   },
   en: {
     title: "Series bible",
@@ -101,6 +123,22 @@ const M = msgs({
     noEffect: "Lines already translated aren't affected. It will be used for pages translated from now on.",
     revert: "Revert",
     apply: "Apply",
+    exportFile: "Export to file",
+    importFile: "Import from file",
+    fileHint: "Use it to move to another computer or share with someone. It holds text only — no images or translations.",
+    exported: (path: string) => `Saved the series bible file: ${path}`,
+    fileFailed: (e: string) => `Couldn't handle the series bible file. ${e}`,
+    importTitle: "Import a series bible file",
+    fileFrom: (t: string) => `File: “${t || "Untitled"}”`,
+    otherWork: "The title doesn't match this work. Make sure it's the right file.",
+    otherLang: (lang: string) => `The file has no bible for this language, so only the source facts (original names, speech, source terms) come from the ${lang} bible.`,
+    merge: "Merge",
+    mergeHelp: "Keeps the current name spellings, forms of address, term translations and notes, and adds characters and terms only the file has.",
+    replace: "Replace",
+    replaceHelp: "Uses the file's contents instead.",
+    load: "Load",
+    cancel: "Cancel",
+    loaded: "Loaded. Check which lines will be retranslated below, then apply.",
   },
   ja: {
     title: "設定集",
@@ -141,6 +179,22 @@ const M = msgs({
     noEffect: "翻訳済みのセリフには影響しません。これから翻訳するページに使われます。",
     revert: "元に戻す",
     apply: "適用",
+    exportFile: "ファイルに書き出す",
+    importFile: "ファイルから読み込む",
+    fileHint: "別のパソコンへの移動や共有に使います。文字だけが入り、画像や翻訳結果は入りません。",
+    exported: (path: string) => `設定集ファイルを保存しました: ${path}`,
+    fileFailed: (e: string) => `設定集ファイルを扱えませんでした。${e}`,
+    importTitle: "設定集ファイルを読み込む",
+    fileFrom: (t: string) => `ファイル: 「${t || "無題"}」`,
+    otherWork: "この作品とタイトルが違います。正しいファイルか確認してください。",
+    otherLang: (lang: string) => `この言語の設定集がファイルにないため、${lang}の設定集から原作情報(原文の名前・話し方・用語の原文)だけを読み込みます。`,
+    merge: "統合",
+    mergeHelp: "今の名前の表記・呼び方・用語の訳・方針メモはそのままにし、ファイルにだけある人物と用語を加えます。",
+    replace: "上書き",
+    replaceHelp: "ファイルの内容に置き換えます。",
+    load: "読み込む",
+    cancel: "キャンセル",
+    loaded: "読み込みました。下で再翻訳されるセリフを確認して適用してください。",
   },
 });
 
@@ -218,7 +272,135 @@ function spanLabel(s: StorySpan): string {
 }
 
 /** 설정집은 (작품, 번역 언어)마다 하나: 번역 언어가 여럿이면 고른다 */
-export function BibleScreen({ workId, target, onOpenPage }: { workId: number; target?: Lang; onOpenPage: OpenScene }) {
+/** 설정집 파일로 내보내기 (저장 대화상자). 서재 카드 메뉴와 보관한 설정집 목록도 쓴다. */
+export function useExportBible() {
+  const m = useT(M);
+  return async (workId: number) => {
+    try {
+      const r = await exportBible(workId);
+      if (r.path) notify(m.exported(r.path));
+    } catch (e) {
+      notify(m.fileFailed(String(e).replace(/^Error: \d+ /, "")), "err");
+    }
+  };
+}
+
+const sameTitle = (a: string, b: string) => {
+  const n = (t: string) => t.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  return n(a) === n(b);
+};
+
+/** 고른 설정집 파일을 합칠지 덮어쓸지 묻고, 그 결과를 초안으로 넘긴다 (저장은 화면의 적용으로). */
+function ImportBibleSheet({
+  file,
+  workId,
+  workTitle,
+  target,
+  hasCurrent,
+  onClose,
+  onLoaded,
+}: {
+  file: PickedBibleFile;
+  workId: number;
+  workTitle: string;
+  target: Lang;
+  hasCurrent: boolean;
+  onClose: () => void;
+  onLoaded: (data: BibleData) => void;
+}) {
+  const m = useT(M);
+  const [mode, setMode] = useState<BibleMergeMode>("merge");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const other = file.targets.includes(target) ? null : file.targets[0];
+  const load = async () => {
+    setBusy(true);
+    try {
+      const r = await bibleFromFile(workId, file.path, target, hasCurrent ? mode : "replace");
+      onLoaded(r.data);
+      onClose();
+    } catch (e) {
+      setError(m.fileFailed(String(e).replace(/^Error: \d+ /, "")));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Sheet onClose={onClose}>
+      <header className="sheet-head">
+        <h2>{m.importTitle}</h2>
+      </header>
+      <div className="sheet-body col gap">
+        <div>
+          <div>{m.fileFrom(file.title)}</div>
+          {file.title && !sameTitle(file.title, workTitle) && <div className="warn-text small">{m.otherWork}</div>}
+          {other && <div className="muted small">{m.otherLang(LANG_LABEL[other])}</div>}
+        </div>
+        {hasCurrent && (
+          <div className="col gap-sm" role="radiogroup">
+            {(["merge", "replace"] as const).map((k) => (
+              <label key={k} className="check-line">
+                <input type="radio" name="bible-mode" checked={mode === k} onChange={() => setMode(k)} />
+                <span>
+                  {k === "merge" ? m.merge : m.replace}
+                  <span className="small muted"> · {k === "merge" ? m.mergeHelp : m.replaceHelp}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        )}
+        {error && <p className="err small">{error}</p>}
+      </div>
+      <footer className="sheet-foot end">
+        <Button onClick={onClose}>{m.cancel}</Button>
+        <Button kind="primary" icon="import" onClick={load} disabled={busy}>
+          {m.load}
+        </Button>
+      </footer>
+    </Sheet>
+  );
+}
+
+/** 설정집 화면 위의 파일 단추들 */
+function BibleFileActions({ workId, canExport, onPick }: { workId: number; canExport: boolean; onPick: (f: PickedBibleFile) => void }) {
+  const m = useT(M);
+  const { data: status } = useStatus();
+  const save = useExportBible();
+  if (!(status?.can_pick && window.pywebview)) return null; // 파일 대화상자는 앱 창에서만
+  const pick = async () => {
+    try {
+      const f = await pickBibleFile();
+      if (f) onPick(f);
+    } catch (e) {
+      notify(m.fileFailed(String(e).replace(/^Error: \d+ /, "")), "err");
+    }
+  };
+  return (
+    <div className="bible-file" title={m.fileHint}>
+      {canExport && (
+        <Button size="sm" icon="export" onClick={() => save(workId)}>
+          {m.exportFile}
+        </Button>
+      )}
+      <Button size="sm" icon="import" onClick={pick}>
+        {m.importFile}
+      </Button>
+    </div>
+  );
+}
+
+export function BibleScreen({
+  workId,
+  target,
+  file,
+  onOpenPage,
+}: {
+  workId: number;
+  target?: Lang;
+  /** 서재에서 고른 설정집 파일: 열리자마자 합칠지 묻는다 */
+  file?: PickedBibleFile;
+  onOpenPage: OpenScene;
+}) {
   const m = useT(M);
   const { data: work } = useWork(workId);
   const targets = work?.targets?.length ? work.targets : (["ko"] as Lang[]);
@@ -233,12 +415,22 @@ export function BibleScreen({ workId, target, onOpenPage }: { workId: number; ta
           <Segmented value={cur} options={targets.map((t) => ({ value: t, label: m.bibleFor(LANG_LABEL[t]) }))} onChange={setCur} />
         </div>
       )}
-      <BibleView key={cur} workId={workId} target={cur} onOpenPage={onOpenPage} />
+      <BibleView key={cur} workId={workId} target={cur} file={file} onOpenPage={onOpenPage} />
     </>
   );
 }
 
-export function BibleView({ workId, target, onOpenPage }: { workId: number; target: Lang; onOpenPage: OpenScene }) {
+export function BibleView({
+  workId,
+  target,
+  file,
+  onOpenPage,
+}: {
+  workId: number;
+  target: Lang;
+  file?: PickedBibleFile;
+  onOpenPage: OpenScene;
+}) {
   const m = useT(M);
   const qc = useQueryClient();
   const { data: work } = useWork(workId);
@@ -249,9 +441,11 @@ export function BibleView({ workId, target, onOpenPage }: { workId: number; targ
   const [conflict, setConflict] = useState(false);
   const [applied, setApplied] = useState<{ summary: EditSummary; data: BibleData } | null>(null);
   const seq = useRef(0);
+  const [importing, setImporting] = useState<PickedBibleFile | null>(file ?? null);
 
   const server = bible?.data ?? null;
-  const dirty = !!draft && !!server && !same(draft, server);
+  // 설정집이 아직 없을 때 파일에서 불러온 초안도 고친 것으로 친다 (적용해야 저장된다)
+  const dirty = !!draft && (server ? !same(draft, server) : true);
 
   // 서버의 새 버전을 받으면 (고치는 중이 아닐 때만) 초안을 새로
   useEffect(() => {
@@ -308,14 +502,32 @@ export function BibleView({ workId, target, onOpenPage }: { workId: number; targ
   const byId = useMemo(() => new Map((draft?.characters ?? []).map((c) => [c.id, c])), [draft]);
   const wasById = useMemo(() => new Map((server?.characters ?? []).map((c) => [c.id, c])), [server]);
 
+  const importSheet = importing && (
+    <ImportBibleSheet
+      file={importing}
+      workId={workId}
+      workTitle={work?.title ?? ""}
+      target={target}
+      hasCurrent={!!server}
+      onClose={() => setImporting(null)}
+      onLoaded={(data) => {
+        setApplied(null);
+        setDraft(data);
+        notify(m.loaded);
+      }}
+    />
+  );
+
   if (!bible) return <div className="loading" />;
-  if (!bible.data || !draft) {
+  if (!draft) {
     return (
       <section className="page">
         <header className="section-head">
           <h1>{m.title}</h1>
         </header>
         <div className="glass panel pad muted">{m.empty}</div>
+        <BibleFileActions workId={workId} canExport={false} onPick={setImporting} />
+        {importSheet}
       </section>
     );
   }
@@ -339,6 +551,7 @@ export function BibleView({ workId, target, onOpenPage }: { workId: number; targ
           <div className="muted">
             {work?.title} · {m.meta(LANG_LABEL[target], bible.origin === "edit", bible.version)}
           </div>
+          <BibleFileActions workId={workId} canExport={!!server} onPick={setImporting} />
         </div>
         <p className="bible-lede muted">{m.lede}</p>
       </header>
@@ -509,7 +722,7 @@ export function BibleView({ workId, target, onOpenPage }: { workId: number; targ
                 </div>
               </div>
               {apply.error && !conflict && <span className="err small">{(apply.error as Error).message}</span>}
-              <Button size="sm" icon="undo" onClick={() => setDraft(structuredClone(server))}>
+              <Button size="sm" icon="undo" onClick={() => setDraft(server ? structuredClone(server) : null)}>
                 {m.revert}
               </Button>
               <Button size="sm" kind="primary" onClick={() => apply.mutate()} disabled={apply.isPending || !preview}>
@@ -519,6 +732,7 @@ export function BibleView({ workId, target, onOpenPage }: { workId: number; targ
           )}
         </div>
       )}
+      {importSheet}
     </section>
   );
 }

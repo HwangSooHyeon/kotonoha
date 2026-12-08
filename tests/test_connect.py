@@ -252,7 +252,7 @@ def test_comparison_runs_each_combo_on_the_sample_without_touching_the_library(t
     assert a["relative"] == b["relative"] == 1.0 and a["estimate"]["calls"] == 3
     assert a["lines"][0]["translation"] == "오늘은 일찍 들어가고 싶은데"
     assert cmp.output_file(0, 0).exists() and cmp.output_file(1, 0).exists() and cmp.sample_file(2).exists()
-    assert lib.works() == [] and lib.jobs() == []  # 서재·설정집에 섞이지 않는다
+    assert lib.works(kept=True) == [] and lib.jobs() == []  # 서재·설정집에 섞이지 않는다 (권 없는 작품도)
     assert events
     svc.cancel()
     lib.close()

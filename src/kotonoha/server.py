@@ -20,7 +20,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated
@@ -29,7 +29,7 @@ from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Reques
 from fastapi.responses import Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import APP_NAME, __version__, i18n
+from . import APP_NAME, __version__, backdrop, i18n
 
 HEARTBEAT = 15.0
 
@@ -105,6 +105,8 @@ class AppState:
     compare: object | None = None  # compare.CompareService: 모델 조합 비교
     updater: object | None = None  # updates.Updater: 새 버전 확인과 업데이트
     quit: Callable[[], None] | None = None  # 앱 창을 닫는다 (업데이트 설치 파일을 연 뒤)
+    save_as: Callable[[str], str | None] | None = None  # 저장 대화상자 (기본 파일 이름 → 고른 경로, 취소면 None)
+    picked: set[str] = field(default_factory=set)  # 대화상자에서 고른 설정집 파일 (그 경로만 읽는다)
 
     def poke(self) -> None:
         if self.runner is not None:
@@ -164,7 +166,19 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
     from .export import ExportOptions, output_path
     from .importplan import commit_import, plan_import
     from .jobs import enqueue, unique_output
-    from .library import CANCELLED, DONE, PAUSED, PILOT_PAGES, PILOT_PENDING, RUNNING, BibleConflict, JobSpec, Library
+    from .library import (
+        CANCELLED,
+        DONE,
+        PAUSED,
+        PILOT_PAGES,
+        PILOT_PENDING,
+        RUNNING,
+        BibleConflict,
+        JobSpec,
+        Library,
+        NotKept,
+        WorkBusy,
+    )
     from .pipeline import FLAG_OVERFLOW, RegionStyle, ellipse_box, in_bubble, placement, treatment_of
     from .previews import Previews, brush_png
 
@@ -224,7 +238,7 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             "resume_at": j.resume_at, "error": j.error, "target": j.spec.target, "output": str(j.output),
             "output_exists": j.output.exists(), "exported": j.exported, "progress": p, "stage": stage,
             "fraction": round(frac if j.status != DONE else 1.0, 3), "pilot": j.pilot,
-            "held": lib.held_for_pilot(j.id),
+            "held": lib.held_for_pilot(j.id), "hidden": j.hidden,
             "models": {"analysis": f"{j.spec.analysis.model}:{j.spec.analysis.effort}",
                        "translation": f"{j.spec.translation.model}:{j.spec.translation.effort}"},
             "usage": lib.usage(j.id), "export": j.spec.export.to_dict(),
@@ -235,7 +249,11 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         cover = None
         if bundles and (cs := lib.canvases(bundles[0].id)):
             cover = cs[0].id
-        out = {"id": w.id, "title": w.title, "author": w.author, "cover": cover, "bundle_count": len(bundles)}
+        # 다른 언어 제목·지은이 (작품 분석이 정함): 서재 검색이 원문 제목을 못 읽는 사람의 검색어도 찾게
+        names = list(dict.fromkeys(s for v in lib.work_names(w.id).values() for s in (v.get("title"), v.get("author"))
+                                   if s and s not in (w.title, w.author)))
+        out = {"id": w.id, "title": w.title, "author": w.author, "names": names, "cover": cover,
+               "bundle_count": len(bundles), "has_bible": lib.has_bible(w.id)}
         if with_bundles:
             items = []
             for b in bundles:
@@ -265,6 +283,8 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             "notice_seen": conn.settings.notice_seen if conn is not None else True,
             "ui_lang": conn.settings.ui_lang if conn is not None else "",
             "reduce_transparency": conn.settings.reduce_transparency if conn is not None else False,
+            "backdrop": {"mode": conn.settings.backdrop if conn is not None else "cover",
+                         "image": backdrop.version()},
             "update": ({"state": st.updater.state, "version": (st.updater.latest or {}).get("version")}
                        if st.updater is not None else None),
             "runner": getattr(st.runner, "state", "none"),
@@ -341,6 +361,40 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             raise HTTPException(400, str(e)) from e
         st.hub.publish("connect", {"what": "settings"})
         st.poke()  # 연결이 바뀌면 멈춰 있던 실행기가 다시 해 보게
+        return conn.to_dict()
+
+    # ---------- 배경 이미지 ----------
+    @app.post("/api/backdrop/pick", dependencies=auth)
+    def backdrop_pick() -> dict:
+        """이미지를 골라 앱 데이터 폴더에 줄여 복사하고, 배경을 「내 이미지」로 바꾼다. 취소하면 그대로."""
+        conn = _conn()
+        if st.pick is None:
+            raise HTTPException(501, "no window")
+        paths = list(st.pick("image") or [])[:1]
+        if paths:
+            try:
+                backdrop.save(Path(paths[0]))
+            except ValueError as e:
+                raise HTTPException(422, str(e)) from e
+            conn.update(backdrop="image")
+            st.hub.publish("connect", {"what": "settings"})
+        return conn.to_dict()
+
+    @app.get("/api/backdrop/image", dependencies=auth)
+    def backdrop_image() -> Response:
+        p = backdrop.image_path()
+        if not p.is_file():
+            raise HTTPException(404, "no backdrop image")
+        # 주소에 판(v)이 붙으므로 오래 두어도 된다
+        return Response(p.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+    @app.delete("/api/backdrop/image", dependencies=auth)
+    def backdrop_remove() -> dict:
+        conn = _conn()
+        backdrop.remove()
+        if conn.settings.backdrop == "image":
+            conn.update(backdrop="cover")
+        st.hub.publish("connect", {"what": "settings"})
         return conn.to_dict()
 
     @app.post("/api/connect/install", dependencies=auth)
@@ -521,6 +575,116 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         except KeyError as e:
             raise HTTPException(404, str(e)) from e
 
+    @app.delete("/api/works/{work_id}", dependencies=auth)
+    def delete_work(work_id: int, keep_bible: bool = True) -> dict:
+        """작품을 서재에서 지운다. 원본과 내보낸 결과 파일은 남는다. 작업이 돌고 있으면 409.
+        keep_bible이면 설정집은 남긴다 (같은 제목을 다시 가져오면 이어 쓴다)."""
+        try:
+            jobs = [j.id for j in lib.jobs() if j.work_id == work_id]
+            with ExitStack() as locks:  # 편집 일꾼이 그 작품의 페이지를 그리는 중이면 끝날 때까지 기다린다
+                for jid in jobs:
+                    locks.enter_context(st.job_lock(jid))
+                kept = lib.delete_work(work_id, keep_bible=keep_bible)
+        except KeyError as e:
+            raise HTTPException(404, str(e)) from e
+        except WorkBusy as e:
+            raise HTTPException(409, "work has a running job") from e
+        st.hub.publish("library", {})
+        return {"deleted": work_id, "kept_bible": kept}
+
+    # ---------- 설정집 파일 · 보관한 설정집 ----------
+    def kept_json(k) -> dict:
+        return {"id": k.work_id, "title": k.title, "author": k.author, "targets": k.targets, "updated_at": k.updated_at}
+
+    @app.get("/api/kept-bibles", dependencies=auth)
+    def kept_bibles() -> list[dict]:
+        """권 없이 설정집만 남은 작품 (지울 때 남긴 것, 파일에서 보관한 것)."""
+        return [kept_json(k) for k in lib.kept_bibles()]
+
+    @app.delete("/api/kept-bibles/{work_id}", dependencies=auth)
+    def drop_kept_bible(work_id: int) -> dict:
+        # 서재에 있는 작품은 여기서 지우지 않는다. 권이 없는지는 지우는 트랜잭션 안에서 다시 본다
+        # (그사이 그 만화를 가져왔으면 방금 가져온 권까지 지우게 된다)
+        try:
+            lib.delete_work(work_id, keep_bible=False, only_kept=True)
+        except (KeyError, NotKept) as e:
+            raise HTTPException(404, "no kept bible") from e
+        st.hub.publish("library", {})
+        return {"deleted": work_id}
+
+    @app.post("/api/works/{work_id}/bible/export", dependencies=auth)
+    def export_bible(work_id: int) -> dict:
+        """저장 대화상자를 열어 설정집 파일로 쓴다 (번역 언어마다 가장 새 판). 취소하면 path=None."""
+        w = _work(work_id)
+        bibles = lib.latest_bibles(work_id)
+        if not bibles:
+            raise HTTPException(404, "no bible")
+        if st.save_as is None:
+            raise HTTPException(501, "no window")
+        path = st.save_as(B.file_name(w.title))
+        if not path:
+            return {"path": None}
+        data = B.to_file(w.title, w.author, bibles, app=f"{APP_NAME} {__version__}")
+        Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return {"path": path, "targets": sorted(bibles)}
+
+    def _bible_file(path: str) -> B.BibleFile:
+        if path not in st.picked:
+            raise HTTPException(403, "pick the file first")
+        p = Path(path)
+        try:
+            if p.stat().st_size > B.FILE_MAX_BYTES:
+                raise ValueError("file is too large")
+            return B.read_file(json.loads(p.read_text(encoding="utf-8")))
+        except (OSError, ValueError, RecursionError) as e:  # JSONDecodeError도 ValueError, 너무 깊은 중첩은 RecursionError
+            raise HTTPException(422, f"not a bible file: {e}") from e
+
+    @app.post("/api/bible-file/pick", dependencies=auth)
+    def pick_bible_file() -> dict:
+        if st.pick is None:
+            raise HTTPException(501, "no window")
+        paths = list(st.pick("bible") or [])[:1]
+        st.picked.update(paths)
+        if not paths:
+            return {"path": None}
+        f = _bible_file(paths[0])
+        return {"path": paths[0], "title": f.title, "author": f.author, "targets": sorted(f.bibles)}
+
+    @app.post("/api/works/{work_id}/bible/from-file", dependencies=auth)
+    def bible_from_file(work_id: int, path: Annotated[str, Body()], target: Annotated[str, Body()] = "ko",
+                        mode: Annotated[str, Body()] = "merge") -> dict:
+        """파일의 설정집을 지금 설정집과 합친(또는 바꾼) 초안. 저장하지 않는다 — 화면이 미리보기와 적용을 거친다."""
+        _work(work_id)
+        f = _bible_file(path)
+        cur = lib.latest_bible(work_id, target)
+        try:
+            data = B.combine(cur.data if cur else None, B.for_target(f, target), mode)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"data": data, "from_target": target if target in f.bibles else min(f.bibles),
+                "title": f.title}
+
+    @app.post("/api/bible-file/import", dependencies=auth)
+    def import_bible_file(path: Annotated[str, Body(embed=True)]) -> dict:
+        """서재에서 설정집 파일을 가져온다. 같은 제목의 작품이 서재에 있으면 그 설정집 화면에서 합치게 하고
+        (action=open), 없으면 보관한다 (action=kept): 그 만화를 가져오면 이 설정집으로 이어 번역한다."""
+        from .importplan import norm_title
+
+        f = _bible_file(path)
+        title = f.title or Path(path).name.removesuffix(B.FILE_SUFFIX)
+        key = norm_title(title)
+        shown = {w.id for w in lib.works()}
+        match = next((w for w in lib.works(kept=True) if key and norm_title(w.title) == key), None)
+        if match is not None and match.id in shown:
+            return {"action": "open", "work_id": match.id, "title": match.title}
+        work_id = match.id if match is not None else lib.create_work(title, f.author)
+        for target, data in f.bibles.items():
+            cur = lib.latest_bible(work_id, target)
+            merged = B.combine(cur.data if cur else None, data, "merge")
+            lib.save_bible_edit(work_id, target, merged, cur.version if cur else None, set(), {})
+        st.hub.publish("library", {})
+        return {"action": "kept", "work_id": work_id, "title": title}
+
     @app.get("/api/canvases/{canvas_id}/image", dependencies=auth)
     def canvas_image(canvas_id: int, w: int = 480, crop: str = "", part: int | None = None) -> Response:
         """crop: "x0,y0,x1,y1" (원본 픽셀) — 설정집 화면의 얼굴과 근거 장면."""
@@ -629,6 +793,13 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
     def jobs() -> list[dict]:
         return [job_json(j) for j in reversed(lib.jobs())]
 
+    @app.post("/api/jobs/hide-finished", dependencies=auth)
+    def hide_finished() -> dict:
+        """작업 목록에서 끝난 작업을 모두 지운다 (결과는 작품에 남는다)."""
+        n = lib.hide_finished()
+        st.hub.publish("library", {})
+        return {"hidden": n}
+
     @app.get("/api/jobs/{job_id}", dependencies=auth)
     def job(job_id: int) -> dict:
         return job_json(_job(job_id))
@@ -641,7 +812,8 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
                 raise HTTPException(404, "output not found")
             st.reveal(j.output)
             return job_json(j)
-        ops = {"pause": lib.pause, "resume": lib.resume, "cancel": lib.cancel, "approve": lib.approve_pilot}
+        ops = {"pause": lib.pause, "resume": lib.resume, "cancel": lib.cancel, "approve": lib.approve_pilot,
+               "hide": lib.hide_job}
         if action not in ops:
             raise HTTPException(404, action)
         if action == "resume" and j.status == PAUSED and j.pause_reason == "auth":

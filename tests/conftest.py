@@ -19,3 +19,15 @@ def pytest_collection_modifyitems(config, items):
             for item in items:
                 if marker in item.keywords:
                     item.add_marker(skip)
+
+
+@pytest.fixture(autouse=True)
+def _ui_language_ko():
+    """화면 언어는 모듈 전역에 남는다(i18n._last). 앞 시험이 바꾼 언어가 뒤 시험의 문구를 바꾸지 않게 한국어로 시작한다."""
+    from kotonoha import i18n
+
+    i18n._last = "ko"
+    token = i18n._request.set(None)
+    yield
+    i18n._request.reset(token)
+    i18n._last = "ko"

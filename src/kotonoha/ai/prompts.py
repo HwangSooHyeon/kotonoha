@@ -84,10 +84,26 @@ _BIBLE_PROPS = {
     },
 }
 
+# 작품 제목과 지은이를 다른 언어로: 서재 검색에만 쓴다 (원문 제목을 못 읽는 사람도 찾게). 설정집에는 넣지 않는다.
+WORK_NAMES = {
+    "type": "object",
+    "description": "the work's title and author as readers in other languages know them; used only for library search",
+    "properties": {
+        "title_target": {"type": "string", "description": "title in the target language: the official localized "
+                         "title if one exists, otherwise a natural translation; '' if unknown"},
+        "author_target": {"type": "string", "description": "author's name as written in the target language, '' if unknown"},
+        "title_english": {"type": "string", "description": "title in English: the official English title if one "
+                          "exists, otherwise a natural translation; '' if unknown"},
+        "author_english": {"type": "string", "description": "author's name in English (romanized), '' if unknown"},
+    },
+    "required": ["title_target", "author_target", "title_english", "author_english"],
+}
+
 ANALYSIS_SCHEMA = {
     "type": "object",
     "properties": {
         **_BIBLE_PROPS,
+        "work_names": WORK_NAMES,
         "segments": {
             "type": "array",
             "description": "where each story starts in this volume, in page order",
@@ -116,7 +132,7 @@ ANALYSIS_SCHEMA = {
             },
         },
     },
-    "required": [*_BIBLE_PROPS, "segments", "appearances"],
+    "required": [*_BIBLE_PROPS, "work_names", "segments", "appearances"],
 }
 
 _REGION_PROPS = {
@@ -219,7 +235,9 @@ JA_SEGMENTS = ("For Japanese translations also give segments: the translation sp
                "units where a line or column may break, which joined together equal the translation exactly.")
 
 
-def analysis_system(src: str, tgt: str, display: str, existing: dict | None = None) -> str:
+def analysis_system(src: str, tgt: str, display: str, existing: dict | None = None, title: str = "",
+                    author: str = "") -> str:
+    known = _known(title, author)
     cont = ""
     if existing:
         cont = f"""
@@ -230,7 +248,7 @@ Existing series bible:
 {json.dumps(existing, ensure_ascii=False)}"""
     return f"""You analyse a published comic before it is translated from {LANG[src]} to {LANG[tgt]}.
 Some page images are included as a sample; magenta numbered tags on them match the OCR lines (#n) of that page.
-From the pages and the OCR text, build a series bible:
+{known}From the pages and the OCR text, build a series bible:
 - the stories in this volume and where each one starts (segments, by page number)
 - the characters, the other names and nicknames used for them, and how to recognise each one's lines (appearance,
   bubble colour or shape, speech style)
@@ -240,6 +258,9 @@ From the pages and the OCR text, build a series bible:
 - lines whose speaker is easy to get wrong (e.g. a line placed in one character's panel but spoken by another)
 - where each main character appears on the sample pages (a line they speak, and their face), so a reader who does
   not know the source language can tell who is who
+Also give the work's title and author in {LANG[tgt]} and in English (work_names), so people can find it in their
+library without reading the original: use the official localized title when the work has one, otherwise translate it
+naturally; leave a field empty rather than guess an author.
 {CONVENTIONS.get((src, tgt), "")}
 Write descriptions, notes and summaries in {LANG[display]}.{cont}"""
 
@@ -265,13 +286,27 @@ LOCALIZE_SCHEMA = {
                       "required": ["source", "target"]},
         },
         "style_notes": {"type": "string"},
+        "work_names": {
+            "type": "object",
+            "description": "the work's title and author in the target language; used only for library search",
+            "properties": {k: WORK_NAMES["properties"][k] for k in ("title_target", "author_target")},
+            "required": ["title_target", "author_target"],
+        },
     },
-    "required": ["characters", "address_relations", "terms", "style_notes"],
+    "required": ["characters", "address_relations", "terms", "style_notes", "work_names"],
 }
 
 
-def localize_system(src: str, tgt: str, display: str) -> str:
-    """같은 묶음을 다른 언어로도 옮길 때: 작품 분석을 다시 하지 않고 번역 방침만 채운다 (이미지 없음)."""
+def _known(title: str, author: str) -> str:
+    if not title:
+        return ""
+    by = f" by {author}" if author else ""
+    return f"\nThe library lists this work as \"{title}\"{by}, taken from file names; it may be inaccurate.\n"
+
+
+def localize_system(src: str, tgt: str, display: str, title: str = "", author: str = "") -> str:
+    """같은 묶음을 다른 언어로도 옮길 때: 작품 분석을 다시 하지 않고 번역 방침만 채운다 (이미지 없음).
+    서재 검색용으로 그 언어의 작품 제목·지은이도 받는다 (work_names)."""
     return f"""A {LANG[src]} comic has already been analysed into a series bible (characters, how they address each
 other per story, recurring terms). It will now also be translated into {LANG[tgt]}. Decide the {LANG[tgt]} side,
 following current official-release conventions:
@@ -279,8 +314,10 @@ following current official-release conventions:
 - target_rendering: how each form of address should be rendered in {LANG[tgt]}
 - target: each recurring term's {LANG[tgt]} rendering
 - style_notes: the translation policy for {LANG[tgt]} (dialect, register, catchphrases), written in {LANG[display]}
+- work_names: the work's title and author in {LANG[tgt]}, so people can find it in their library: the official
+  localized title when the work has one, otherwise a natural translation; leave a field empty rather than guess
 Fill only the entries listed with empty values; keep ids, stories and directions exactly.
-{CONVENTIONS.get((src, tgt), "")}"""
+{_known(title, author)}{CONVENTIONS.get((src, tgt), "")}"""
 
 
 def _story_line(bible: dict) -> str:

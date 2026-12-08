@@ -1,9 +1,25 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityButton } from "./Activity";
+import { Backdrop } from "./Backdrop";
+import { useDragZone, useScrolledUnder } from "./band";
+import { searchOver } from "./searchNav";
 import { BibleScreen } from "./Bible";
-import { api, jobAction, useEngineEvents, useHealth, useJobs, useStatus, useWork, type Job, type Lang } from "./api";
-import { Banner, Button, ExitDiv, Icon, withTransition } from "./components";
+import {
+  api,
+  importBibleFile,
+  jobAction,
+  pickBibleFile,
+  useEngineEvents,
+  useHealth,
+  useJobs,
+  useStatus,
+  useWork,
+  type Job,
+  type Lang,
+  type PickedBibleFile,
+} from "./api";
+import { Banner, Button, ExitDiv, Icon, NoticeHost, notify, SearchField, withTransition } from "./components";
 import { volumeLabel } from "./format";
 import { ExportHost } from "./ExportSheet";
 import { msgs, setUiLang, useT, useUiLang } from "./i18n";
@@ -44,6 +60,11 @@ const M = msgs({
     pickFiles: "파일 고르기 (zip, CBZ)",
     pickFolder: "폴더 고르기",
     dragHint: "창에 바로 끌어다 놓아도 돼요",
+    search: "서재 검색",
+    clearSearch: "검색어 지우기",
+    bibleFile: "설정집 파일…",
+    bibleKept: (t: string) => `「${t}」 설정집을 보관했어요. 이 만화를 가져오면 이 설정집으로 이어서 번역해요.`,
+    bibleFailed: (e: string) => `설정집 파일을 가져오지 못했어요. ${e}`,
   },
   en: {
     start: "Get started",
@@ -75,6 +96,11 @@ const M = msgs({
     pickFiles: "Choose files (zip, CBZ)",
     pickFolder: "Choose a folder",
     dragHint: "You can also drag them onto the window",
+    search: "Search library",
+    clearSearch: "Clear search",
+    bibleFile: "Series Bible File…",
+    bibleKept: (t: string) => `Kept the series bible of “${t}”. Import this comic and translation continues with it.`,
+    bibleFailed: (e: string) => `Couldn't import the series bible file. ${e}`,
   },
   ja: {
     start: "はじめに",
@@ -106,13 +132,18 @@ const M = msgs({
     pickFiles: "ファイルを選ぶ (zip、CBZ)",
     pickFolder: "フォルダーを選ぶ",
     dragHint: "ウィンドウに直接ドラッグしても大丈夫です",
+    search: "ライブラリを検索",
+    clearSearch: "検索語を消す",
+    bibleFile: "設定集ファイル…",
+    bibleKept: (t: string) => `「${t}」の設定集を保管しました。この漫画を読み込むと、この設定集で続けて翻訳します。`,
+    bibleFailed: (e: string) => `設定集ファイルを読み込めませんでした。${e}`,
   },
 });
 
 type View =
   | { kind: "library" }
   | { kind: "work"; id: number }
-  | { kind: "bible"; workId: number; target?: Lang }
+  | { kind: "bible"; workId: number; target?: Lang; file?: PickedBibleFile } // file: 서재에서 고른 설정집 파일 (열리면 합칠지 묻는다)
   | { kind: "viewer"; jobId: number; workId: number; canvas?: number }
   | { kind: "setup"; first: boolean; from?: View }; // from: 설정을 연 화면 (닫으면 그리로. 첫 실행에는 없다)
 
@@ -238,6 +269,7 @@ export default function App() {
   const health = useHealth();
   const { data: status } = useStatus();
   const m = useT(M);
+  const qc = useQueryClient();
   useUiLang(); // 화면 언어가 바뀌면 앱 전체를 다시 그린다 (모듈 수준 문구표 포함)
   // 엔진 설정의 화면 언어와 투명도 줄이기를 적용한다
   useEffect(() => {
@@ -247,8 +279,17 @@ export default function App() {
     document.documentElement.toggleAttribute("data-reduce-transparency", !!status?.reduce_transparency);
   }, [status?.reduce_transparency]);
   const [view, setViewNow] = useState<View>({ kind: "library" });
+  // 검색 덮개: 다른 화면에서 검색하는 동안 서재를 그 위에 보인다 (searchNav.ts). 화면을 옮기면 걷힌다.
+  const [over, setOverNow] = useState(false);
   // 화면을 바꿀 때는 짧게 겹쳐 바뀐다 (지원하는 웹뷰에서만)
-  const setView = useCallback((v: View) => withTransition(() => setViewNow(v)), []);
+  const setView = useCallback(
+    (v: View) =>
+      withTransition(() => {
+        setOverNow(false);
+        setViewNow(v);
+      }),
+    [],
+  );
   const [importPaths, setImportPaths] = useState<string[] | null>(null);
   const [pasting, setPasting] = useState(false);
   // 첫 실행: 모델·연결·안내가 준비되지 않았으면 시작하기 화면 (나중에 하기를 누르면 이번에는 다시 띄우지 않는다)
@@ -264,6 +305,21 @@ export default function App() {
   useEngineEvents({ onDrop: openImport });
   const dragging = useDragOverlay(useCallback(() => setPasting(true), []));
 
+  // 서재에서 설정집 파일 가져오기: 같은 제목이 서재에 있으면 그 설정집 화면에서 합치고, 없으면 보관한다
+  const importBible = async () => {
+    try {
+      const f = await pickBibleFile();
+      if (!f) return;
+      const r = await importBibleFile(f.path);
+      if (r.action === "open") setView({ kind: "bible", workId: r.work_id, file: f });
+      else {
+        notify(m.bibleKept(r.title));
+        qc.invalidateQueries();
+      }
+    } catch (e) {
+      notify(m.bibleFailed(String(e).replace(/^Error: \d+ /, "")), "err");
+    }
+  };
   const pick = async (kind: "files" | "folder") => {
     const r = await api<{ paths: string[] }>("/pick", { json: { kind } });
     openImport(r.paths);
@@ -279,22 +335,96 @@ export default function App() {
         ? { kind: "work", id: view.workId }
         : { kind: "library" };
   const openSetup = () => setView({ kind: "setup", first: false, from: view.kind === "setup" ? view.from : view });
+  // macOS 앱 메뉴의 「설정…」(⌘,)도 같은 화면을 연다 (titlebar.py)
+  const openSetupRef = useRef(openSetup);
+  openSetupRef.current = openSetup;
+  useEffect(() => {
+    const on = () => openSetupRef.current();
+    window.addEventListener("kotonoha:settings", on);
+    return () => window.removeEventListener("kotonoha:settings", on);
+  }, []);
+  // 작업 알림(notify.py)을 누르면: 끝난 작업은 결과 보기, 시험 번역 확인·실패·로그인·한도는 작품 화면(그 카드가 있다)
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ jobId: number; workId: number; kind: string }>).detail;
+      if (!d) return;
+      setView(d.kind === "done" ? { kind: "viewer", jobId: d.jobId, workId: d.workId } : { kind: "work", id: d.workId });
+    };
+    window.addEventListener("kotonoha:open-job", on);
+    return () => window.removeEventListener("kotonoha:open-job", on);
+  }, []);
+  // Windows·Linux: 창이 앞에 있는지 엔진에 알린다 (앞에 있으면 작업 알림을 띄우지 않는다. macOS는 앱이 직접 안다)
+  useEffect(() => {
+    type FrontApi = { api?: { app_front?: (front: boolean) => unknown } };
+    const tell = (front: boolean) => (window.pywebview as FrontApi | undefined)?.api?.app_front?.(front);
+    const focus = () => tell(true);
+    const blur = () => tell(false);
+    const ready = () => tell(document.hasFocus());
+    window.addEventListener("focus", focus);
+    window.addEventListener("blur", blur);
+    window.addEventListener("pywebviewready", ready);
+    return () => {
+      window.removeEventListener("focus", focus);
+      window.removeEventListener("blur", blur);
+      window.removeEventListener("pywebviewready", ready);
+    };
+  }, []);
+  // 띠의 검색: 서재의 작품을 제목·지은이로 거른다. 다른 화면에서 치면 서재가 그 위에 덮이고, 검색어를 지우면
+  // (Esc·지우기 단추·뒤로) 덮개만 걷혀 하던 화면이 그대로 돌아온다. 검색 결과에서 작품을 열면 그 화면으로 옮긴다.
+  const [query, setQuery] = useState("");
+  const search = (q: string) => {
+    const next = searchOver(view.kind, q);
+    if (next === over) return setQuery(q);
+    // 덮개를 걷을 때는 검색어도 화면 전환 안에서 지운다. 먼저 지우면 걸러지지 않은 서재 전체가 전환의 옛 화면으로
+    // 찍혀, 사라지는 동안 검색에 안 맞던 작품들이 깜빡 보인다.
+    if (!next) return withTransition(() => {
+      setQuery(q);
+      setOverNow(false);
+    });
+    setQuery(q);
+    withTransition(() => setOverNow(true));
+  };
+  const shown: View = over ? { kind: "library" } : view; // 띠·배경이 따르는 화면
   // 파일 고르기 대화상자는 앱 창(pywebview)에 뜬다. 같은 엔진에 붙은 브라우저(개발용)에서는 경로 입력으로.
   const canPick = (status?.can_pick ?? false) && !!window.pywebview;
+  // 창 맨 위 띠: 빈 곳을 끌면 창이 움직이고(macOS), 내용이 밑으로 스크롤되면 흐림과 가는 줄이 생긴다
+  const band = useRef<HTMLElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const searchLayer = useRef<HTMLDivElement>(null);
+  useDragZone(band);
+  const under = useScrolledUnder(over ? searchLayer : scroller, over ? "search" : view);
 
   return (
     <main className="app" data-engine={health.data ? "ok" : health.error ? "error" : "pending"}>
-      <header className="glass toolbar">
+      <Backdrop
+        workId={shown.kind === "work" ? shown.id : shown.kind === "bible" || shown.kind === "viewer" ? shown.workId : -1}
+        mode={shown.kind === "work" || shown.kind === "bible" ? "cover" : shown.kind === "viewer" ? "tint" : "none"}
+        pref={status?.backdrop ?? { mode: "cover", image: null }}
+      />
+      <header ref={band} className={under ? "toolbar under" : "toolbar"}>
         <div className="row gap-sm grow min0">
-          {view.kind !== "library" && <Button size="sm" icon="back" onClick={() => setView(back())} title={m.back} />}
-          <Title view={view} />
+          {/* 검색 덮개에서 뒤로 = 검색어를 지우고 하던 화면으로 */}
+          {(over || view.kind !== "library") && (
+            <Button size="sm" icon="back" onClick={() => (over ? search("") : setView(back()))} title={m.back} />
+          )}
+          <Title view={shown} />
         </div>
-        <div className="row gap-sm">
+        <div className="band-tools">
           {health.error && <span className="err small">{m.noEngine}</span>}
-          <Button size="sm" icon="gear" kind={view.kind === "setup" ? "primary" : "glass"} onClick={openSetup} title={m.settings} />
-          <ActivityButton onView={viewJob} onOpenWork={(id) => setView({ kind: "work", id })} />
+          <SearchField value={query} onChange={search} placeholder={m.search} clearTitle={m.clearSearch} />
+          <div className="band-group" data-no-drag>
+            {/* 설정 화면에서 한 번 더 누르면 닫는다 (뒤로와 같이 열기 직전 화면으로) */}
+            <Button
+              kind="plain"
+              icon="gear"
+              onClick={() => (shown.kind === "setup" ? setView(back()) : openSetup())}
+              title={m.settings}
+              on={shown.kind === "setup"}
+            />
+            <ActivityButton onView={viewJob} onOpenWork={(id) => setView({ kind: "work", id })} />
+          </div>
           {canPick ? (
-            <ImportMenu onPick={pick} />
+            <ImportMenu onPick={pick} onBibleFile={importBible} />
           ) : (
             <Button kind="primary" icon="plus" onClick={() => setPasting(true)}>
               {m.import}
@@ -303,7 +433,13 @@ export default function App() {
         </div>
       </header>
 
-      <div className={view.kind === "viewer" ? "content content-full" : "content"}>
+      {/* 검색 덮개가 있는 동안 밑 화면은 보이지 않고 누를 수 없지만 그대로 살아 있다 (걷으면 그 상태로 돌아온다) */}
+      <div
+        ref={scroller}
+        className={`${view.kind === "viewer" ? "content content-full" : "content"}${over ? " under-search" : ""}`}
+        inert={over}
+        aria-hidden={over || undefined}
+      >
         {view.kind !== "viewer" && view.kind !== "setup" && <StatusBanners onSetup={openSetup} />}
         {view.kind === "setup" && (
           <Setup
@@ -315,13 +451,27 @@ export default function App() {
           />
         )}
         {view.kind === "library" && (
-          <Library onOpen={(id) => setView({ kind: "work", id })} onPick={pick} canPick={canPick} onPaste={() => setPasting(true)} />
+          <Library
+            onOpen={(id) => setView({ kind: "work", id })}
+            onPick={pick}
+            canPick={canPick}
+            onPaste={() => setPasting(true)}
+            query={query}
+          />
         )}
-        {view.kind === "work" && <WorkView workId={view.id} onView={viewJob} onBible={() => setView({ kind: "bible", workId: view.id })} />}
+        {view.kind === "work" && (
+          <WorkView
+            workId={view.id}
+            onView={viewJob}
+            onBible={() => setView({ kind: "bible", workId: view.id })}
+            onDeleted={() => setView({ kind: "library" })}
+          />
+        )}
         {view.kind === "bible" && (
           <BibleScreen
             workId={view.workId}
             target={view.target}
+            file={view.file}
             onOpenPage={(jobId, canvas) => setView({ kind: "viewer", jobId, workId: view.workId, canvas })}
           />
         )}
@@ -331,10 +481,24 @@ export default function App() {
             jobId={view.jobId}
             startCanvas={view.canvas}
             onPage={(canvas) => (lastCanvas.current[view.jobId] = canvas)}
+            paused={over}
             onBible={(target) => setView({ kind: "bible", workId: view.workId, target })}
           />
         )}
       </div>
+
+      {over && (
+        <div ref={searchLayer} className="content search-layer">
+          <StatusBanners onSetup={openSetup} />
+          <Library
+            onOpen={(id) => setView({ kind: "work", id })}
+            onPick={pick}
+            canPick={canPick}
+            onPaste={() => setPasting(true)}
+            query={query}
+          />
+        </div>
+      )}
 
       {dragging && (
         <div className="drop-overlay">
@@ -365,11 +529,12 @@ export default function App() {
         />
       )}
       <ExportHost />
+      <NoticeHost />
     </main>
   );
 }
 
-function ImportMenu({ onPick }: { onPick: (k: "files" | "folder") => void }) {
+function ImportMenu({ onPick, onBibleFile }: { onPick: (k: "files" | "folder") => void; onBibleFile: () => void }) {
   const [open, setOpen] = useState(false);
   const m = useT(M);
   const ref = useRef<HTMLDivElement>(null);
@@ -391,6 +556,9 @@ function ImportMenu({ onPick }: { onPick: (k: "files" | "folder") => void }) {
           </button>
           <button type="button" onClick={() => (setOpen(false), onPick("folder"))}>
             <Icon name="folder" size={16} /> {m.pickFolder}
+          </button>
+          <button type="button" onClick={() => (setOpen(false), onBibleFile())}>
+            <Icon name="book" size={16} /> {m.bibleFile}
           </button>
           <div className="menu-note small muted">{m.dragHint}</div>
         </ExitDiv>

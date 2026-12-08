@@ -116,6 +116,19 @@ SCENES_PER_CHARACTER = 2
 Note = Callable[[str], None]
 
 
+def work_names(raw: dict, target: str) -> dict[str, dict[str, str]]:
+    """작품 분석의 work_names → {언어: {"title", "author"}} (서재 검색용). 번역 언어가 영어면 한 칸으로 합친다."""
+    w = raw.get("work_names") if isinstance(raw, dict) else None
+    if not isinstance(w, dict):
+        return {}
+    out: dict[str, dict[str, str]] = {}
+    for lang, t, a in ((target, "title_target", "author_target"), ("en", "title_english", "author_english")):
+        got = {k: v.strip() for k, f in (("title", t), ("author", a)) if isinstance(v := w.get(f), str) and v.strip()}
+        if got:
+            out[lang] = got | out.get(lang, {})  # 영어로 번역하면 번역 언어 칸이 먼저
+    return out
+
+
 class SourceChanged(Exception):
     """원본이 감지할 때와 다르거나 없어졌다. 원본을 되돌려 놓고 다시 시작하면 이어서 한다."""
 
@@ -543,7 +556,8 @@ class JobPipeline:
         existing = B.normalize(prev.data) if prev else None
         note, raw = "", {}
         try:
-            raw = self.tr.analyze(inputs, existing)
+            work = self.lib.work(job.work_id)
+            raw = self.tr.analyze(inputs, existing, work.title, work.author)
         except Refused:  # TODO: 구간을 나눠 다시, 빠진 구간 표시
             note = "refused"
             self.note(tr("작품 분석이 거절되어 기존 설정집으로 진행합니다.", "The work analysis was refused; continuing with the existing series bible.",
@@ -577,6 +591,7 @@ class JobPipeline:
         rename = B.renamed_ids(existing, analysed) if existing else {}
         scenes = self._scenes(raw, bible, pages, shown, rename)
         self.lib.save_analysis(self.job_id, bible, note, stories, pilot, scenes)
+        self.lib.set_work_names(job.work_id, work_names(raw, job.spec.target))
 
     def _localize(self) -> None:
         """같은 묶음을 다른 번역 언어로 이미 분석했으면 작품 분석을 다시 하지 않는다 (product-decisions "언어").
@@ -592,7 +607,11 @@ class JobPipeline:
         note = ""
         if B.needs_localizing(bible):
             try:
-                bible = B.localize(bible, self.tr.localize(bible))
+                work = self.lib.work(job.work_id)
+                loc = self.tr.localize(bible, work.title, work.author)
+                bible = B.localize(bible, loc)
+                # 서재 검색용 이 언어의 제목·지은이 (작품 분석을 다시 하지 않으니 여기서 받는다)
+                self.lib.set_work_names(job.work_id, work_names(loc, job.spec.target))
             except (Refused, BadOutput):
                 note = "localize_failed"
                 self.note(tr("번역 방침을 정하지 못해 원작 정보만으로 진행합니다.",

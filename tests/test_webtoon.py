@@ -137,10 +137,12 @@ def test_second_target_reuses_the_analysis_and_only_fills_its_policy(toon):
                 "characters": [{"id": "nuna", "name_source": "누나", "name_target": "姉", "description": "누나"}],
                 "address_relations": [{"story": "", "from": "jun", "to": "nuna", "speech_level": "존댓말",
                                        "form_of_address": "누나", "target_rendering": "姉さん"}],
-                "terms": [], "style_notes": "関西弁は使わない"}
+                "terms": [], "style_notes": "関西弁は使わない",
+                "work_names": {"title_target": "姉の話", "author_target": "", "title_english": "", "author_english": ""}}
     localized = {"characters": [{"id": "nuna", "name_target": "Sis"}],
                  "address_relations": [{"story": "", "from": "jun", "to": "nuna", "target_rendering": "Sis"}],
-                 "terms": [], "style_notes": "casual"}
+                 "terms": [], "style_notes": "casual",
+                 "work_names": {"title_target": "My Sister's Story", "author_target": "Kim"}}
     fake = FakeProvider(analysis, *(unit_reply(t, "やめて", ["やめて"]) for t in (1, 2, 3)),
                         localized, *(unit_reply(t, "Stop it", []) for t in (1, 2, 3)))
     vision = FakeVision(dets)
@@ -150,6 +152,10 @@ def test_second_target_reuses_the_analysis_and_only_fills_its_policy(toon):
     loc = fake.requests[4]
     assert not has_image(loc) and "English" in loc["system"] and '"name_target": ""' in texts(loc)
     assert "누나" in texts(loc)  # 원작 정보(원문 이름, 설명)는 그대로 넘어간다
+    assert "work_names" in loc["system"] and 'lists this work as "' in loc["system"]
+    # 작품 분석을 다시 하지 않는 언어도 그 언어의 제목·지은이로 찾힌다 (서재 검색)
+    assert lib.work_names(lib.job(en.id).work_id) == {"ja": {"title": "姉の話"},
+                                                       "en": {"title": "My Sister's Story", "author": "Kim"}}
     b = B.normalize(lib.bible(lib.job(en.id)))
     assert B.character(b, "nuna")["name_target"] == "Sis" and b["style_notes"] == "casual"
     assert b["address_relations"][0]["target_rendering"] == "Sis"

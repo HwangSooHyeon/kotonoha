@@ -323,11 +323,13 @@ export function Viewer({
   startCanvas,
   onPage,
   onBible,
+  paused,
 }: {
   jobId: number;
   startCanvas?: number;
   onPage?: (canvas: number) => void; // 보고 있는 쪽 (설정에 다녀와도 그 쪽으로 돌아오게)
   onBible: (target: Lang) => void;
+  paused?: boolean; // 검색 덮개 밑에 숨어 있다: 키를 받지 않는다 (덮개를 걷으면 그대로 이어진다)
 }) {
   const m = useT(M);
   const { data } = usePages(jobId);
@@ -397,7 +399,7 @@ export function Viewer({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT") return;
+      if (paused || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT") return;
       if (editing) {
         if (e.key === "Escape") return setSelected([]);
         if (e.key === "v") return setTool("select");
@@ -409,7 +411,7 @@ export function Viewer({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pages.length, editing]);
+  }, [pages.length, editing, paused]);
 
   useEffect(() => {
     document.querySelector(`[data-rail="${index}"]`)?.scrollIntoView({ block: "nearest" });
