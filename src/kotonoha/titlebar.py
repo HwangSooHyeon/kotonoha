@@ -26,6 +26,17 @@ _WATCHED = (
 )
 
 _INSET_JS = "document.documentElement.toggleAttribute('data-fullscreen', %s)"
+# 띠의 왼쪽 여백 = 신호등 끝 + 이만큼. 신호등의 크기·간격은 실행 파일이 빌드된 SDK에 따라 다르다
+# (macOS 26 SDK: 지름 14·간격 23, 옛 SDK: 12·20) → 창에서 직접 재서 화면에 알린다
+LIGHTS_GAP = 11
+_LIGHTS_JS = "document.documentElement.style.setProperty('--lights-end', '%dpx')"
+
+
+def lights_end(zoom_max_x: float) -> int:
+    """확대 버튼의 오른쪽 끝(창 좌표, pt) → 띠 내용이 시작할 x (옛 SDK에서 84: 예전 고정값과 같다)."""
+    import math
+
+    return math.ceil(zoom_max_x) + LIGHTS_GAP
 
 
 def inset_frame() -> bool:
@@ -102,7 +113,28 @@ def attach(window) -> DragZone | None:
 
     window.expose(drag_zone)
     window.events.shown += lambda: _on_main(lambda: _style(window, zone))
+    # 화면이 (다시) 읽히면 신호등 끝을 다시 알린다 (_style이 잰 값)
+    window.events.loaded += lambda: _send_lights(window)
     return zone
+
+
+_lights: dict = {}
+
+
+def _send_lights(window) -> None:
+    if "end" in _lights:  # evaluate_js는 메인 스레드에서 멈출 수 있다 → 다른 스레드에서
+        threading.Thread(target=window.run_js, args=(_LIGHTS_JS % _lights["end"],), daemon=True).start()
+
+
+def _measure_lights(window) -> None:
+    import AppKit
+
+    z = window.native.standardWindowButton_(AppKit.NSWindowZoomButton)
+    if z is None:
+        return
+    r = z.convertRect_toView_(z.bounds(), None)  # 창 좌표
+    _lights["end"] = lights_end(r.origin.x + r.size.width)
+    _send_lights(window)
 
 
 def _on_main(fn) -> None:
@@ -128,6 +160,7 @@ def _style(window, zone: DragZone) -> None:
     _band(w, True)
     w.setFrame_display_(frame, False)
     _settings_shortcut()
+    _measure_lights(window)
 
     def on_mouse_down(event):
         if event.window() != w:

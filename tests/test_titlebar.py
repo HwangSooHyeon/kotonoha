@@ -132,6 +132,7 @@ def _window():
     win.events = type("Events", (), {})()
     win.events.shown = _Event()
     win.events.before_show = _Event()
+    win.events.loaded = _Event()  # 화면을 (다시) 읽으면 신호등 끝을 다시 알린다
     win.exposed = []
     win.expose = lambda *fns: win.exposed.extend(fns)
     return win
@@ -151,6 +152,7 @@ def test_only_macos_brings_the_window_buttons_into_the_band(monkeypatch):
     assert zone.holes == [(1.0, 2.0, 3.0, 4.0)]
     # 창 스타일은 창이 보인 뒤에 바꾼다. 보이기 전(before_show)에 바꾸면 띠 안의 버튼이 눌리지 않았다.
     assert len(win.events.shown.handlers) == 1 and win.events.before_show.handlers == []
+    assert len(win.events.loaded.handlers) == 1
 
 
 def test_the_app_window_uses_the_band():
@@ -177,7 +179,24 @@ def test_band_has_no_pill_and_leaves_room_for_the_window_buttons():
     assert "border-radius" not in bar  # 막대 없이 바탕 위에
     app = (ROOT / "ui" / "src" / "App.tsx").read_text(encoding="utf-8")
     assert 'className={under ? "toolbar under" : "toolbar"}' in app  # 유리(glass) 막대가 아니다
-    assert "padding-left: 84px" in block(':root[data-frame="inset"]:not([data-fullscreen]) .toolbar')
+    assert "padding-left: var(--lights-end, 84px)" in block(':root[data-frame="inset"]:not([data-fullscreen]) .toolbar')
+
+
+def test_band_inset_follows_the_measured_window_buttons():
+    # 12-09: macOS 26 SDK로 빌드한 창은 신호등이 크고(지름 14·간격 23) 확대 버튼이 79pt에서 끝난다.
+    # 옛 SDK(12·20)에서는 73pt. 여백은 잰 끝에서 같은 간격을 둔다 (옛 고정값 84와 같다)
+    from kotonoha import titlebar
+
+    assert titlebar.lights_end(73) == 84 and titlebar.lights_end(79) == 90 and titlebar.lights_end(78.4) == 90
+    src = (ROOT / "src" / "kotonoha" / "titlebar.py").read_text(encoding="utf-8")
+    assert "_measure_lights(window)" in src and "window.events.loaded += lambda: _send_lights(window)" in src
+
+
+def test_mac_launcher_keeps_the_sdk_it_was_built_with():
+    # PyInstaller가 낮춘 SDK 표시(Python 14.2)를 부트로더의 것으로 되돌려야 macOS 26의 창 모양(신호등 크기)이 나온다
+    spec = (ROOT / "packaging" / "kotonoha.spec").read_text(encoding="utf-8")
+    assert "osx.set_macos_sdk_version(exe.name, *boot_sdk)" in spec and "osx.sign_binary(exe.name, None)" in spec
+    assert spec.index("set_macos_sdk_version") < spec.index("coll = COLLECT(")  # 묶기 전에
 
 
 def test_line_and_blur_only_when_content_scrolls_under_the_band():
@@ -419,3 +438,14 @@ console.log(JSON.stringify({{ w: qs.map((q) => matches(w, q)), bare: qs.map((q) 
     assert got["bare"] == [False] * 7 + [True, True, True, True, False, False]
     # 숫자도 글자처럼 견주고, 기호만 친 검색어는 다 보이지 않고 기호 그대로 견준다
     assert got["extra"] == [True, False, False, True, False, False, True, True, False]
+
+
+def test_dev_run_on_mac_uses_a_launcher_built_with_the_current_sdk():
+    # 12-09: `uv run kotonoha`의 창은 옛 모양(작은 신호등)이었다 — uv의 python이 SDK 14로 빌드돼 있어서.
+    # dev.sh는 지금 SDK로 빌드한 실행기로 Python을 띄우고, 빌드 도구가 없으면 그냥 uv run으로 띄운다
+    mac = ROOT / "packaging" / "macos"
+    assert "Py_BytesMain(argc, argv)" in (mac / "dev-launcher.c").read_text(encoding="utf-8")
+    sh = (mac / "dev.sh").read_text(encoding="utf-8")
+    assert (mac / "dev.sh").stat().st_mode & 0o111  # 실행할 수 있다
+    assert 'exec uv run kotonoha "$@"' in sh and 'exec "$stub" .venv/bin/kotonoha "$@"' in sh
+    assert "$stub -ot $src" in sh and "$stub -ot .venv/pyvenv.cfg" in sh  # 실행기·Python이 바뀌면 다시 빌드
