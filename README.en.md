@@ -102,22 +102,21 @@ Measured on Apple Silicon (CPU) with Claude's Balanced profile.
 
 ### First run
 
-The setup screen walks you through everything, no terminal needed.
+The setup screen walks you through everything, no terminal needed. Pick the app language at the top.
 
-1. **App language**
-2. **Download models and fonts**: about 500MB of shared files, plus only the source and target languages you chose. Other languages
+1. **Download models and fonts**: about 500MB of shared files, plus only the source and target languages you chose. Other languages
    are downloaded the first time you translate into them.
-3. **Connect an AI**: one company is enough.
+2. **Connect an AI**: one company is enough.
    - Claude: your Claude Code login or an API key. If Claude Code isn't installed, the app asks before installing it with the official
      installer, then you sign in in your browser.
    - GPT: sign in with ChatGPT in your browser, or use an API key
-4. **Data and copyright notice**
-5. **Default model profile**: the app recommends one from the companies you connected, based on your plan.
+3. **Data and copyright notice**
+4. **Default model profile**: the app recommends one from the companies you connected, based on your plan.
 
 You can't move on to the library until the models are downloaded, an AI is connected and you've read the notice.
 
-Later, you can change these from Settings (the gear in the toolbar): app language, reduce transparency, updates, connections, default
-profile, models and fonts (download, verify, delete), and About (third-party notices).
+Later, you can change these from Settings (the gear in the toolbar): app language, background, reduce transparency, updates, connections, default
+profile, models and fonts (download, verify, delete), kept series bibles, and About (third-party notices).
 
 ### How it flows
 
@@ -130,7 +129,8 @@ The command line uses the same library.
 
 ### Features
 
-- **Trial translation**: for a new work, the app translates only the first 10 pages of each episode and stops.
+- **Trial translation**: for a new work, the app first translates only the opening of each story (10 pages of a page manga,
+  the first episode of a webtoon) and stops.
   Check them in the result view and the series bible, then press "Continue translating" for the rest.
 - **Series bible**: review and edit the characters (with their faces and the scenes they came from), forms of address and speech
   styles, terms, and translation notes. When you apply changes, only the lines affected are retranslated and only those pages are
@@ -205,7 +205,7 @@ uv run kotonoha-cli bible WORK_ID         # series bible (JSON)
   If it stops partway, run the same `translate` or `run` again to pick up where it left off.
 - If you hit a usage limit, it waits until the limit resets and then carries on by itself.
   If the company doesn't say when that is, it tries again after 30 minutes (`--no-wait` exits instead of waiting).
-- A new story stops after the first 10 pages (`--pilot`). Run `approve` to translate the rest.
+- A new story stops after its opening (the first 10 pages of a page manga (`--pilot`), the first episode of a webtoon). Run `approve` to translate the rest.
 - For results, see [M1](docs/research/2026-11-30-m1-results.md) and [M2](docs/research/2026-11-30-m2-results.md) (in Korean).
 
 For release builds, see [packaging/README.md](packaging/README.md).
