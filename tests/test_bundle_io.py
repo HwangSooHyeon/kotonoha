@@ -91,6 +91,12 @@ def test_backslash_zip_names_are_read(tmp_path):
     assert b.read(b.names[0])[:2] == b"\xff\xd8"
 
 
+@pytest.mark.parametrize("ok", ["Re:ゼロ 第1巻/001.jpg", "Fate:stay night/01.jpg", "a/vol:2.jpg"])
+def test_colons_that_are_not_drives_are_kept(ok):
+    """macOS 이름의 ':'(Finder의 '/')는 흔하다. 드라이브 모양(`C:`)만 거부한다."""
+    assert str(safe_rel_path(ok)) == ok
+
+
 def test_zip_with_traversal_entry_is_rejected(tmp_path):
     z = tmp_path / "bad.zip"
     with zipfile.ZipFile(z, "w") as f:
@@ -164,3 +170,25 @@ def test_fetch_verifies_checksum(tmp_path, monkeypatch):
 
     assets.fetch([good], source_dir=src)
     assert assets.missing([good]) == [] and assets.path(good).read_bytes() == b"hello"
+
+
+def test_a_job_imported_with_the_old_zip_names_still_runs(tmp_path, monkeypatch):
+    """1.0.0rc2까지는 UTF-8 표시 없는 이름을 cp437로 읽은 채 서재에 적었다 (macOS ditto·Finder 압축도 표시가 없다).
+    그 작업이 업데이트 뒤에도 '묶음 구성이 바뀌었습니다'로 멈추지 않고, 그때 이름 그대로 읽혀야 한다."""
+    from kotonoha import library as L
+    from kotonoha.library import JobSpec, Library
+    from kotonoha.pipeline import JobPipeline
+
+    z = tmp_path / "vol.zip"
+    sjis_zip(z, ["表紙たち/001.jpg", "表紙たち/002.jpg"])
+    lib = Library(tmp_path / "lib")
+    with monkeypatch.context() as m:  # 옛 판의 가져오기
+        m.setattr(L, "read_bundle", lambda src: read_bundle(src, legacy=True))
+        b = lib.add_bundle(z)
+    old = [str(c.rel_path) for c in lib.canvases(b.id)]
+    assert old != ["表紙たち/001.jpg", "表紙たち/002.jpg"]  # 깨진 이름으로 적혀 있다
+    job = lib.create_job(b.id, JobSpec(), tmp_path / "vol [ko].zip")
+    pipe = JobPipeline(lib, job.id, None, None, None)
+    assert [str(n) for n in pipe.bundle.names] == old
+    assert all(pipe.bundle.read(n)[:2] == b"\xff\xd8" for n in pipe.bundle.names)
+    assert [str(n) for n in read_bundle(z).names] == ["表紙たち/001.jpg", "表紙たち/002.jpg"]  # 새로 가져오면 바른 이름

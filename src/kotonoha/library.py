@@ -831,7 +831,7 @@ class Library:
         """다음에 할 작업. 기다리던 작업이 시각이 되면 그것이 먼저다.
 
         한도는 회사 계정마다라, 기다리는 작업은 같은 회사를 쓰는 작업만 막는다. 다른 회사 모델만 쓰는 작업은 그동안 한다
-        (GPT 한도에 걸린 작업 때문에 Claude 작업이 멈춰 있지 않게).
+        (GPT 한도에 걸린 작업 때문에 Claude 작업이 멈춰 있지 않게). 다만 같은 작품의 작업은 회사와 상관없이 기다린다.
         반환: ("run", 작업) | ("wait", 작업: resume_at까지 기다림) | None (할 일 없음)
         같은 작품은 권수 순서, 작품끼리는 먼저 넣은 순서 (product-decisions "입력과 가져오기").
         """
@@ -839,6 +839,7 @@ class Library:
         if waiting and (waiting[0].resume_at or 0) <= now:
             return "run", waiting[0]
         blocked = set().union(*(_companies(j) for j in waiting))
+        held_works = {j.work_id for j in waiting}  # 같은 작품은 권수 순서: 앞 권이 기다리면 뒤 권도 기다린다 (설정집이 이어진다)
         # 같은 작품의 시험 번역이 확인을 기다리면, 아직 분석하지 않은 다음 권은 기다린다 (승인된 설정집으로 이어 쓰게)
         q = self._all(
             _JOB_SELECT + " WHERE j.status=? AND NOT (j.bible_version IS NULL AND EXISTS ("
@@ -848,7 +849,7 @@ class Library:
             " WHERE b2.work_id=b.work_id AND j2.status=?), b.volume IS NULL, b.volume, b.id, j.id",
             (QUEUED, PILOT_PENDING, CANCELLED, QUEUED))
         for j in map(_job, q):
-            if not (_companies(j) & blocked):
+            if not (_companies(j) & blocked) and j.work_id not in held_works:
                 return "run", j
         return ("wait", waiting[0]) if waiting else None
 

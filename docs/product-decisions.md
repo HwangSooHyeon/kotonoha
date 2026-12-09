@@ -40,7 +40,7 @@
 - macOS, Windows, Linux용으로 배포한다. Apache-2.0 오픈소스이고 무료다([ADR-0003](./adr/0003-apache-2-permissive-dependencies-only.md)). Linux는 2026-12-06에 더했다([ADR-0009](./adr/0009-linux-appimage-lgpl-gui-exception.md)).
 - 허용형 라이선스(MIT, Apache, BSD, OFL)의 코드, 모델, 글꼴만 쓴다. GPL, AGPL, 비상업 라이선스는 쓰지 않는다.
   - 예외: Linux 판에서 창을 띄우는 GTK 부품(PyGObject, GTK, WebKitGTK)은 LGPL이다. 고치지 않고 갈아 끼울 수 있는 별도 파일로 싣고, 라이선스 원문과 소스를 함께 제공한다([ADR-0009](./adr/0009-linux-appimage-lgpl-gui-exception.md)).
-  - 예외: 이미지 처리에 쓰는 OpenCV(`opencv-python-headless`)는 pip 판에 FFmpeg 등 LGPL 라이브러리가 별도 파일로 함께 들어 있다(macOS·Windows 약 18MB). 앱은 영상 기능을 쓰지 않지만 cv2가 이들에 연결돼 있어 뺄 수 없다. GTK와 같은 조건(고치지 않고 동적으로 연결, 라이선스 원문과 소스 위치를 `THIRD_PARTY_NOTICES.txt`에 싣는다)으로 허용한다 (2026-12-10, 배포 전 점검에서 발견). OpenCV를 BSD 라이브러리(scipy, scikit-image)로 바꾸는 것은 지우기·식자 품질 재검증이 필요해 v1 뒤에 검토한다.
+  - 예외: 이미지 처리에 쓰는 OpenCV(`opencv-python-headless`)는 pip 판에 LGPL인 FFmpeg 라이브러리가 별도 파일로 함께 들어 있다(macOS 약 17MB). 앱은 영상 기능을 쓰지 않지만 cv2가 이들에 연결돼 있어 뺄 수 없다. GTK와 같은 조건(고치지 않고 동적으로 연결, 라이선스 원문과 소스 위치를 `THIRD_PARTY_NOTICES.txt`에 싣는다)으로 허용한다 (2026-12-10, 배포 전 점검에서 발견). OpenCV를 BSD 라이브러리(scipy, scikit-image)로 바꾸는 것은 지우기·식자 품질 재검증이 필요해 v1 뒤에 검토한다.
 - Koharu를 포크하지 않고 새로 만든다. 모델과 문서화된 알고리즘만 출처를 밝히고 가져다 쓴다([ADR-0004](./adr/0004-own-app-reuse-components-not-fork-koharu.md)).
 - 화면은 React로 만들고 pywebview 창에 띄운다. 엔진은 Python(onnxruntime, OpenCV)이다. 둘을 실행 파일 하나로 묶는다([ADR-0007](./adr/0007-react-ui-in-pywebview-python-engine.md)).
 - 디자인 언어는 **리퀴드 글래스**다. 유리 효과는 바, 패널, 팝업에만 쓰고 편집 화면의 가운데 영역에는 쓰지 않는다. 투명도 줄이기 옵션을 둔다.

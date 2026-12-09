@@ -92,6 +92,20 @@ def test_a_limit_on_one_company_does_not_hold_up_the_other(lib, tmp_path):
     assert {also_gpt.id, mixed.id} == {j.id for j in lib.jobs() if j.status == "queued"}
 
 
+def test_a_later_volume_waits_for_an_earlier_one_even_on_another_company(lib, tmp_path):
+    """1권이 GPT 한도를 기다리는 동안 2권을 Claude로 먼저 하면 설정집이 거꾸로 이어진다."""
+    gpt = JobSpec(analysis=ModelChoice("gpt-6.2-astra", "high"), translation=ModelChoice("gpt-6.2-sol", "medium"))
+    v1 = job_for(lib, tmp_path, "w1", work="W", volume=1, spec=gpt)
+    job_for(lib, tmp_path, "w2", work="W", volume=2)
+    other = job_for(lib, tmp_path, "o", work="O")
+    lib.claim(v1.id)
+    lib.wait(v1.id, 500.0, "limit")
+    assert lib.next_job(100.0) == ("run", lib.job(other.id))
+    lib.claim(other.id)
+    lib.finish(other.id)
+    assert lib.next_job(100.0) == ("wait", lib.job(v1.id))
+
+
 def test_output_names_differing_only_in_case_count_as_taken(lib, tmp_path):
     j = job_for(lib, tmp_path, "Vol 1")
     assert lib.output_taken(j.output)

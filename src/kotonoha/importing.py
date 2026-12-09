@@ -28,16 +28,20 @@ def natural_key(s: str) -> list:
 
 def safe_rel_path(name: str) -> PurePosixPath:
     """묶음 안의 경로를 출력에 써도 되는 상대 경로로 바꾼다. 위로 올라가거나 절대 경로면 거부한다.
-    중간에 드라이브(`x/D:/a.png`)가 있어도 거부한다: 윈도우에서 이어 붙이면 다른 드라이브로 빠져나간다."""
+    중간에 드라이브(`x/D:/a.png`, `x/C:a.dll`)가 있어도 거부한다: 윈도우에서 이어 붙이면 다른 드라이브로 빠져나간다.
+    드라이브가 아닌 ':'(`Re:ゼロ`)는 macOS 이름에 흔해서 받는다."""
     p = PurePosixPath(name.replace("\\", "/"))
     if (
         p.is_absolute()
         or ".." in p.parts
-        or any(":" in part or "\0" in part for part in p.parts)
+        or any(_DRIVE.match(part) or "\0" in part for part in p.parts)
         or PureWindowsPath(name).anchor
     ):
         raise ImportError_(f"unsafe path in bundle: {name!r}")
     return p
+
+
+_DRIVE = re.compile(r"^[A-Za-z]:")
 
 
 def _zip_name(info: zipfile.ZipInfo) -> str:
@@ -54,18 +58,17 @@ def _zip_name(info: zipfile.ZipInfo) -> str:
     return info.orig_filename
 
 
-def zip_entries(z: zipfile.ZipFile) -> dict[PurePosixPath, zipfile.ZipInfo]:
-    """묶음 안의 파일: 출력에 쓰는 상대 경로 → zip 항목. 읽을 때는 이 항목으로 읽는다(바꾼 이름으로 찾지 않는다)."""
-    return {safe_rel_path(_zip_name(i)): i for i in z.infolist() if not i.is_dir()}
+def zip_entries(z: zipfile.ZipFile, legacy: bool = False) -> dict[PurePosixPath, zipfile.ZipInfo]:
+    """묶음 안의 파일: 출력에 쓰는 상대 경로 → zip 항목. 읽을 때는 이 항목으로 읽는다(바꾼 이름으로 찾지 않는다).
+    legacy: 1.0.0rc2까지의 이름(zipfile이 읽은 그대로). 그때 가져온 작업은 이 이름을 기억한다."""
+    return {safe_rel_path(i.filename if legacy else _zip_name(i)): i for i in z.infolist() if not i.is_dir()}
 
 
 def find_zip_entry(z: zipfile.ZipFile, rel: PurePosixPath) -> zipfile.ZipInfo | None:
-    """rel에 해당하는 항목. 이름을 다시 읽기 전(1.0.0rc2까지)에 가져온 작업은 cp437로 읽은 이름을 기억하고 있어서 그것도 찾는다."""
-    if (info := zip_entries(z).get(rel)) is not None:
-        return info
-    for i in z.infolist():
-        if i.filename.replace("\\", "/") == str(rel):
-            return i
+    """rel에 해당하는 항목. 지금 이름으로 먼저, 없으면 1.0.0rc2까지의 이름으로 찾는다."""
+    for legacy in (False, True):
+        if (info := zip_entries(z, legacy).get(rel)) is not None:
+            return info
     return None
 
 
@@ -95,6 +98,7 @@ class Bundle:
     source: Path
     kind: str  # "folder" | "zip"
     names: tuple[PurePosixPath, ...]
+    legacy: bool = False  # zip 이름을 1.0.0rc2까지의 방식으로 읽었다 (zip_entries)
 
     @property
     def images(self) -> list[SourceImage]:
@@ -111,7 +115,7 @@ class Bundle:
             all_names = [PurePosixPath(p.relative_to(self.source).as_posix()) for p in self.source.rglob("*") if p.is_file()]
         else:
             with zipfile.ZipFile(self.source) as z:
-                all_names = list(zip_entries(z))
+                all_names = list(zip_entries(z, self.legacy))
         keep = set(self.names)
         return sorted((n for n in all_names if n not in keep and not _is_hidden(n)), key=lambda n: natural_key(str(n)))
 
@@ -154,7 +158,7 @@ def strips(bundle: Bundle) -> list[list[tuple[PurePosixPath, int, int]]]:
     return out
 
 
-def read_bundle(source: Path) -> Bundle:
+def read_bundle(source: Path, legacy: bool = False) -> Bundle:
     source = Path(source)
     if source.is_dir():
         names = [PurePosixPath(p.relative_to(source).as_posix()) for p in source.rglob("*") if p.is_file()]
@@ -162,7 +166,7 @@ def read_bundle(source: Path) -> Bundle:
     elif source.suffix.lower() in ARCHIVE_EXTS:
         try:
             with zipfile.ZipFile(source) as z:
-                names = list(zip_entries(z))
+                names = list(zip_entries(z, legacy))
         except zipfile.BadZipFile as e:
             raise ImportError_(f"not a zip file: {source}") from e
         kind = "zip"
@@ -172,4 +176,4 @@ def read_bundle(source: Path) -> Bundle:
     if not images:
         raise ImportError_(f"no images in {source}")
     images.sort(key=lambda n: natural_key(str(n)))
-    return Bundle(source, kind, tuple(images))
+    return Bundle(source, kind, tuple(images), legacy and kind == "zip")

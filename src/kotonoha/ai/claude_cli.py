@@ -79,7 +79,8 @@ class ClaudeCodeCLI:
         ]
         msg = {"type": "user", "message": {"role": "user", "content": content}}
         t = time.monotonic()
-        with tempfile.TemporaryDirectory(prefix="kotonoha-") as d:
+        # 시간 초과로 끝낸 claude가 파일을 아직 쥐고 있으면 윈도우에서 지우기가 실패한다: 결과나 원래 오류를 가리지 않게 무시한다
+        with tempfile.TemporaryDirectory(prefix="kotonoha-", ignore_cleanup_errors=True) as d:
             prompt = Path(d) / "system.txt"
             prompt.write_text(system, encoding="utf-8")
             try:
