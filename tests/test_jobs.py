@@ -15,7 +15,7 @@ from PIL import Image
 
 from kotonoha.ai import FLAG_SPEAKER
 from kotonoha.ai.provider import AuthRequired, LimitReached
-from kotonoha.jobs import LIMIT_MARGIN, Runner, enqueue
+from kotonoha.jobs import LIMIT_MARGIN, LIMIT_UNKNOWN_WAIT, Runner, enqueue
 from kotonoha.library import CANCELLED, DONE, FAILED, PAUSED, RUNNING, WAITING, JobSpec, Library, RunnerBusy
 from kotonoha.typesetting import FontBook
 
@@ -146,6 +146,18 @@ def test_usage_limit_pauses_then_resumes_at_reset(env):
     assert lib.job(job.id).status == DONE and clock.t >= reset + LIMIT_MARGIN
     assert len(fake.requests) == 4 and texts(fake.requests[3]) == texts(fake.requests[2])  # 걸린 3쪽만 다시
     assert not r.awake.held
+
+
+def test_limit_without_a_reset_time_tries_again_later_not_at_once(env):
+    """크레디트 소진처럼 풀리는 시각이 없는 한도: 바로 다시 부르지 않고 LIMIT_UNKNOWN_WAIT 뒤에 다시 해 본다."""
+    root, dets, lib = env
+    job, _ = enqueue(lib, root, JobSpec())
+    clock = Clock()
+    r = runner(lib, FakeProvider(BIBLE, LimitReached("out of credits")), dets, clock=clock)
+    assert r.run(wait_for_limit=False) == "limit"
+    j = lib.job(job.id)
+    assert (j.status, j.resume_at) == (WAITING, clock.t + LIMIT_UNKNOWN_WAIT)
+    assert LIMIT_UNKNOWN_WAIT == 30 * 60
 
 
 def test_limit_without_auto_resume_pauses_until_resumed(env):

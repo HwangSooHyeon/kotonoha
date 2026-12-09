@@ -1,5 +1,5 @@
 ; Windows 설치 파일 (Inno Setup 6). 관리자 권한 없이 사용자 폴더(%LOCALAPPDATA%\Programs\Kotonoha)에 설치한다.
-; 사용(저장소 루트, PyInstaller 빌드 뒤): iscc /DAppVersion=1.0.0rc1 packaging\windows\kotonoha.iss
+; 사용(저장소 루트, PyInstaller 빌드 뒤): iscc /DAppVersion=<버전> packaging\windows\kotonoha.iss
 ; 결과: dist\Kotonoha-<버전>-windows-x64-setup.exe
 ;
 ; - 업데이트(updates.py)는 같은 AppId의 설치 파일을 열어 덮어 설치한다. 돌고 있는 앱은 설치 프로그램이 닫는다.

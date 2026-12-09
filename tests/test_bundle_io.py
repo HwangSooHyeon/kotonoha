@@ -45,10 +45,50 @@ def test_natural_order_and_hidden_files_skipped(folder):
     assert natural_key("a2") < natural_key("a10")
 
 
-@pytest.mark.parametrize("bad", ["../evil.jpg", "/abs.jpg", "a/../../b.jpg", "C:/x.jpg"])
+@pytest.mark.parametrize("bad", ["../evil.jpg", "/abs.jpg", "a/../../b.jpg", "C:/x.jpg", "x/D:/planted.png", "x/C:version.dll", "\\\\host\\share\\a.jpg"])
 def test_unsafe_paths_rejected(bad):
     with pytest.raises(ImportError_):
         safe_rel_path(bad)
+
+
+def sjis_zip(path, names: list[str]) -> None:
+    """일본어 윈도우가 만드는 zip: 이름이 UTF-8 표시 없이 cp932 바이트다 (zipfile은 이런 zip을 쓰지 못해 바이트를 바꿔 넣는다)."""
+    raw = [n.encode("cp932") for n in names]
+    holders = [f"{k:0{len(r)}d}".encode() for k, r in enumerate(raw)]
+    with zipfile.ZipFile(path, "w") as f:
+        for h in holders:
+            f.writestr(h.decode(), jpeg_bytes())
+    data = path.read_bytes()
+    for h, r in zip(holders, raw, strict=True):
+        assert data.count(h) == 2  # 로컬 헤더와 중앙 디렉터리
+        data = data.replace(h, r)
+    path.write_bytes(data)
+
+
+def test_japanese_windows_zip_names_are_read_and_kept(tmp_path):
+    """「ソ」「表」의 cp932 둘째 바이트가 '\\'여서, 예전에는 경로가 깨지고 그 페이지를 읽지 못했다."""
+    z = tmp_path / "sjis.zip"
+    names = ["ソードアート/001.jpg", "表紙/002.jpg", "plain/003.jpg"]
+    sjis_zip(z, names)
+    with zipfile.ZipFile(z) as f:
+        assert not any(i.flag_bits & 0x800 for i in f.infolist())
+    b = read_bundle(z)
+    assert sorted(map(str, b.names)) == sorted(names)
+    for n in b.names:
+        assert b.read(n)[:2] == b"\xff\xd8"
+    # 1.0.0rc2까지 가져온 작업은 cp437로 읽은 이름을 기억한다: 그 이름으로도 읽힌다
+    old = PurePosixPath("ソードアート/001.jpg".encode("cp932").decode("cp437").replace("\\", "/"))
+    assert b.read(old)[:2] == b"\xff\xd8"
+
+
+def test_backslash_zip_names_are_read(tmp_path):
+    """PowerShell 5.1 Compress-Archive는 구분자로 '\\'를 쓴다."""
+    z = tmp_path / "ps.zip"
+    with zipfile.ZipFile(z, "w") as f:
+        f.writestr(zipfile.ZipInfo("ch1\\001.jpg"), jpeg_bytes())
+    b = read_bundle(z)
+    assert [str(n) for n in b.names] == ["ch1/001.jpg"]
+    assert b.read(b.names[0])[:2] == b"\xff\xd8"
 
 
 def test_zip_with_traversal_entry_is_rejected(tmp_path):

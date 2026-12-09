@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 import zipfile
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from PIL import Image
 
@@ -27,11 +27,54 @@ def natural_key(s: str) -> list:
 
 
 def safe_rel_path(name: str) -> PurePosixPath:
-    """묶음 안의 경로를 출력에 써도 되는 상대 경로로 바꾼다. 위로 올라가거나 절대 경로면 거부한다."""
+    """묶음 안의 경로를 출력에 써도 되는 상대 경로로 바꾼다. 위로 올라가거나 절대 경로면 거부한다.
+    중간에 드라이브(`x/D:/a.png`)가 있어도 거부한다: 윈도우에서 이어 붙이면 다른 드라이브로 빠져나간다."""
     p = PurePosixPath(name.replace("\\", "/"))
-    if p.is_absolute() or ".." in p.parts or (p.parts and p.parts[0].endswith(":")):
+    if (
+        p.is_absolute()
+        or ".." in p.parts
+        or any(":" in part or "\0" in part for part in p.parts)
+        or PureWindowsPath(name).anchor
+    ):
         raise ImportError_(f"unsafe path in bundle: {name!r}")
     return p
+
+
+def _zip_name(info: zipfile.ZipInfo) -> str:
+    """zip 항목 이름. UTF-8 표시가 없으면 zipfile이 cp437로 읽은 것이라, 원래 바이트를 UTF-8 → cp932(일본어 윈도우) 순서로
+    다시 읽는다. cp932의 둘째 바이트 0x5C('\\')가 경로 구분자로 바뀌지 않게, 구분자를 고치기 전 이름(orig_filename)에서 한다."""
+    if info.flag_bits & 0x800:
+        return info.orig_filename
+    raw = info.orig_filename.encode("cp437", errors="replace")
+    for enc in ("utf-8", "cp932"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            pass
+    return info.orig_filename
+
+
+def zip_entries(z: zipfile.ZipFile) -> dict[PurePosixPath, zipfile.ZipInfo]:
+    """묶음 안의 파일: 출력에 쓰는 상대 경로 → zip 항목. 읽을 때는 이 항목으로 읽는다(바꾼 이름으로 찾지 않는다)."""
+    return {safe_rel_path(_zip_name(i)): i for i in z.infolist() if not i.is_dir()}
+
+
+def find_zip_entry(z: zipfile.ZipFile, rel: PurePosixPath) -> zipfile.ZipInfo | None:
+    """rel에 해당하는 항목. 이름을 다시 읽기 전(1.0.0rc2까지)에 가져온 작업은 cp437로 읽은 이름을 기억하고 있어서 그것도 찾는다."""
+    if (info := zip_entries(z).get(rel)) is not None:
+        return info
+    for i in z.infolist():
+        if i.filename.replace("\\", "/") == str(rel):
+            return i
+    return None
+
+
+def read_zip_member(source: Path, rel: PurePosixPath) -> bytes:
+    with zipfile.ZipFile(source) as z:
+        info = find_zip_entry(z, rel)
+        if info is None:
+            raise KeyError(str(rel))
+        return z.read(info)
 
 
 def _is_hidden(p: PurePosixPath) -> bool:
@@ -60,8 +103,7 @@ class Bundle:
     def read(self, rel: PurePosixPath) -> bytes:
         if self.kind == "folder":
             return (self.source / rel).read_bytes()
-        with zipfile.ZipFile(self.source) as z:
-            return z.read(str(rel))
+        return read_zip_member(self.source, rel)
 
     def other_files(self) -> list[PurePosixPath]:
         """이미지가 아닌 파일(ComicInfo.xml 등). 출력에 그대로 복사한다."""
@@ -69,7 +111,7 @@ class Bundle:
             all_names = [PurePosixPath(p.relative_to(self.source).as_posix()) for p in self.source.rglob("*") if p.is_file()]
         else:
             with zipfile.ZipFile(self.source) as z:
-                all_names = [safe_rel_path(i.filename) for i in z.infolist() if not i.is_dir()]
+                all_names = list(zip_entries(z))
         keep = set(self.names)
         return sorted((n for n in all_names if n not in keep and not _is_hidden(n)), key=lambda n: natural_key(str(n)))
 
@@ -80,8 +122,12 @@ def image_size(bundle: Bundle, rel: PurePosixPath) -> tuple[int, int] | None:
         if bundle.kind == "folder":
             with Image.open(bundle.source.joinpath(*rel.parts)) as im:
                 return im.size
-        with zipfile.ZipFile(bundle.source) as z, z.open(str(rel)) as f, Image.open(f) as im:
-            return im.size
+        with zipfile.ZipFile(bundle.source) as z:
+            info = find_zip_entry(z, rel)
+            if info is None:
+                return None
+            with z.open(info) as f, Image.open(f) as im:
+                return im.size
     except (OSError, KeyError, Image.DecompressionBombError):
         return None
 
@@ -116,7 +162,7 @@ def read_bundle(source: Path) -> Bundle:
     elif source.suffix.lower() in ARCHIVE_EXTS:
         try:
             with zipfile.ZipFile(source) as z:
-                names = [safe_rel_path(i.filename) for i in z.infolist() if not i.is_dir()]
+                names = list(zip_entries(z))
         except zipfile.BadZipFile as e:
             raise ImportError_(f"not a zip file: {source}") from e
         kind = "zip"

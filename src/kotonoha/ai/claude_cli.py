@@ -3,7 +3,8 @@
 0단계 검증 2에서 확인한 호출 방식:
 - `--input-format stream-json` (이미지 블록 포함) + `--output-format stream-json --verbose`
 - `--json-schema` → result 이벤트의 `structured_output`
-- `--system-prompt`로 기본 시스템 프롬프트를 바꾸고, 도구·MCP·슬래시 명령·세션 저장을 모두 끈다
+- `--system-prompt-file`로 기본 시스템 프롬프트를 바꾸고, 도구·MCP·슬래시 명령·세션 저장을 모두 끈다
+  (설정집이 들어 있어 길다. 명령줄로 넘기면 윈도우의 명령줄 길이 한도(32,767자)에 걸릴 수 있어 파일로 넘긴다)
 """
 
 from __future__ import annotations
@@ -12,6 +13,8 @@ import json
 import os
 import shutil
 import subprocess
+import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -33,7 +36,9 @@ def find_claude() -> str | None:
     KOTONOHA_CLAUDE: 개발·시험용으로 실행 파일을 정한다 (없는 경로면 "설치 안 됨")."""
     if env := os.environ.get("KOTONOHA_CLAUDE"):
         return env if Path(env).exists() else None
-    if found := shutil.which("claude"):
+    # 윈도우에서는 claude.exe만 쓴다. npm이 만드는 claude.cmd는 cmd.exe를 거쳐서, 작품 제목 같은 인자 속 따옴표·%로
+    # 명령이 끼어들 수 있다(BatBadBut). .cmd만 있으면 설치 안 됨으로 보고, 앱이 공식 설치 프로그램을 권한다.
+    if found := shutil.which("claude.exe" if sys.platform == "win32" else "claude"):
         return found
     home = Path.home()
     for p in (
@@ -42,7 +47,6 @@ def find_claude() -> str | None:
         home / ".local" / "bin" / "claude.exe",  # 공식 설치 프로그램 (윈도우)
         Path("/opt/homebrew/bin/claude"),
         Path("/usr/local/bin/claude"),
-        home / "AppData" / "Roaming" / "npm" / "claude.cmd",
     ):
         if p.exists():
             return str(p)
@@ -70,25 +74,26 @@ class ClaudeCodeCLI:
             "--effort",
             effort,
             *ISOLATION,
-            "--system-prompt",
-            system,
             "--json-schema",
             json.dumps(schema),
         ]
         msg = {"type": "user", "message": {"role": "user", "content": content}}
         t = time.monotonic()
-        try:
-            p = subprocess.run(
-                cmd,
-                check=False,
-                input=json.dumps(msg) + "\n",
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                timeout=self.timeout,
-            )
-        except subprocess.TimeoutExpired as e:
-            raise Transient(f"claude timed out after {self.timeout}s") from e
+        with tempfile.TemporaryDirectory(prefix="kotonoha-") as d:
+            prompt = Path(d) / "system.txt"
+            prompt.write_text(system, encoding="utf-8")
+            try:
+                p = subprocess.run(
+                    [*cmd, "--system-prompt-file", str(prompt)],
+                    check=False,
+                    input=json.dumps(msg) + "\n",
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=self.timeout,
+                )
+            except subprocess.TimeoutExpired as e:
+                raise Transient(f"claude timed out after {self.timeout}s") from e
         return parse_stream(p.stdout, p.stderr, p.returncode, model, time.monotonic() - t)
 
 

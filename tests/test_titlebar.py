@@ -58,6 +58,8 @@ def run_band(tmp_path, body: str):
     node = shutil.which("node")
     if node is None:
         pytest.skip("node 없음")
+    if not (ROOT / "ui" / "node_modules").exists():
+        pytest.skip("ui/node_modules 없음 (npm --prefix ui ci 먼저)")
     script = tmp_path / "band.mts"
     script.write_text(
         f'import {{ dragHoles }} from "{(ROOT / "ui" / "src" / "band.ts").as_uri()}";\n{body}\n', encoding="utf-8"
