@@ -550,7 +550,10 @@ img {
   z-index: 20;
 }
 :root[data-frame="inset"]:not([data-fullscreen]) .toolbar {
-  padding-left: 84px;
+  /* 신호등 끝 + 간격: 창이 직접 재서 알린다 (titlebar.py). 알리기 전에는 옛 크기 기준 */
+  padding-left: var(--lights-end, 84px);
+  /* 오른쪽 여백 = 창 왼쪽 끝에서 신호등까지 (titlebar.py가 잰다. macOS 26 SDK에서 19) */
+  padding-right: var(--lights-start, 20px);
 }
 /* 내용이 띠 밑으로 스크롤되면 흐림과 가는 줄이 생긴다. 흐림은 띠의 자식이 아닌 ::before에 둔다
    (띠에 backdrop-filter를 걸면 그 안의 메뉴·작업 목록 유리가 띠 안만 비춘다). */
