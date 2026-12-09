@@ -81,15 +81,16 @@ def test_a_limit_on_one_company_does_not_hold_up_the_other(lib, tmp_path):
     waiting = job_for(lib, tmp_path, "g", spec=gpt)
     also_gpt = job_for(lib, tmp_path, "g2", spec=gpt)
     mixed = job_for(lib, tmp_path, "m", spec=JobSpec(translation=ModelChoice("gpt-6.2-sol", "medium")))
+    gpt_analysis = job_for(lib, tmp_path, "a", spec=JobSpec(analysis=ModelChoice("gpt-6.2-astra", "high")))
     claude = job_for(lib, tmp_path, "c")
     lib.claim(waiting.id)
     lib.wait(waiting.id, 500.0, "limit")
     assert lib.next_job(100.0) == ("run", lib.job(claude.id))
     lib.claim(claude.id)
     lib.finish(claude.id)
-    assert lib.next_job(100.0) == ("wait", lib.job(waiting.id))  # 남은 둘은 GPT를 쓴다
+    assert lib.next_job(100.0) == ("wait", lib.job(waiting.id))  # 남은 셋은 분석이나 번역에 GPT를 쓴다
     assert lib.next_job(500.0) == ("run", lib.job(waiting.id))
-    assert {also_gpt.id, mixed.id} == {j.id for j in lib.jobs() if j.status == "queued"}
+    assert {also_gpt.id, mixed.id, gpt_analysis.id} == {j.id for j in lib.jobs() if j.status == "queued"}
 
 
 def test_a_later_volume_waits_for_an_earlier_one_even_on_another_company(lib, tmp_path):

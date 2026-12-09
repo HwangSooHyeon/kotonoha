@@ -45,19 +45,20 @@ def test_natural_order_and_hidden_files_skipped(folder):
     assert natural_key("a2") < natural_key("a10")
 
 
-@pytest.mark.parametrize("bad", ["../evil.jpg", "/abs.jpg", "a/../../b.jpg", "C:/x.jpg", "x/D:/planted.png", "x/C:version.dll", "\\\\host\\share\\a.jpg"])
+@pytest.mark.parametrize("bad", ["../evil.jpg", "/abs.jpg", "a/../../b.jpg", "C:/x.jpg", "x/D:/planted.png", "x/C:version.dll", "a\0b.jpg", "\\\\host\\share\\a.jpg"])
 def test_unsafe_paths_rejected(bad):
     with pytest.raises(ImportError_):
         safe_rel_path(bad)
 
 
-def sjis_zip(path, names: list[str]) -> None:
-    """일본어 윈도우가 만드는 zip: 이름이 UTF-8 표시 없이 cp932 바이트다 (zipfile은 이런 zip을 쓰지 못해 바이트를 바꿔 넣는다)."""
-    raw = [n.encode("cp932") for n in names]
-    holders = [f"{k:0{len(r)}d}".encode() for k, r in enumerate(raw)]
+def sjis_zip(path, names: list[str], enc: str = "cp932") -> None:
+    """일본어 윈도우가 만드는 zip: 이름이 UTF-8 표시 없이 cp932 바이트다 (zipfile은 이런 zip을 쓰지 못해 바이트를 바꿔 넣는다).
+    enc="utf-8": 표시 없이 UTF-8 바이트를 쓰는 zip (macOS ditto·Finder 압축)."""
+    raw = [n.encode(enc) for n in names]
+    holders = [(chr(ord("A") + k) * len(r)).encode() for k, r in enumerate(raw)]  # 서로 겹치지 않는 자리표시
     with zipfile.ZipFile(path, "w") as f:
-        for h in holders:
-            f.writestr(h.decode(), jpeg_bytes())
+        for h, n in zip(holders, names, strict=True):
+            f.writestr(h.decode(), b"<ComicInfo/>" if n.endswith(".xml") else jpeg_bytes(w=40, h=70))
     data = path.read_bytes()
     for h, r in zip(holders, raw, strict=True):
         assert data.count(h) == 2  # 로컬 헤더와 중앙 디렉터리
@@ -67,18 +68,31 @@ def sjis_zip(path, names: list[str]) -> None:
 
 def test_japanese_windows_zip_names_are_read_and_kept(tmp_path):
     """「ソ」「表」의 cp932 둘째 바이트가 '\\'여서, 예전에는 경로가 깨지고 그 페이지를 읽지 못했다."""
+    from kotonoha.importing import strips
+    from kotonoha.previews import read_member
+
     z = tmp_path / "sjis.zip"
     names = ["ソードアート/001.jpg", "表紙/002.jpg", "plain/003.jpg"]
-    sjis_zip(z, names)
+    sjis_zip(z, [*names, "ソードアート/ComicInfo.xml"])
     with zipfile.ZipFile(z) as f:
         assert not any(i.flag_bits & 0x800 for i in f.infolist())
     b = read_bundle(z)
     assert sorted(map(str, b.names)) == sorted(names)
     for n in b.names:
         assert b.read(n)[:2] == b"\xff\xd8"
+        assert read_member(z, "zip", n)[:2] == b"\xff\xd8"  # 미리보기도 같은 이름으로 읽는다
+    assert b.other_files() == [PurePosixPath("ソードアート/ComicInfo.xml")]  # 페이지가 '그 밖의 파일'로 두 번 나가지 않는다
+    assert {(str(n), w, h) for g in strips(b) for n, w, h in g} == {(n, 40, 70) for n in names}  # 웹툰: 조각 크기
     # 1.0.0rc2까지 가져온 작업은 cp437로 읽은 이름을 기억한다: 그 이름으로도 읽힌다
     old = PurePosixPath("ソードアート/001.jpg".encode("cp932").decode("cp437").replace("\\", "/"))
     assert b.read(old)[:2] == b"\xff\xd8"
+
+
+def test_utf8_names_without_the_flag_stay_utf8(tmp_path):
+    """macOS 압축은 UTF-8 바이트에 표시를 붙이지 않는다. 이런 바이트는 cp932로도 읽혀 버려서 UTF-8을 먼저 본다."""
+    z = tmp_path / "mac.zip"
+    sjis_zip(z, ["漫画/第1話.jpg"], enc="utf-8")
+    assert [str(n) for n in read_bundle(z).names] == ["漫画/第1話.jpg"]
 
 
 def test_backslash_zip_names_are_read(tmp_path):
