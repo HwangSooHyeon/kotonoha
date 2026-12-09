@@ -181,7 +181,9 @@ def test_band_has_no_pill_and_leaves_room_for_the_window_buttons():
     assert "border-radius" not in bar  # 막대 없이 바탕 위에
     app = (ROOT / "ui" / "src" / "App.tsx").read_text(encoding="utf-8")
     assert 'className={under ? "toolbar under" : "toolbar"}' in app  # 유리(glass) 막대가 아니다
-    assert "padding-left: var(--lights-end, 84px)" in block(':root[data-frame="inset"]:not([data-fullscreen]) .toolbar')
+    inset = block(':root[data-frame="inset"]:not([data-fullscreen]) .toolbar')
+    assert "padding-left: var(--lights-end, 84px)" in inset
+    assert "padding-right: var(--lights-start, 20px)" in inset  # 좌우 여백을 같게 (신호등 왼쪽 = 버튼 오른쪽)
 
 
 def test_band_inset_follows_the_measured_window_buttons():
@@ -190,6 +192,7 @@ def test_band_inset_follows_the_measured_window_buttons():
     from kotonoha import titlebar
 
     assert titlebar.lights_end(73) == 84 and titlebar.lights_end(79) == 90 and titlebar.lights_end(78.4) == 90
+    assert titlebar.lights_start(19) == 19 and titlebar.lights_start(19.4) == 19  # 오른쪽 여백 = 닫기 버튼까지
 
 
 def test_measured_button_end_reaches_the_band_on_show_and_on_every_load(monkeypatch):
@@ -197,9 +200,10 @@ def test_measured_button_end_reaches_the_band_on_show_and_on_every_load(monkeypa
     import sys
     from types import SimpleNamespace as NS
 
-    var = re.search(r"padding-left: var\((--[\w-]+), 84px\)",
-                    block(':root[data-frame="inset"]:not([data-fullscreen]) .toolbar')).group(1)
-    monkeypatch.setitem(sys.modules, "AppKit", NS(NSWindowZoomButton=2))
+    inset = block(':root[data-frame="inset"]:not([data-fullscreen]) .toolbar')
+    var = re.search(r"padding-left: var\((--[\w-]+), 84px\)", inset).group(1)
+    var_r = re.search(r"padding-right: var\((--[\w-]+), 20px\)", inset).group(1)
+    monkeypatch.setitem(sys.modules, "AppKit", NS(NSWindowZoomButton=2, NSWindowCloseButton=0))
     monkeypatch.setattr(titlebar, "_lights", {})
 
     class Now:  # 스레드를 바로 돌린다
@@ -216,13 +220,17 @@ def test_measured_button_end_reaches_the_band_on_show_and_on_every_load(monkeypa
               if rect == "bounds" and view is None else None)
     monkeypatch.setattr(titlebar.sys, "platform", "darwin")
     win = _window()
-    win.native = NS(standardWindowButton_=lambda which: zoom if which == 2 else None)
+    close = NS(bounds=lambda: "bounds",
+               convertRect_toView_=lambda rect, view: NS(origin=NS(x=19.0), size=NS(width=14.0))
+               if rect == "bounds" and view is None else None)
+    win.native = NS(standardWindowButton_=lambda which: {2: zoom, 0: close}.get(which))
     win.run_js = calls.append
     titlebar.attach(win)
     win.events.loaded.handlers[0]()  # 재기 전에 페이지가 먼저 뜨면 아직 보낼 것이 없다
     assert calls == []
     titlebar._measure_lights(win)
-    js = f"document.documentElement.style.setProperty('{var}', '90px')"
+    js = (f"document.documentElement.style.setProperty('{var}', '90px');"
+          f"document.documentElement.style.setProperty('{var_r}', '19px')")
     assert calls == [js]
     win.events.loaded.handlers[0]()  # 다시 읽으면(새로 고침) 다시 보낸다
     assert calls == [js, js]
