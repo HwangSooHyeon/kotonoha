@@ -15,9 +15,10 @@ The Windows build isn't code-signed yet. If SmartScreen blocks it, choose "More 
 
 ## 처음 실행 / First run / 初回起動
 
-화면 언어, 모델·글꼴 받기, Claude 연결(Claude Code 구독 또는 API 키), 데이터·저작권 안내, 기본 모델 조합을 차례로 준비한다.
-Pick a language, download models and fonts, connect Claude (Claude Code subscription or API key), read the data and
-copyright notice, and choose a default model profile.
+화면 언어, 모델·글꼴 받기, AI 연결(Claude: Claude Code 구독 또는 API 키 / GPT: ChatGPT 로그인 또는 OpenAI API 키),
+데이터·저작권 안내, 기본 모델 조합을 차례로 준비한다.
+Pick a language, download models and fonts, connect an AI (Claude: Claude Code subscription or API key / GPT: ChatGPT
+sign-in or OpenAI API key), read the data and copyright notice, and choose a default model profile.
 
 ## 저작권 / Copyright / 著作権
 
@@ -25,4 +26,4 @@ copyright notice, and choose a default model profile.
 Translate comics you own for your own reading. Don't share or post translations without the rights holder's permission.
 持っている漫画を自分で読むための翻訳ツールです。翻訳した結果を著作権者の許可なく共有・投稿しないでください。
 
-Claude Code는 Anthropic 제품이며, 이 앱은 Anthropic과 관계가 없다. / Claude Code is an Anthropic product; this app is not affiliated with Anthropic.
+Claude Code는 Anthropic, ChatGPT는 OpenAI의 제품이며, 이 앱은 두 회사와 관계가 없다. / Claude Code is an Anthropic product and ChatGPT is an OpenAI product; this app is not affiliated with either company.
