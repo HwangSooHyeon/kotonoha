@@ -1,6 +1,7 @@
 """AI 단계: 가짜 제공자로 결정적으로 돌린다 (v1-plan 5. 테스트 방침)."""
 
 import json
+import sys
 
 import numpy as np
 import pytest
@@ -210,10 +211,9 @@ def test_work_analysis_must_answer_work_names():
     assert LOCALIZE_SCHEMA["properties"]["work_names"]["required"] == ["title_target", "author_target"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="가짜 claude를 셔뱅 스크립트로 만든다 (윈도우는 실행하지 못한다)")
 def test_cli_gets_the_system_prompt_from_a_file_not_the_command_line(tmp_path):
     """설정집이 든 긴 시스템 프롬프트는 파일로 넘긴다 (윈도우 명령줄 한도). 인자에는 프롬프트 글이 없어야 한다."""
-    import sys
-
     from kotonoha.ai.claude_cli import ClaudeCodeCLI
 
     seen = tmp_path / "seen.json"
