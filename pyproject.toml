@@ -43,6 +43,7 @@ dev = [
     "httpx>=0.27",
     "pyinstaller>=6.11",
     "ruff>=0.8",
+    "dmgbuild>=2.0 ; sys_platform == 'darwin'",  # macOS DMG 창 배치·배경 (packaging/macos/dmg)
 ]
 
 [build-system]

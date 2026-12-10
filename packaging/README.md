@@ -34,6 +34,10 @@ dist\Kotonoha\Kotonoha.exe --self-test-ui --self-test-out selftest-ui.json
 
 - 이 맥에서 직접 빌드한다(CI의 macOS 러너는 무료 한도를 10배로 차감한다). 지금은 Apple Silicon(arm64) 전용이다.
 - 빌드 뒤 `packaging/macos/sign.sh`가 서명 → DMG → 공증 → 스테이플을 한 번에 한다. 결과는 `dist/Kotonoha-<버전>-macos-arm64.dmg`.
+  - DMG를 열면 왼쪽에 Kotonoha, 오른쪽에 Applications, 가운데 배너 화살표가 있다(끌어다 놓아 설치).
+    - `uv run dmgbuild`(개발 의존성)가 `packaging/macos/dmg/settings.py`대로 창 크기, 아이콘 자리, 배경을 넣는다. Finder를 조작하지 않는다.
+    - 배경은 `packaging/macos/dmg/make_background.py`가 만든다(1배·2배). 자리를 바꾸면 두 파일을 함께 고치고 배경을 다시 만든다.
+    - macOS 26 다크 모드에서 확인했다(2026-12-11). 그림 배경이면 Finder가 아이콘 이름을 검정으로 그렸다. 그보다 옛 macOS는 확인하지 못했다.
   - 모든 Mach-O를 안쪽부터 hardened runtime으로 서명하고, 서명된 앱으로 `--self-test`를 돌린 뒤 DMG를 만든다.
   - 추가 권한(entitlements)은 아직 없다. hardened runtime에서 창과 엔진이 뜨는 것을 확인했다(2026-11-29). onnxruntime 등을 넣어 깨지면 그때 `--entitlements`를 붙인다.
   - 첫 공증(2026-11-29)은 약 30분 걸렸고 문제 없이 통과했다. 보통은 몇 분이다.

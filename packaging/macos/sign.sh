@@ -60,10 +60,11 @@ if [[ $notarize == 1 ]]; then
 fi
 
 step "DMG 만들기: $(basename "$dmg")"
-ditto "$app" "$staging/Kotonoha.app"
-ln -s /Applications "$staging/Applications"
+# 창 배치: 왼쪽 Kotonoha → 오른쪽 Applications, 가운데 배너 화살표 (packaging/macos/dmg/settings.py)
 rm -f "$dmg"
-hdiutil create -quiet -volname Kotonoha -srcfolder "$staging" -fs HFS+ -format UDZO "$dmg"
+uv run --frozen dmgbuild -s "$root/packaging/macos/dmg/settings.py" \
+  -D app="$app" -D icon="$root/packaging/icons/icon.icns" -D here="$root/packaging/macos/dmg" \
+  Kotonoha "$dmg"
 codesign --force --timestamp --sign "$identity" "$dmg"
 
 if [[ $notarize == 0 ]]; then
