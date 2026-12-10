@@ -37,8 +37,8 @@ def test_every_package_uses_the_app_icon():
     assert 'icon=str(icons / "icon.icns")' in spec  # macOS 앱 꾸러미
     assert 'icon=str(icons / "icon.ico") if sys.platform == "win32"' in spec  # Windows exe
     assert '(str(icons / "icon-512.png"), "icons")' in spec  # Linux 창
-    assert 'packaging/icons/icon-512.png" "$app/kotonoha.png"' in (ROOT / "packaging" / "linux" / "build-appimage.sh").read_text()
-    assert "SetupIconFile=..\\icons\\icon.ico" in (ROOT / "packaging" / "windows" / "kotonoha.iss").read_text()
+    assert 'packaging/icons/icon-512.png" "$app/kotonoha.png"' in (ROOT / "packaging" / "linux" / "build-appimage.sh").read_text(encoding="utf-8")
+    assert "SetupIconFile=..\\icons\\icon.ico" in (ROOT / "packaging" / "windows" / "kotonoha.iss").read_text(encoding="utf-8")
 
 
 def test_linux_window_gets_the_icon(monkeypatch):
