@@ -490,12 +490,16 @@ def file_name(title: str) -> str:
     return safe[:80] + FILE_SUFFIX
 
 
+class NewerFile(ValueError):
+    """더 새 버전의 앱이 만든 설정집 파일."""
+
+
 def read_file(raw: object) -> BibleFile:
     """설정집 파일을 읽는다. 모양이 다르면 ValueError."""
     if not isinstance(raw, dict) or raw.get("format") != FILE_FORMAT:
         raise ValueError("not a Kotonoha bible file")
     if not isinstance(raw.get("version"), int) or raw["version"] > FILE_VERSION:
-        raise ValueError(f"bible file version {raw.get('version')!r} is newer than this app")
+        raise NewerFile(f"bible file version {raw.get('version')!r} is newer than this app")
     work = raw.get("work") if isinstance(raw.get("work"), dict) else {}
     bibles = raw.get("bibles") if isinstance(raw.get("bibles"), dict) else {}
     out = {t: normalize(b) for t, b in bibles.items() if t in FILE_LANGS and isinstance(b, dict)}

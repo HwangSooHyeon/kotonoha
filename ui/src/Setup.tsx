@@ -23,6 +23,7 @@ import {
   type KeptBible,
   type PresetInfo,
   type Update,
+  errText,
 } from "./api";
 import { backdropImageUrl } from "./Backdrop";
 import { useExportBible } from "./Bible";
@@ -101,7 +102,7 @@ const M = msgs({
     // 3. 안내
     noticeTitle: "보내는 데이터와 저작권",
     dataNotice:
-      "번역할 때 페이지 이미지(줄인 것)와 인식한 글자가 고른 모델의 회사(Claude는 Anthropic, GPT는 OpenAI)로 전송돼요. 앱은 그 밖에 아무것도 수집하지 않고, 오류 기록도 이 PC에만 남겨요. 전송된 데이터를 모델 학습에 쓸지는 각 계정의 데이터 설정이나 API 조직 설정을 따르니, 필요하면 먼저 확인하세요.",
+      "번역할 때 페이지 이미지(줄인 것), 인식한 글자, 작품 제목과 작가 이름(파일 이름에서 읽은 것)이 고른 모델의 회사(Claude는 Anthropic, GPT는 OpenAI)로 전송돼요. 앱은 그 밖에 아무것도 수집하지 않고, 오류 기록도 이 PC에만 남겨요. 전송된 데이터를 모델 학습에 쓸지는 각 계정의 데이터 설정이나 API 조직 설정을 따르니, 필요하면 먼저 확인하세요.",
     privacyChatGPT: "ChatGPT 데이터 설정",
     privacyOpenAI: "OpenAI 개인정보 처리방침",
     privacyClaude: "Claude 개인정보 설정",
@@ -249,7 +250,7 @@ const M = msgs({
     gptKeyLead: "Connect with an OpenAI API key (from platform.openai.com). Usage is billed to the key. The key is stored only in this computer's keychain.",
     noticeTitle: "Data and copyright",
     dataNotice:
-      "When translating, reduced page images and the recognized text are sent to the company of the model you picked (Anthropic for Claude, OpenAI for GPT). The app collects nothing else, and error logs stay on this computer. Whether sent data is used for model training follows each account's data settings or your API organization's settings, so check them first if it matters to you.",
+      "When translating, reduced page images, the recognized text, and the work's title and author (as read from the file names) are sent to the company of the model you picked (Anthropic for Claude, OpenAI for GPT). The app collects nothing else, and error logs stay on this computer. Whether sent data is used for model training follows each account's data settings or your API organization's settings, so check them first if it matters to you.",
     privacyChatGPT: "ChatGPT data controls",
     privacyOpenAI: "OpenAI privacy policy",
     privacyClaude: "Claude privacy settings",
@@ -392,7 +393,7 @@ const M = msgs({
     gptKeyLead: "OpenAI の APIキー (platform.openai.com で発行) で接続します。使った分だけキーに請求されます。キーはこのPCのキーチェーンにだけ保存します。",
     noticeTitle: "送信するデータと著作権",
     dataNotice:
-      "翻訳するときに、縮小したページ画像と認識した文字が、選んだモデルの会社 (Claude は Anthropic、GPT は OpenAI) に送信されます。アプリはそれ以外を何も収集せず、エラーの記録もこのPCにだけ残します。送信したデータをモデルの学習に使うかどうかは、各アカウントのデータ設定または API の組織設定に従います。必要に応じて先に確認してください。",
+      "翻訳するときに、縮小したページ画像、認識した文字、作品のタイトルと作者名 (ファイル名から読み取ったもの) が、選んだモデルの会社 (Claude は Anthropic、GPT は OpenAI) に送信されます。アプリはそれ以外を何も収集せず、エラーの記録もこのPCにだけ残します。送信したデータをモデルの学習に使うかどうかは、各アカウントのデータ設定または API の組織設定に従います。必要に応じて先に確認してください。",
     privacyChatGPT: "ChatGPT のデータコントロール",
     privacyOpenAI: "OpenAI プライバシーポリシー",
     privacyClaude: "Claude のプライバシー設定",
@@ -1443,7 +1444,7 @@ export function Setup({ onDone, first }: { onDone: () => void; first: boolean })
   // 연결 오류는 그 회사의 칸 아래에 (설정에서는 Claude·GPT 칸이 따로 있다)
   const errCo: Co = /openai|chatgpt/.test(act.variables?.path ?? "") || "openai" in ((act.variables?.json as object) ?? {}) ? "gpt" : "claude";
   const errFor = (co: Co) =>
-    act.error && errCo === co && <div className="err small">{String((act.error as Error).message).replace(/^\d+ /, "")}</div>;
+    act.error && errCo === co && <div className="err small">{errText(act.error)}</div>;
   return (
     <section className="page setup">
       <header className="setup-head">

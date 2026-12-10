@@ -211,7 +211,8 @@ class Updater:
         try:
             self.opener(self.file)
         except Exception as e:  # noqa: BLE001
-            self._set("failed", str(e))
+            self._set("failed", tr("업데이트를 설치하지 못했습니다: {e}", "Couldn't install the update: {e}",
+                                   "アップデートをインストールできませんでした: {e}", e=e))
             return
         if quit_app is not None:  # Windows 설치 프로그램이 파일을 바꾸려면 앱이 닫혀 있어야 한다. macOS는 새 앱을 끌어다 놓는다
             quit_app()

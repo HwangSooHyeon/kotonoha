@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 from PIL import Image
 
 from .export import out_name
-from .importing import read_bundle, read_zip_member
+from .importing import folder_path, read_bundle, read_zip_member
 from .library import Library
 
 MAX_EDGE = 2400  # 원본이 더 커도 화면에는 이 이하로
@@ -24,7 +24,7 @@ QUALITY = 86
 def read_member(source: Path, kind: str, rel: PurePosixPath) -> bytes:
     """묶음 안의 파일 하나 (묶음 전체를 다시 훑지 않고)."""
     if kind == "folder":
-        return source.joinpath(*rel.parts).read_bytes()
+        return folder_path(source, rel).read_bytes()
     return read_zip_member(source, rel)
 
 

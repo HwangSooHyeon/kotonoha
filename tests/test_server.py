@@ -505,3 +505,31 @@ def test_status_reports_what_the_default_profile_uses_and_needs(api, tmp_path, m
     client.patch("/api/connect", json={"preset": "gpt-balanced", "claude_off": False}, headers=H)
     d = s()
     assert (d["uses"], d["need"], d["ready"], d["login_expiring"]) == (["gpt"], [], True, False)
+
+
+def test_translating_again_uses_the_default_combo_not_claude(api, tmp_path):
+    """작업을 모두 취소한 권의 「번역하기」: 설정의 기본 조합·시험 번역 여부를 따른다 (GPT만 연결했는데 Claude로 돌지 않게)."""
+    client, st, lib = api
+
+    class Conn:
+        def to_dict(self):
+            return {"preset": "gpt-balanced", "custom": None, "pilot": False}
+
+    st.conn = Conn()
+    root, _ = make_bundle(tmp_path / "vol")
+    b = lib.add_bundle(root)
+    r = client.post(f"/api/bundles/{b.id}/translate", headers=H, json={"target": "ko"})
+    assert r.status_code == 200, r.text
+    j = lib.job(r.json()["id"])
+    assert j.spec.analysis.model.startswith("gpt-") and j.spec.translation.model.startswith("gpt-")
+    assert j.spec.pilot == 0
+
+
+def test_engine_errors_follow_the_screen_language(api, tmp_path):
+    client, st, _ = api
+    bad = tmp_path / "x.kotonoha-bible.json"
+    bad.write_text("not json")
+    st.picked.add(str(bad))
+    ja = {**H, "X-Kotonoha-Lang": "ja"}
+    r = client.post("/api/bible-file/import", headers=ja, json={"path": str(bad)})
+    assert r.status_code == 422 and r.json()["detail"] == "Kotonoha の設定集ファイルではありません。", r.text

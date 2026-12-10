@@ -11,7 +11,7 @@ from kotonoha import editing as E
 from kotonoha.ai import FLAG_SPEAKER
 from kotonoha.ai.provider import LimitReached
 from kotonoha.jobs import EditWorker, Runner, enqueue
-from kotonoha.library import DONE, QUEUED, JobSpec, Library
+from kotonoha.library import CANCELLED, DONE, QUEUED, JobSpec, Library
 from kotonoha.typesetting import FontBook
 
 from .fakes import (
@@ -292,7 +292,9 @@ def test_edit_validation(done):
     with pytest.raises(E.EditError):
         E.paint(lib, job.id, c1.id, [{"mode": "spray", "r": 3, "points": [[1, 1]]}])
     lib.reopen(job.id)
-    lib.cancel(job.id)
+    lib.cancel(job.id)  # 한 번 끝난 작업은 취소해도 결과를 버리지 않고 완료로 돌아온다
+    assert lib.job(job.id).status == DONE
+    lib._set(job.id, (DONE,), status=CANCELLED)  # 처음부터 취소된 작업 (끝난 적 없음)과 같게
     with pytest.raises(E.EditError):
         E.edit_region(lib, job.id, c1.id, 1, {"translation": "x"})
 

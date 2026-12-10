@@ -2,7 +2,7 @@
 // 오른쪽 속성 패널. 지우기·식자는 엔진이 다시 하고(ADR-0007), 화면은 고친 값을 보내고 다시 그린 이미지를 받는다.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from "react";
-import { api, brushUrl, originalUrl, translatedUrl, type Box, type Character, type PageDetail, type PageItem, type Region } from "./api";
+import { api, brushUrl, originalUrl, translatedUrl, type Box, type Character, type PageDetail, type PageItem, type Region, errText } from "./api";
 import { Button, Icon, PageImage, Segmented, useFit } from "./components";
 import { FLAG_LABEL, KIND_LABEL, REGION_STATE, TREATMENT_LABEL } from "./format";
 import { msgs, useT } from "./i18n";
@@ -851,7 +851,7 @@ function RegionForm({
           </Button>
         )}
       </section>
-      {edit.error && <div className="err small pad">{String((edit.error as Error).message)}</div>}
+      {edit.error && <div className="err small pad">{errText(edit.error)}</div>}
     </aside>
   );
 }

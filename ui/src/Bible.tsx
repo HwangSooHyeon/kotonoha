@@ -18,6 +18,8 @@ import {
   type Lang,
   type Scene,
   type StorySpan,
+  errText,
+  isStatus,
 } from "./api";
 import { Button, Icon, notify, Segmented, Sheet } from "./components";
 import { changeSummary, volumeLabel } from "./format";
@@ -280,7 +282,7 @@ export function useExportBible() {
       const r = await exportBible(workId);
       if (r.path) notify(m.exported(r.path));
     } catch (e) {
-      notify(m.fileFailed(String(e).replace(/^Error: \d+ /, "")), "err");
+      notify(m.fileFailed(errText(e)), "err");
     }
   };
 }
@@ -320,7 +322,7 @@ function ImportBibleSheet({
       onLoaded(r.data);
       onClose();
     } catch (e) {
-      setError(m.fileFailed(String(e).replace(/^Error: \d+ /, "")));
+      setError(m.fileFailed(errText(e)));
     } finally {
       setBusy(false);
     }
@@ -372,7 +374,7 @@ function BibleFileActions({ workId, canExport, onPick }: { workId: number; canEx
       const f = await pickBibleFile();
       if (f) onPick(f);
     } catch (e) {
-      notify(m.fileFailed(String(e).replace(/^Error: \d+ /, "")), "err");
+      notify(m.fileFailed(errText(e)), "err");
     }
   };
   return (
@@ -468,7 +470,7 @@ export function BibleView({
         const r = await api<EditSummary>(`/works/${workId}/bible/preview`, { json: { data: draft, base, target } });
         if (n === seq.current) setPreview(r);
       } catch (e) {
-        if (n === seq.current && String(e).startsWith("Error: 409")) setConflict(true);
+        if (n === seq.current && isStatus(e, 409)) setConflict(true);
       }
     }, 350);
     return () => window.clearTimeout(t);
@@ -482,7 +484,7 @@ export function BibleView({
       setPreview(null);
       qc.invalidateQueries();
     },
-    onError: (e) => String(e).startsWith("Error: 409") && setConflict(true),
+    onError: (e) => isStatus(e, 409) && setConflict(true),
   });
   useEffect(() => {
     if (!applied) return;
@@ -721,7 +723,7 @@ export function BibleView({
                       : m.noEffect}
                 </div>
               </div>
-              {apply.error && !conflict && <span className="err small">{(apply.error as Error).message}</span>}
+              {apply.error && !conflict && <span className="err small">{errText(apply.error)}</span>}
               <Button size="sm" icon="undo" onClick={() => setDraft(server ? structuredClone(server) : null)}>
                 {m.revert}
               </Button>

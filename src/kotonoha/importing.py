@@ -80,6 +80,20 @@ def read_zip_member(source: Path, rel: PurePosixPath) -> bytes:
         return z.read(info)
 
 
+def folder_files(source: Path) -> list[PurePosixPath]:
+    """폴더 묶음 안의 파일. 바로가기(심볼릭 링크)는 따라가지 않는다: 폴더 밖 파일이 AI로 가거나 결과에 복사되지 않게."""
+    return [PurePosixPath(p.relative_to(source).as_posix()) for p in source.rglob("*")
+            if p.is_file() and not p.is_symlink()]
+
+
+def folder_path(source: Path, rel: PurePosixPath) -> Path:
+    """폴더 묶음 안의 파일 경로. 가져온 뒤 바로가기로 바뀌었거나 폴더 밖을 가리키면 없는 것으로 본다."""
+    p = source / rel
+    if p.is_symlink() or not p.resolve().is_relative_to(source.resolve()):
+        raise FileNotFoundError(str(p))
+    return p
+
+
 def _is_hidden(p: PurePosixPath) -> bool:
     return any(part.startswith(".") or part == "__MACOSX" for part in p.parts)
 
@@ -106,13 +120,13 @@ class Bundle:
 
     def read(self, rel: PurePosixPath) -> bytes:
         if self.kind == "folder":
-            return (self.source / rel).read_bytes()
+            return folder_path(self.source, rel).read_bytes()
         return read_zip_member(self.source, rel)
 
     def other_files(self) -> list[PurePosixPath]:
         """이미지가 아닌 파일(ComicInfo.xml 등). 출력에 그대로 복사한다."""
         if self.kind == "folder":
-            all_names = [PurePosixPath(p.relative_to(self.source).as_posix()) for p in self.source.rglob("*") if p.is_file()]
+            all_names = folder_files(self.source)
         else:
             with zipfile.ZipFile(self.source) as z:
                 all_names = list(zip_entries(z, self.legacy))
@@ -124,7 +138,7 @@ def image_size(bundle: Bundle, rel: PurePosixPath) -> tuple[int, int] | None:
     """머리만 읽어서 (폭, 높이). 읽을 수 없으면 None."""
     try:
         if bundle.kind == "folder":
-            with Image.open(bundle.source.joinpath(*rel.parts)) as im:
+            with Image.open(folder_path(bundle.source, rel)) as im:
                 return im.size
         with zipfile.ZipFile(bundle.source) as z:
             info = find_zip_entry(z, rel)
@@ -161,7 +175,7 @@ def strips(bundle: Bundle) -> list[list[tuple[PurePosixPath, int, int]]]:
 def read_bundle(source: Path, legacy: bool = False) -> Bundle:
     source = Path(source)
     if source.is_dir():
-        names = [PurePosixPath(p.relative_to(source).as_posix()) for p in source.rglob("*") if p.is_file()]
+        names = folder_files(source)
         kind = "folder"
     elif source.suffix.lower() in ARCHIVE_EXTS:
         try:

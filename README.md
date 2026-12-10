@@ -43,7 +43,10 @@ Kotonoha는 가지고 있는 만화를 직접 읽기 위해 번역하는 앱입�
 
 ### 보내는 데이터
 
-- 번역할 때 줄인 페이지 이미지와 인식한 글자가 선택한 모델의 회사로 전송됩니다(Claude는 Anthropic, GPT는 OpenAI).
+- 번역할 때 다음을 선택한 모델의 회사로 보냅니다(Claude는 Anthropic, GPT는 OpenAI).
+  - 줄인 페이지 이미지
+  - 인식한 글자
+  - 작품 제목과 작가 이름(파일 이름에서 읽은 것. 이름과 말투를 맞추는 데 씁니다)
 - 앱은 그 밖에 아무것도 수집하지 않고, 오류 기록도 PC에만 남깁니다.
 - 보낸 데이터를 모델 학습에 쓸지는 각 계정의 설정을 따릅니다.
   - Claude: [Claude 개인정보 설정](https://claude.ai/settings/data-privacy-controls)

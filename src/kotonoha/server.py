@@ -30,6 +30,7 @@ from fastapi.responses import Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import APP_NAME, __version__, backdrop, i18n
+from .i18n import tr
 
 HEARTBEAT = 15.0
 
@@ -239,7 +240,7 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             "resume_at": j.resume_at, "error": j.error, "target": j.spec.target, "output": str(j.output),
             "output_exists": j.output.exists(), "exported": j.exported, "progress": p, "stage": stage,
             "fraction": round(frac if j.status != DONE else 1.0, 3), "pilot": j.pilot,
-            "held": lib.held_for_pilot(j.id), "hidden": j.hidden,
+            "held": lib.held_for_pilot(j.id), "hidden": j.hidden, "finished": j.finished,
             "models": {"analysis": f"{j.spec.analysis.model}:{j.spec.analysis.effort}",
                        "translation": f"{j.spec.translation.model}:{j.spec.translation.effort}"},
             "usage": lib.usage(j.id), "export": j.spec.export.to_dict(),
@@ -349,7 +350,11 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             b = lib.bundle(bundle_id)
         except KeyError as e:
             raise HTTPException(404, str(e)) from e
-        job, _ = enqueue(lib, b.source, spec_for(preset, True, target), source_lang=b.source_lang, format=b.format)
+        # 화면이 조합을 고르지 않으면 설정의 기본(직접 고른 조합·시험 번역 여부 포함)을 따른다: 고르지 않은 회사로 돌지 않게
+        d = st.conn.to_dict() if st.conn is not None else {}
+        custom = d.get("custom") if not preset else None
+        spec = spec_for(preset, d.get("pilot", True), target, custom)
+        job, _ = enqueue(lib, b.source, spec, source_lang=b.source_lang, format=b.format)
         st.hub.publish("library", {})
         st.poke()
         return job_json(job)
@@ -696,10 +701,17 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         p = Path(path)
         try:
             if p.stat().st_size > B.FILE_MAX_BYTES:
-                raise ValueError("file is too large")
+                raise HTTPException(422, tr("파일이 너무 큽니다.", "The file is too large.", "ファイルが大きすぎます。"))
             return B.read_file(json.loads(p.read_text(encoding="utf-8")))
-        except (OSError, ValueError, RecursionError) as e:  # JSONDecodeError도 ValueError, 너무 깊은 중첩은 RecursionError
-            raise HTTPException(422, f"not a bible file: {e}") from e
+        except B.NewerFile as e:
+            raise HTTPException(422, tr("더 새 버전의 Kotonoha로 만든 설정집 파일입니다. 앱을 업데이트해 주세요.",
+                                        "This series bible file was made by a newer Kotonoha. Please update the app.",
+                                        "新しいバージョンの Kotonoha で作った設定集ファイルです。アプリを更新してください。")) from e
+        except OSError as e:
+            raise HTTPException(422, tr("파일을 읽을 수 없습니다.", "Can't read the file.", "ファイルを読めません。")) from e
+        except (ValueError, RecursionError) as e:  # JSONDecodeError도 ValueError, 너무 깊은 중첩은 RecursionError
+            raise HTTPException(422, tr("Kotonoha 설정집 파일이 아닙니다.", "This isn't a Kotonoha series bible file.",
+                                        "Kotonoha の設定集ファイルではありません。")) from e
 
     @app.post("/api/bible-file/pick", dependencies=auth)
     def pick_bible_file() -> dict:
@@ -885,7 +897,9 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         else:
             ok = ops[action](job_id)
         if not ok:
-            raise HTTPException(409, f"cannot {action} a {j.status} job")
+            raise HTTPException(409, tr("그사이 작업 상태가 바뀌어 할 수 없습니다. 목록을 다시 확인해 주세요.",
+                                        "The job's state changed in the meantime, so this can't be done. Check the list again.",
+                                        "その間にジョブの状態が変わったため実行できません。一覧を確認してください。"))
         st.hub.publish("job", {"job_id": job_id, "kind": "status", "status": lib.job(job_id).status})
         st.poke()
         return job_json(lib.job(job_id))
@@ -895,13 +909,14 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         """내보내기 설정을 바꾼다 (작품의 설정으로도 기억). 끝난 작업이면 바로 다시 내보낸다."""
         j = _job(job_id)
         if j.status == CANCELLED:
-            raise HTTPException(409, "cancelled job")
+            raise HTTPException(409, tr("취소한 작업입니다.", "This job was cancelled.", "キャンセルしたジョブです。"))
         try:
             opts = ExportOptions.parse(options)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         if opts.folder and not Path(opts.folder).is_dir():
-            raise HTTPException(400, f"folder not found: {opts.folder}")
+            raise HTTPException(400, tr("저장할 폴더를 찾을 수 없습니다: {p}", "Can't find the folder to save to: {p}",
+                                        "保存先のフォルダが見つかりません: {p}", p=opts.folder))
         b = lib.bundle(j.bundle_id)
         out = unique_output(lib, output_path(b, j.spec.target, opts), opts, b.kind, mine=j.output)
         with st.job_lock(job_id):

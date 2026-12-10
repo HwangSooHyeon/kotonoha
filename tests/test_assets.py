@@ -127,3 +127,25 @@ def test_mirror_first_then_the_pinned_source(tmp_path, monkeypatch):
         assert hits == ["/mirror/models__m.bin"]
     finally:
         srv.shutdown()
+
+
+def test_a_full_disk_is_told_before_downloading_in_the_screen_language(cache, monkeypatch):
+    """받다가 가득 차기 전에 알린다. 오류는 파이썬 오류 이름이 아니라 화면 언어의 할 일로 보인다."""
+    import time
+    from collections import namedtuple
+
+    from kotonoha import connect as C
+    from kotonoha import i18n
+
+    src, files = cache
+    Usage = namedtuple("Usage", "total used free")
+    monkeypatch.setattr(C.shutil, "disk_usage", lambda p: Usage(10**9, 10**9, 1000))
+    d = AssetDownload(source_dir=src)
+    i18n.set_lang("ko")
+    d.start(["src_xx"])
+    for _ in range(200):
+        if d.state != "running":
+            break
+        time.sleep(0.01)
+    assert d.state == "failed" and d.error.startswith("디스크 공간이 부족합니다")
+    assert not any(assets.path(a).exists() for a in files)

@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { deleteWork, imageUrl, useWorks, type Job, type Work } from "./api";
+import { deleteWork, imageUrl, useWorks, type Job, type Work, errText, isStatus } from "./api";
 import { useExportBible } from "./Bible";
 import { Button, Icon, notify, Progress, Sheet, StatusChip, useExit } from "./components";
 import { isActive, jobLine, needsPilotReview } from "./format";
@@ -305,7 +305,7 @@ export function DeleteWorkSheet({
       qc.invalidateQueries();
       if (r.kept_bible) notify(m.keptNotice(work.title));
     } catch (e) {
-      setError(String(e).includes("409") ? m.deleteBusy : String(e));
+      setError(isStatus(e, 409) ? m.deleteBusy : errText(e));
     } finally {
       setBusy(false);
     }

@@ -18,6 +18,7 @@ import {
   type Job,
   type Lang,
   type PickedBibleFile,
+  errText,
 } from "./api";
 import { Banner, Button, ExitDiv, Icon, NoticeHost, notify, SearchField, withTransition } from "./components";
 import { volumeLabel } from "./format";
@@ -336,7 +337,7 @@ export default function App() {
         qc.invalidateQueries();
       }
     } catch (e) {
-      notify(m.bibleFailed(String(e).replace(/^Error: \d+ /, "")), "err");
+      notify(m.bibleFailed(errText(e)), "err");
     }
   };
   const pick = async (kind: "files" | "folder") => {

@@ -206,3 +206,22 @@ def test_a_job_imported_with_the_old_zip_names_still_runs(tmp_path, monkeypatch)
     assert [str(n) for n in pipe.bundle.names] == old
     assert all(pipe.bundle.read(n)[:2] == b"\xff\xd8" for n in pipe.bundle.names)
     assert [str(n) for n in read_bundle(z).names] == ["表紙たち/001.jpg", "表紙たち/002.jpg"]  # 새로 가져오면 바른 이름
+
+
+def test_folder_bundles_do_not_follow_shortcuts(tmp_path):
+    """폴더 안의 바로가기(심볼릭 링크)는 건너뛴다: 폴더 밖의 이미지가 AI로 가거나 다른 파일이 결과에 복사되지 않게."""
+    from kotonoha.previews import read_member
+
+    vol = tmp_path / "vol"
+    vol.mkdir()
+    (vol / "001.jpg").write_bytes(jpeg_bytes())
+    (tmp_path / "private.jpg").write_bytes(jpeg_bytes())
+    (tmp_path / "secret.txt").write_text("secret")
+    (vol / "002.jpg").symlink_to("../private.jpg")
+    (vol / "notes.txt").symlink_to(tmp_path / "secret.txt")
+    b = read_bundle(vol)
+    assert [str(n) for n in b.names] == ["001.jpg"] and b.other_files() == []
+    with pytest.raises(FileNotFoundError):  # 가져온 뒤 바로가기로 바뀌어도 읽지 않는다
+        b.read(PurePosixPath("002.jpg"))
+    with pytest.raises(FileNotFoundError):
+        read_member(vol, "folder", PurePosixPath("002.jpg"))

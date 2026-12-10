@@ -28,10 +28,25 @@ export async function api<T>(path: string, init?: RequestInit & { json?: unknown
     } catch {
       /* 본문 없음 */
     }
-    throw new Error(`${res.status} ${detail}`);
+    throw new ApiError(res.status, String(detail));
   }
   return (await res.json()) as T;
 }
+
+/** 엔진이 거절한 요청. message는 엔진의 문구 그대로(화면 언어), 상태 코드는 따로 둔다. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** 화면에 보일 오류 글 (상태 코드나 "Error:" 없이) */
+export const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+/** 엔진이 이 상태 코드로 거절했나 */
+export const isStatus = (e: unknown, status: number): boolean => e instanceof ApiError && e.status === status;
 
 /** <img src>용: 헤더를 못 붙이므로 토큰을 쿼리로 */
 export function imageUrl(path: string, w: number): string {
@@ -124,6 +139,7 @@ export type Job = {
   /** 같은 작품의 시험 번역 확인을 기다리느라 대기열에서 쉬는 중 */
   held: boolean;
   hidden: boolean; // 작업 목록에서 지웠다 (결과는 작품에 남는다)
+  finished: boolean; // 한 번 끝났다: 대기열에 있으면 결과를 고치는 중 (취소하면 고치기만 그만둔다)
   models: { analysis: string; translation: string };
   usage: { calls: number; wall_s: number; cost_usd_equivalent: number };
   export: ExportOptions;

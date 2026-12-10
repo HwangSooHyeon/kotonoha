@@ -47,7 +47,7 @@ from .export import ExportOptions
 from .importing import read_bundle, strips
 from .vision import Box, DetectedRegion, GlyphMask
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 FAILED_FLAGS = {FLAG_UNTRANSLATED, FLAG_STALE, FLAG_REDO}  # 번역에 실패한 대사 (작업 끝에 한 번 다시 보낸다)
 
 # 번역 작업 상태
@@ -238,6 +238,10 @@ ALTER TABLE job ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;            -- 작�
     7: """
 ALTER TABLE work ADD COLUMN names TEXT NOT NULL DEFAULT '{}';            -- 다른 언어 제목·지은이 {"ko": {"title", "author"}} (작품 분석, 서재 검색용)
 """,
+    8: """
+ALTER TABLE job ADD COLUMN finished INTEGER NOT NULL DEFAULT 0;          -- 한 번이라도 끝났다 (고치러 대기열에 돌아와도 취소하면 완료로 돌린다)
+UPDATE job SET finished=1 WHERE status='done';
+""",
 }
 
 
@@ -411,6 +415,7 @@ class Job:
     pilot: str = ""  # '' | pending | approved
     prev_output: Path | None = None  # 내보내기 설정을 바꾸기 전의 출력 (다 그린 페이지를 다시 꺼낼 곳)
     hidden: bool = False  # 작업 목록에서 지웠다 (결과는 작품에 남는다)
+    finished: bool = False  # 한 번이라도 끝났다: 지금 대기열에 있으면 결과를 고치는 중이다
 
 
 @dataclass(frozen=True)
@@ -840,11 +845,12 @@ class Library:
             return "run", waiting[0]
         blocked = set().union(*(_companies(j) for j in waiting))
         held_works = {j.work_id for j in waiting}  # 같은 작품은 권수 순서: 앞 권이 기다리면 뒤 권도 기다린다 (설정집이 이어진다)
-        # 같은 작품의 시험 번역이 확인을 기다리면, 아직 분석하지 않은 다음 권은 기다린다 (승인된 설정집으로 이어 쓰게)
+        # 같은 작품의 시험 번역이 확인을 기다리면, 아직 분석하지 않은 다음 권은 기다린다 (승인된 설정집으로 이어 쓰게).
+        # 목록에서 지운(숨긴) 시험 번역은 붙잡지 않는다: 보이지 않는 작업 때문에 까닭 없이 멈춰 있지 않게
         q = self._all(
             _JOB_SELECT + " WHERE j.status=? AND NOT (j.bible_version IS NULL AND EXISTS ("
             " SELECT 1 FROM job j3 JOIN bundle b3 ON b3.id=j3.bundle_id WHERE b3.work_id=b.work_id AND j3.id!=j.id"
-            " AND j3.target_lang=j.target_lang AND j3.pilot=? AND j3.status!=?)) ORDER BY "
+            " AND j3.target_lang=j.target_lang AND j3.pilot=? AND j3.status!=? AND j3.hidden=0)) ORDER BY "
             "(SELECT MIN(j2.id) FROM job j2 JOIN bundle b2 ON b2.id=j2.bundle_id "
             " WHERE b2.work_id=b.work_id AND j2.status=?), b.volume IS NULL, b.volume, b.id, j.id",
             (QUEUED, PILOT_PENDING, CANCELLED, QUEUED))
@@ -860,11 +866,13 @@ class Library:
             return False
         return self._one(
             "SELECT 1 FROM job j3 JOIN bundle b3 ON b3.id=j3.bundle_id WHERE b3.work_id=? AND j3.id!=? "
-            "AND j3.target_lang=? AND j3.pilot=? AND j3.status!=?",
+            "AND j3.target_lang=? AND j3.pilot=? AND j3.status!=? AND j3.hidden=0",
             (j.work_id, j.id, j.spec.target, PILOT_PENDING, CANCELLED)) is not None
 
     def _set(self, job_id: int, frm: tuple[str, ...], **fields) -> bool:
         fields["updated_at"] = time.time()
+        if fields.get("status") in (QUEUED, RUNNING):
+            fields["hidden"] = 0  # 다시 도는 작업은 목록에 보여야 한다
         cols = ", ".join(f"{k}=?" for k in fields)
         return self._update(f"UPDATE job SET {cols} WHERE id=? AND status IN ({_qs(frm)})",
                             (*fields.values(), job_id, *frm))
@@ -885,12 +893,20 @@ class Library:
             ok = db.execute("UPDATE job SET pilot=?, updated_at=? WHERE id=? AND pilot=? AND status!=?",
                             (PILOT_APPROVED, time.time(), job_id, PILOT_PENDING, CANCELLED)).rowcount > 0
             if ok:
-                db.execute("UPDATE job SET status=?, pause_reason='', updated_at=? WHERE id=? AND status=? "
+                db.execute("UPDATE job SET status=?, pause_reason='', hidden=0, updated_at=? WHERE id=? AND status=? "
                            "AND pause_reason='pilot'", (QUEUED, time.time(), job_id, PAUSED))
         return ok
 
     def cancel(self, job_id: int) -> bool:
-        running = self.job(job_id).status == RUNNING
+        """작업을 취소한다. 한 번 끝났던 작업(고치러 대기열에 돌아온 것)은 결과를 버리지 않고 고치기만 그만둔다:
+        돌고 있으면 멈추고, 아니면 완료로 돌린다 (사람이 고친 번역과 내보낸 결과가 그대로 남는다)."""
+        j = self.job(job_id)
+        running = j.status == RUNNING
+        if j.finished:
+            if running:
+                return self.pause(job_id)
+            return self._set(job_id, (QUEUED, WAITING, PAUSED, FAILED), status=DONE, resume_at=None, pause_reason="",
+                             error="")
         ok = self._set(job_id, (*UNFINISHED,), status=CANCELLED, resume_at=None)
         if ok and not running:  # 돌고 있으면 실행기가 멈추면서 치운다
             self.clear_staging(job_id)
@@ -964,7 +980,7 @@ class Library:
         return self._set(job_id, (RUNNING,), status=FAILED, error=error[:2000])
 
     def finish(self, job_id: int) -> bool:
-        ok = self._set(job_id, (RUNNING,), status=DONE)
+        ok = self._set(job_id, (RUNNING,), status=DONE, finished=1)
         if ok:
             self.release_staging(job_id)
         return ok
@@ -1111,7 +1127,8 @@ class Library:
             for j in jobs:
                 db.execute("UPDATE job SET bible_version=?, updated_at=? WHERE id=?", (v, now, j["id"]))
                 if j["id"] in revise and (j["status"] == DONE or (j["status"] == PAUSED and j["pause_reason"] == "pilot")):
-                    db.execute("UPDATE job SET status=?, pause_reason='', updated_at=? WHERE id=?", (QUEUED, now, j["id"]))
+                    db.execute("UPDATE job SET status=?, pause_reason='', hidden=0, updated_at=? WHERE id=?",
+                               (QUEUED, now, j["id"]))
                 if rids := unaffected.get(j["id"]):
                     db.executemany("UPDATE translation SET bible_version=? WHERE job_id=? AND region_id=?",
                                    [(v, j["id"], rid) for rid in rids])
@@ -1527,7 +1544,8 @@ def _canvas(r: sqlite3.Row) -> CanvasRec:
 def _job(r: sqlite3.Row) -> Job:
     return Job(r["id"], r["bundle_id"], r["work_id"], JobSpec.from_json(r["spec"]), r["status"], r["pause_reason"],
                r["resume_at"], r["error"], r["bible_version"], Path(r["output_path"]), r["exported_at"] is not None,
-               r["created_at"], r["pilot"], Path(r["prev_output"]) if r["prev_output"] else None, bool(r["hidden"]))
+               r["created_at"], r["pilot"], Path(r["prev_output"]) if r["prev_output"] else None, bool(r["hidden"]),
+               bool(r["finished"]))
 
 
 if os.name == "nt":

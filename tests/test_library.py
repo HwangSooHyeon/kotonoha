@@ -425,3 +425,60 @@ def test_work_names_stay_with_a_kept_bible_and_go_with_the_work(lib, tmp_path):
     assert lib.delete_work(a.work_id) is True  # 설정집을 남기면 이름도 남는다 (다시 가져오면 이어진다)
     assert lib.work_names(a.work_id) == {"ko": {"title": "에이"}}
     assert lib.delete_work(a.work_id, keep_bible=False) is False and lib.work_names(a.work_id) == {}
+
+
+def test_cancelling_a_finished_job_that_came_back_to_fix_keeps_its_results(lib, tmp_path):
+    """설정집을 고치면 끝난 권이 다시 대기열에 든다. 그때 X(취소)를 눌러도 결과·고친 번역을 버리지 않는다."""
+    j = job_for(lib, tmp_path, "v")
+    assert lib.claim(j.id) and lib.finish(j.id)
+    assert lib.job(j.id).finished
+    lib.reopen(j.id)
+    assert lib.cancel(j.id) and lib.job(j.id).status == DONE
+    lib.reopen(j.id)
+    lib.claim(j.id)
+    assert lib.cancel(j.id) and lib.job(j.id).status == PAUSED  # 고치는 중이면 멈춘다 (실행기가 치우지 않게)
+    fresh = job_for(lib, tmp_path, "w")
+    assert lib.cancel(fresh.id) and lib.job(fresh.id).status == CANCELLED  # 끝난 적 없는 작업은 그대로 취소
+
+
+def test_a_job_that_runs_again_shows_in_the_list_again(lib, tmp_path):
+    j = job_for(lib, tmp_path, "v")
+    lib.claim(j.id)
+    lib.fail(j.id, "x")
+    assert lib.hide_job(j.id) and lib.job(j.id).hidden
+    lib.resume(j.id)
+    assert not lib.job(j.id).hidden
+
+
+def test_a_hidden_failed_pilot_does_not_hold_later_volumes(lib, tmp_path):
+    """시험 번역 중에 실패한 1권을 목록에서 지우면, 2권이 까닭 없이(보이지 않는 작업 때문에) 멈춰 있지 않는다."""
+    v1 = job_for(lib, tmp_path, "v1", work="W", volume=1)
+    v2 = job_for(lib, tmp_path, "v2", work="W", volume=2)
+    lib.claim(v1.id)
+    lib._update("UPDATE job SET pilot='pending' WHERE id=?", (v1.id,))
+    lib.fail(v1.id, "원본이 없습니다")
+    assert lib.next_job(0) is None and lib.held_for_pilot(v2.id)  # 보이는 동안은 1권을 기다린다
+    lib.hide_job(v1.id)
+    assert lib.next_job(0) == ("run", lib.job(v2.id)) and not lib.held_for_pilot(v2.id)
+
+
+def test_old_libraries_mark_done_jobs_as_finished(tmp_path):
+    """스키마 8(1.0.0rc2) 서재를 열면, 이미 끝난 작업은 '한 번 끝남'으로 표시된다."""
+    lib = Library(tmp_path / "lib")
+    j = job_for(lib, tmp_path, "v")
+    lib.claim(j.id)
+    lib.finish(j.id)
+    db = lib._db
+    db.execute("UPDATE job SET finished=0")
+    db.execute("PRAGMA user_version=8")
+    db.commit()
+    lib.close()
+    import sqlite3
+
+    raw = sqlite3.connect(tmp_path / "lib" / "library.sqlite3")
+    raw.execute("ALTER TABLE job DROP COLUMN finished")
+    raw.commit()
+    raw.close()
+    lib = Library(tmp_path / "lib")
+    assert lib.job(j.id).finished and SCHEMA_VERSION == 9
+    lib.close()

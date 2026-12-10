@@ -2,7 +2,7 @@
 // 설정은 작품마다 기억하고, 끝난 작업이면 바로 다시 내보낸다. 포맷이나 품질을 바꾸면 바뀐 페이지를 다시 그린다(AI 호출 없음).
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, useSyncExternalStore } from "react";
-import { api, LANG_LABEL, useJobs, useStatus, type ExportOptions, type Job, type Lang } from "./api";
+import { api, LANG_LABEL, useJobs, useStatus, type ExportOptions, type Job, type Lang, errText } from "./api";
 import { Button, Segmented, Sheet } from "./components";
 import { msgs, useT } from "./i18n";
 
@@ -258,7 +258,7 @@ export function ExportSheet({ job, onClose }: { job: Job; onClose: () => void })
             {redraw && m.redrawNote}
           </div>
         </div>
-        {save.error && <div className="err small export-err">{String((save.error as Error).message).replace(/^\d+ /, "")}</div>}
+        {save.error && <div className="err small export-err">{errText(save.error)}</div>}
       </div>
       <footer className="sheet-foot end">
         <Button onClick={onClose}>{m.cancel}</Button>

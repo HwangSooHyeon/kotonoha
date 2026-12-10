@@ -45,8 +45,10 @@ You're responsible for what you translate and how you use it.
 
 ### What gets sent
 
-- When you translate, downscaled page images and the recognized text are sent to the company behind the model you picked
-  (Anthropic for Claude, OpenAI for GPT).
+- When you translate, the following goes to the company behind the model you picked (Anthropic for Claude, OpenAI for GPT):
+  - downscaled page images
+  - the recognized text
+  - the work's title and author, as read from the file names (it helps keep names and tone right)
 - The app collects nothing else. Error logs stay on your computer.
 - Whether that data can be used to train models depends on your account settings.
   - Claude: [Claude privacy settings](https://claude.ai/settings/data-privacy-controls)

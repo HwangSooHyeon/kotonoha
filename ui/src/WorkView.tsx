@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { api, imageUrl, jobAction, LANG_LABEL, useBible, useWork, type BundleItem, type Job, type JobActionName, type Lang } from "./api";
-import { Button, Icon, Progress, StatusChip } from "./components";
+import { api, errText, imageUrl, jobAction, LANG_LABEL, useBible, useWork, type BundleItem, type Job, type JobActionName, type Lang } from "./api";
+import { Button, Icon, notify, Progress, StatusChip } from "./components";
 import { openExport } from "./ExportSheet";
 import { isActive, jobLine, needsPilotReview, volumeLabel } from "./format";
 import { msgs, useT } from "./i18n";
@@ -18,6 +18,7 @@ const M = msgs({
     resume: "이어서 하기",
     retryNow: "지금 다시 해 보기",
     cancel: "취소",
+    stopRevising: "고치기 그만두기 (지금까지의 결과는 그대로 둬요)",
     slices: (n: number) => `웹툰 조각 ${n}개`,
     pages: (n: number) => `${n}쪽`,
     source: (lang: string) => `${lang} 원문`,
@@ -43,6 +44,7 @@ const M = msgs({
     resume: "Resume",
     retryNow: "Try again now",
     cancel: "Cancel",
+    stopRevising: "Stop revising (keeps the results so far)",
     slices: (n: number) => (n === 1 ? "1 webtoon slice" : `${n} webtoon slices`),
     pages: (n: number) => (n === 1 ? "1 page" : `${n} pages`),
     source: (lang: string) => `${lang} source`,
@@ -68,6 +70,7 @@ const M = msgs({
     resume: "再開",
     retryNow: "今すぐ再試行",
     cancel: "キャンセル",
+    stopRevising: "修正をやめる (これまでの結果はそのまま残ります)",
     slices: (n: number) => `ウェブトゥーンの分割画像 ${n}枚`,
     pages: (n: number) => `${n}ページ`,
     source: (lang: string) => `${lang}原文`,
@@ -89,6 +92,7 @@ export function useJobAction() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, action }: { id: number; action: JobActionName }) => jobAction(id, action),
+    onError: (e) => notify(errText(e), "err"), // 거절된 까닭을 보인다 (그새 상태가 바뀌었을 때 등)
     onSettled: () => qc.invalidateQueries(),
   });
 }
@@ -123,7 +127,7 @@ export function JobActions({ job, onView, size = "sm" }: { job: Job; onView?: ()
       )}
       {job.status === "waiting" && <Button size={size} icon="retry" onClick={() => run("resume")} title={m.retryNow} />}
       {job.status !== "done" && job.status !== "cancelled" && (
-        <Button size={size} kind="plain" icon="close" onClick={() => run("cancel")} title={m.cancel} />
+        <Button size={size} kind="plain" icon="close" onClick={() => run("cancel")} title={job.finished ? m.stopRevising : m.cancel} />
       )}
     </div>
   );
@@ -134,7 +138,8 @@ function BundleRow({ b, onView }: { b: BundleItem; onView: (job: Job) => void })
   const qc = useQueryClient();
   const target: Lang = b.source_lang === "ko" ? "ja" : "ko"; // 처음 번역할 때 기본 번역 언어
   const translate = useMutation({
-    mutationFn: () => api<Job>(`/bundles/${b.id}/translate`, { json: { preset: "balanced", target } }),
+    mutationFn: () => api<Job>(`/bundles/${b.id}/translate`, { json: { target } }), // 조합은 설정의 기본을 따른다
+    onError: (e) => notify(errText(e), "err"),
     onSettled: () => qc.invalidateQueries(),
   });
   const jobs = (b.jobs ?? (b.job ? [b.job] : [])).filter((j) => j.status !== "cancelled");

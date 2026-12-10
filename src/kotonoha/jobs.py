@@ -29,7 +29,7 @@ from pathlib import Path
 from .ai.provider import AuthRequired, LimitReached, Provider, Transient
 from .cleaning import BubbleMask, Inpaint, lazy_lama, lazy_sam
 from .export import output_path
-from .i18n import tr
+from .i18n import describe_error, tr
 from .library import CANCELLED, DONE, FAILED, PAUSED, RUNNING, WAITING, Job, JobSpec, Library
 from .pipeline import JobPipeline, SourceChanged
 from .power import KeepAwake
@@ -288,7 +288,7 @@ class Runner:
         except SourceChanged as e:
             self.lib.fail(job_id, str(e))
         except Exception as e:  # noqa: BLE001 — 버그도 작업 하나만 실패로 두고 실행기는 계속 돈다
-            self.lib.fail(job_id, f"{type(e).__name__}: {e}")
+            self.lib.fail(job_id, describe_error(e))
             note(traceback.format_exc())
         finally:
             j = self.lib.job(job_id)
