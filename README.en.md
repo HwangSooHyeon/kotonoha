@@ -152,7 +152,7 @@ The command line uses the same library.
   - Draw around a bubble the app missed to add it, and paint over leftover text with the mask brush to erase it.
   - Only the regions you edited are retranslated, and only that page is redrawn.
 - **Export**: choose from the Export button on a job.
-  - Bundle: same as original, folder, zip, CBZ, PDF
+  - Export as: same as original, folder, zip, CBZ, PDF
   - Image format: same as original, PNG, JPEG, WebP
   - Quality, scope (changed pages only or all) and location
   - Your choices are remembered per work, and finished jobs export again right away. For CBZ, the language in ComicInfo.xml is

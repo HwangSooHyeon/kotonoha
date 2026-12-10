@@ -1,4 +1,4 @@
-// 내보내기 선택지 (M8, product-decisions "출력"): 묶음 형태, 이미지 포맷, 품질, 처리 범위, 위치.
+// 내보내기 선택지 (M8, product-decisions "출력"): 내보낼 파일 형식(묶음 형태), 이미지 포맷, 품질, 처리 범위, 위치.
 // 설정은 작품마다 기억하고, 끝난 작업이면 바로 다시 내보낸다. 포맷이나 품질을 바꾸면 바뀐 페이지를 다시 그린다(AI 호출 없음).
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, useSyncExternalStore } from "react";
@@ -12,7 +12,7 @@ const M = msgs({
     title: "내보내기",
     intro: (name: string, lang: string) => `${name} → ${lang}. 설정은 이 작품의 다음 묶음에도 그대로 써요.`,
     close: "닫기",
-    form: "묶음 형태",
+    form: "내보낼 파일 형식",
     folder: "폴더",
     sameAs: (kind: string) => `원본과 같게 (${kind})`,
     image: "이미지 포맷",
@@ -44,7 +44,7 @@ const M = msgs({
     title: "Export",
     intro: (name: string, lang: string) => `${name} → ${lang}. These settings are also used for this work's next volumes.`,
     close: "Close",
-    form: "Package",
+    form: "Export as",
     folder: "Folder",
     sameAs: (kind: string) => `Same as original (${kind})`,
     image: "Image format",
@@ -76,7 +76,7 @@ const M = msgs({
     title: "書き出し",
     intro: (name: string, lang: string) => `${name} → ${lang}。設定はこの作品の次の巻にもそのまま使います。`,
     close: "閉じる",
-    form: "形式",
+    form: "書き出す形式",
     folder: "フォルダー",
     sameAs: (kind: string) => `元と同じ (${kind})`,
     image: "画像形式",
@@ -209,7 +209,12 @@ export function ExportSheet({ job, onClose }: { job: Job; onClose: () => void })
             ]}
             onChange={(image) => set({ image })}
           />
-          {o.form === "pdf" && <div className="small muted">{m.pdfNote}</div>}
+          {/* PDF 안내는 늘 그려 두고 펼치고 접는다: 갑자기 생기며 창이 툭 늘어나지 않게 (12-11 기기 확인) */}
+          <div className={`expand${o.form === "pdf" ? " open" : ""}`} aria-hidden={o.form !== "pdf"}>
+            <div>
+              <div className="small muted">{m.pdfNote}</div>
+            </div>
+          </div>
         </div>
 
         <span className="export-label">{m.quality}</span>

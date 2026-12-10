@@ -145,7 +145,7 @@ def test_export_sheet_width_follows_its_choices_not_a_fixed_width():
     sheet = block(".sheet-fit")
     assert "width: fit-content" in sheet and "min-width: min(560px, 94vw)" in sheet and "max-width: 94vw" in sheet
     # 짝으로만 듣는다: width 0만 두면 글이 한 글자 폭으로 찌그러진다 → 넓이는 칸 폭(min-width 100%)이나 남는 폭(flex 1 1 0)에서
-    notes = block(".sheet-fit .sheet-head .small,\n.sheet-fit .setup-col > .small,\n.sheet-fit .export-err")
+    notes = block(".sheet-fit .sheet-head .small,\n.sheet-fit .setup-col .small,\n.sheet-fit .export-err")
     assert "width: 0;" in notes and "min-width: 100%;" in notes
     inline = block(".sheet-fit .row > .small,\n.sheet-fit .export-out .export-path")
     assert "flex: 1 1 0;" in inline and "width: 0;" in inline and "min-width: 0;" in inline
@@ -172,3 +172,28 @@ def test_visible_button_text_is_inside_its_spoken_name():
         assert len(shorts) == len(longs) == 3, (short, shorts, longs)
         for s, t in zip(shorts, longs, strict=True):
             assert s.lower() in t.lower(), (s, t)
+
+
+def test_pdf_note_unfolds_instead_of_popping_in():
+    # 12-11 기기 확인: PDF를 고르면 안내가 갑자기 생기며 시트가 툭 늘어났다 → 늘 그려 두고 높이를 펼친다
+    sheet = (UI / "ExportSheet.tsx").read_text(encoding="utf-8")
+    assert '<div className={`expand${o.form === "pdf" ? " open" : ""}`} aria-hidden={o.form !== "pdf"}>' in sheet
+    assert '{o.form === "pdf" && <div className="small muted">{m.pdfNote}</div>}' not in sheet
+    ex, op = block(".expand"), block(".expand.open")
+    assert "grid-template-rows: 0fr;" in ex and "grid-template-rows var(--dur)" in ex and "margin-top: -10px;" in ex
+    assert "grid-template-rows: 1fr;" in op and "margin-top: 0;" in op and "opacity: 1;" in op
+    assert "min-height: 0;" in block(".expand > div") and "overflow: hidden;" in block(".expand > div")
+    # 안내가 시트를 넓히지 않는다 (펼친 칸 안에 있어도), 스크롤 막대가 생겨도 폭이 튀지 않는다
+    assert "width: 0;" in block(".sheet-fit .sheet-head .small,\n.sheet-fit .setup-col .small,\n.sheet-fit .export-err")
+    assert re.search(r"@supports \(scrollbar-gutter: stable\) \{\s*\.sheet-fit \.sheet-body \{\s*scrollbar-gutter: stable;"
+                     r"\s*padding-right: 13px;", CSS)
+    # 이름: 묶음 형태 → 내보낼 파일 형식 (12-11 기기 확인)
+    assert all(f'form: "{x}",' in sheet for x in ("내보낼 파일 형식", "Export as", "書き出す形式"))
+
+
+def test_reveal_stays_while_exporting_but_cannot_be_pressed():
+    # 12-11 기기 확인: 다시 내보내는 동안 「위치 열기」가 사라졌다 → 두고 누를 수 없게만, 다 내보내면 다시 누를 수 있다
+    work = (UI / "WorkView.tsx").read_text(encoding="utf-8")
+    assert '{job.status === "done" && (\n        <Button size={size} icon="reveal"' in work
+    assert "disabled={!job.exported || !job.output_exists}" in work
+    assert 'job.status === "done" && job.output_exists && (' not in work

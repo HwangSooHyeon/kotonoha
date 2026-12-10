@@ -1013,7 +1013,7 @@ img {
   min-width: 0;
 }
 .sheet-fit .sheet-head .small,
-.sheet-fit .setup-col > .small,
+.sheet-fit .setup-col .small,
 .sheet-fit .export-err {
   width: 0;
   min-width: 100%;
@@ -1023,6 +1023,34 @@ img {
   flex: 1 1 0;
   width: 0;
   min-width: 0;
+}
+/* 창이 낮아 시트가 스크롤되면 스크롤 막대(11px)만큼 폭이 늘어 툭 튄다 (PDF 안내를 펼칠 때 등) → 막대 자리를 늘 잡아 둔다.
+   빈 자리는 오른쪽 여백(24px)에서 뺀다: 막대가 없을 때도 여백이 같다 */
+@supports (scrollbar-gutter: stable) {
+  .sheet-fit .sheet-body {
+    scrollbar-gutter: stable;
+    padding-right: 13px;
+  }
+}
+/* 펼치기: 높이를 0에서 내용만큼 (grid 0fr → 1fr 은 높이 auto 를 애니메이션할 수 있다). 접혔을 때 위 칸과의 간격도 없앤다 */
+.expand {
+  display: grid;
+  grid-template-rows: 0fr;
+  margin-top: -10px; /* 접혔을 때 .setup-col 의 gap(10px)을 지운다 */
+  opacity: 0;
+  transition:
+    grid-template-rows var(--dur) var(--ease),
+    margin-top var(--dur) var(--ease),
+    opacity var(--dur) var(--ease);
+}
+.expand.open {
+  grid-template-rows: 1fr;
+  margin-top: 0;
+  opacity: 1;
+}
+.expand > div {
+  min-height: 0;
+  overflow: hidden;
 }
 .sheet-wide {
   width: min(860px, 94vw);
