@@ -270,3 +270,36 @@ def test_names_differing_only_in_case_do_not_overwrite_each_other(tmp_path):
     out = export(read_bundle(root), {}, tmp_path / "o.cbz", ExportOptions(form="cbz", image="png", scope="all"))
     names = [n.casefold() for n in zipfile.ZipFile(out).namelist()]
     assert len(names) == len(set(names)) == 2
+
+
+def test_phone_photos_saved_as_mpo_keep_their_orientation(tmp_path):
+    ex = Image.Exif()
+    ex[0x0112] = 6
+    frames = [Image.new("RGB", (80, 40), (90, 90, 90)), Image.new("RGB", (40, 20), (0, 0, 0))]
+    buf = io.BytesIO()
+    frames[0].save(buf, "MPO", save_all=True, append_images=frames[1:], exif=ex.tobytes())
+    from kotonoha.canvas import encode
+
+    with Image.open(io.BytesIO(buf.getvalue())) as orig:
+        assert orig.format == "MPO"
+        out = encode(orig.convert("RGB"), orig)
+    with Image.open(io.BytesIO(out)) as im:
+        assert im.format in ("JPEG", "MPO") and im.getexif().get(0x0112) == 6
+
+
+def test_a_huge_exif_does_not_stop_a_jpeg_export(tmp_path):
+    from kotonoha.canvas import encode
+
+    ex = Image.Exif()
+    ex[0x010E] = "x" * 70_000  # ImageDescription
+    buf = io.BytesIO()
+    Image.new("RGB", (20, 20)).save(buf, "PNG", exif=ex.tobytes())
+    with Image.open(io.BytesIO(buf.getvalue())) as orig:
+        assert encode(orig.convert("RGB"), orig, "jpeg")[:2] == b"\xff\xd8"
+
+
+def test_a_dark_16_bit_page_stays_dark():
+    from kotonoha.canvas import eight_bit
+
+    im = Image.fromarray(np.full((4, 4), 200, np.uint16)).convert("I;16")
+    assert np.asarray(eight_bit(im)).max() <= 1  # 200/65535은 거의 검정

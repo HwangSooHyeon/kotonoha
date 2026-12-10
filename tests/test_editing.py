@@ -3,6 +3,8 @@
 시험 묶음(tests/fakes.py make_edit_bundle): 1쪽 말풍선 둘(감지는 위 A만), 2쪽 글자 없음, 3쪽 말풍선 하나.
 """
 
+import time
+
 import numpy as np
 import pytest
 from PIL import Image
@@ -442,3 +444,24 @@ def test_an_unexpected_job_error_goes_to_the_local_error_log(done, capsys):
         next_step=lambda: SimpleNamespace(stage="x", index=1, total=1, label="", run=boom))
     w.runner._run_job(job.id)
     assert lib.job(job.id).status == FAILED and "Traceback" in capsys.readouterr().err  # 오류 기록(stderr → kotonoha.log)
+
+
+def test_stopping_a_revision_over_the_limit_does_not_bounce_back_into_the_queue(done):
+    """한도에 걸려 고치러 대기열에 든 작업을 '그만두기': 편집 일꾼이 남은 일에서 또 한도에 걸려도 대기열로 돌리지 않는다."""
+    from kotonoha.ai.provider import LimitReached
+
+    lib, job, _ = done
+    w, _, _ = editor(lib, LimitReached("limit", None))
+    c1 = page(lib, job, 0)
+    E.add_region(lib, job.id, c1.id, DRAWN_B)  # 아직 읽지 않은 영역: 편집 일꾼의 남은 일
+    lib.reopen(job.id)
+    assert lib.cancel(job.id) and lib.job(job.id).status == DONE
+    w.delay = 0
+    w.start()
+    w.poke(job.id, requeue=False)
+    deadline = time.monotonic() + 5
+    while job.id in w._todo and time.monotonic() < deadline:
+        time.sleep(0.02)
+    time.sleep(0.2)
+    w.stop()
+    assert lib.job(job.id).status == DONE

@@ -257,3 +257,41 @@ def test_keeps_the_computer_awake_only_while_working(env):
     r = runner(lib, FakeProvider(BIBLE, lambda: seen.append(r.awake.held) or PAGE1, PAGE3), dets)
     r.run()
     assert seen == [True] and not r.awake.held
+
+
+def test_a_step_that_keeps_failing_stops_instead_of_retrying_all_night(env, monkeypatch):
+    """일시적 오류가 같은 단계에서 계속되면 몇 번 기다려 본 뒤 멈추고 사람에게 맡긴다 (부를 때마다 돈이 든다)."""
+    from kotonoha.ai.provider import Transient
+    from kotonoha.jobs import TRANSIENT_ROUNDS
+
+    root, dets, lib = env
+    job, _ = enqueue(lib, root, JobSpec())
+
+    class Flaky:
+        calls = 0
+
+        def complete(self, *a, **k):
+            Flaky.calls += 1
+            assert Flaky.calls < 200, "끝없이 되풀이"
+            raise Transient("timeout")
+
+    monkeypatch.setattr("kotonoha.ai.RETRY_SLEEPS", (0.0, 0.0))
+    r = runner(lib, Flaky(), dets)
+    r.run()
+    j = lib.job(job.id)
+    assert (j.status, j.pause_reason) == (PAUSED, "transient")
+    assert Flaky.calls <= TRANSIENT_ROUNDS * 3
+
+
+def test_temporary_errors_spread_over_a_volume_do_not_add_up_to_a_stop(env, monkeypatch):
+    """단계마다 한 번씩 일시적 오류가 나도, 그 사이에 단계가 끝나면 다시 센다: 멈추는 것은 같은 단계가 계속 실패할 때만."""
+    from kotonoha.ai.provider import Transient
+
+    root, dets, lib = env
+    job, _ = enqueue(lib, root, JobSpec())
+    monkeypatch.setattr("kotonoha.ai.RETRY_SLEEPS", ())  # 한 번 실패하면 바로 기다리기로
+    monkeypatch.setattr("kotonoha.jobs.TRANSIENT_ROUNDS", 2)
+    t = Transient("blip")
+    r = runner(lib, FakeProvider(t, BIBLE, t, PAGE1, t, PAGE3), dets)
+    r.run()
+    assert lib.job(job.id).status == DONE

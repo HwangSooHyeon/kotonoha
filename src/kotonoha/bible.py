@@ -66,7 +66,7 @@ def _strs(v) -> list[str]:
     return [x.strip() for x in v if isinstance(x, str) and x.strip()] if isinstance(v, list) else []
 
 
-LIST_MAX = 2000  # 한 칸에 이보다 많은 인물·용어는 없다: 손으로 고치거나 깨진 파일이 끝없이 길어도 버틴다
+LIST_MAX = 20_000  # 긴 시리즈의 호칭(이야기마다)도 넉넉히 넘지 않는다: 손으로 고치거나 깨진 파일이 끝없이 길어도 버틴다
 
 
 def _list(v) -> list:
@@ -74,25 +74,28 @@ def _list(v) -> list:
     return v[:LIST_MAX] if isinstance(v, list) else []
 
 
-def _slug(name: str, taken: set[str]) -> str:
+def _slug(name: str, taken: set[str], last: dict[str, int] | None = None) -> str:
+    """겹치지 않는 id. last: 이름마다 마지막으로 붙인 번호 (같은 이름이 아주 많아도 처음부터 세지 않게)."""
     base = re.sub(r"[^0-9a-z]+", "_", name.lower()).strip("_") or "c"
-    out, n = base, 1
+    out, n = base, (last or {}).get(base, 1)
     while out in taken:
         n += 1
         out = f"{base}{n}"
+    if last is not None:
+        last[base] = n
     return out
 
 
 def normalize(raw: dict | None) -> dict:
     """AI 응답이나 화면에서 온 설정집을 정해진 모양으로. 모르는 칸은 버리고, 빠진 칸은 빈 값으로."""
     raw = raw if isinstance(raw, dict) else {}
-    chars, ids = [], set()
+    chars, ids, last = [], set(), {}
     for c in _list(raw.get("characters")):
         if not isinstance(c, dict):
             continue
         cid = _s(c.get("id"))
         if not cid or cid in ids:
-            cid = _slug(cid or _s(c.get("name_source")) or _s(c.get("name_target")), ids)
+            cid = _slug(cid or _s(c.get("name_source")) or _s(c.get("name_target")), ids, last)
         ids.add(cid)
         chars.append({
             "id": cid,

@@ -50,7 +50,7 @@ You're responsible for what you translate and how you use it.
   - the recognized text
   - the work's title and author, read from the file names or ComicInfo.xml (you can edit them when importing)
   - the series bible (characters, forms of address, terms, translation notes, including your edits)
-  - translations of the surrounding lines (including your edits), to keep tone and flow consistent
+  - the translations so far (including your edits), to keep tone and flow consistent and to revise lines
 - The app collects nothing else. Error logs stay on your computer.
 - Whether that data can be used to train models depends on your account settings.
   - Claude: [Claude privacy settings](https://claude.ai/settings/data-privacy-controls)

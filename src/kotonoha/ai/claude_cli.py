@@ -98,6 +98,9 @@ class ClaudeCodeCLI:
         return parse_stream(p.stdout, p.stderr, p.returncode, model, time.monotonic() - t)
 
 
+GAVE_UP = ("error_max_structured_output_retries", "error_max_turns", "error_max_budget_usd")
+
+
 def parse_stream(stdout: str, stderr: str, returncode: int, model: str, wall_s: float) -> Completion:
     """stream-json 출력에서 결과를 꺼내고, 실패면 종류별 오류로 바꾼다."""
     result: dict | None = None
@@ -116,7 +119,8 @@ def parse_stream(stdout: str, stderr: str, returncode: int, model: str, wall_s: 
         elif kind == "assistant" and (ev.get("message") or {}).get("stop_reason") == "refusal":
             refused = True
 
-    if limit and limit.get("status") == "rejected":
+    usable = result is not None and not result.get("is_error") and isinstance(result.get("structured_output"), dict)
+    if limit and limit.get("status") == "rejected" and not usable:  # 답을 받았으면 (값을 치렀다) 버리지 않는다
         raise LimitReached("usage limit reached", limit.get("resetsAt"))
     if refused or (result or {}).get("stop_reason") == "refusal":
         raise Refused((result or {}).get("result") or "refused")
@@ -131,6 +135,8 @@ def parse_stream(stdout: str, stderr: str, returncode: int, model: str, wall_s: 
             raise AuthRequired(text.strip()[:300])
         if result is None:
             raise Transient(f"no result from claude (exit {returncode}): {stderr[-500:]}")
+        if result.get("subtype") in GAVE_UP:  # 모델이 형식을 계속 못 맞췄다: 같은 입력이면 또 그런다 (다시 보내면 돈만 든다)
+            raise BadOutput(f"claude gave up ({result['subtype']}): {text.strip()[:300]}")
         if status in TRANSIENT_STATUS or status is None:
             raise Transient(f"claude error {status}: {text.strip()[:300]}")
         raise BadOutput(f"claude error {status}: {text.strip()[:300]}")

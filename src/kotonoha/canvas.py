@@ -120,7 +120,7 @@ def eight_bit(im: Image.Image) -> Image.Image:
     if im.mode not in WIDE:
         return im
     a = np.asarray(im).astype(np.float64)
-    if a.size and a.max() > 255:
+    if im.mode.startswith("I;16") or (a.size and a.max() > 255):  # 16비트는 늘 0~65535. I·F는 값 범위로 짐작한다
         a = a / 257
     return Image.fromarray(np.clip(a, 0, 255).round().astype(np.uint8), "L")
 
@@ -147,7 +147,7 @@ def encode(img: Image.Image, orig: Image.Image, image: str = "same", quality: in
     """image: same(원본과 같은 형식) | png | jpeg | webp. quality 0은 원본에 맞춤: JPEG 원본을 JPEG로 쓰면
     원본의 양자화 표와 크로마 서브샘플링을 그대로 써서 원본과 같은 품질로 저장한다."""
     buf = io.BytesIO()
-    fmt = FORMAT.get(image) or orig.format or "PNG"
+    fmt = FORMAT.get(image) or {"MPO": "JPEG"}.get(orig.format or "", orig.format) or "PNG"  # MPO: 폰 사진 JPEG
     icc = orig.info.get("icc_profile")
     exif = orig.info.get("exif") or b""  # 사진으로 찍은 페이지의 회전 정보(Orientation)를 남긴다: 안 그러면 고친 페이지만 눕는다
     if fmt != "PNG" or img.mode in WIDE:
@@ -159,7 +159,9 @@ def encode(img: Image.Image, orig: Image.Image, image: str = "same", quality: in
             rgba = img.convert("RGBA")
             img = Image.new("RGB", img.size, (255, 255, 255))
             img.paste(rgba, mask=rgba.getchannel("A"))
-        if quality == 0 and orig.format == "JPEG":
+        if len(exif) > 65533:  # JPEG의 EXIF 칸에 들어가지 않는다 (PNG·WebP 원본에서 올 수 있다)
+            exif = b""
+        if quality == 0 and orig.format in ("JPEG", "MPO"):
             img.save(buf, "JPEG", qtables=orig.quantization, subsampling=JpegImagePlugin.get_sampling(orig),
                      icc_profile=icc, exif=exif)
         else:
