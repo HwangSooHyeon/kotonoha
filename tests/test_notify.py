@@ -312,7 +312,7 @@ def test_every_pause_reason_has_a_label_in_every_screen_language():
     import re
     from pathlib import Path
 
-    src = (Path(__file__).parents[1] / "ui" / "src" / "format.ts").read_text()
+    src = (Path(__file__).parents[1] / "ui" / "src" / "format.ts").read_text(encoding="utf-8")
     block = src[src.index("export const PAUSE_REASON"):]
     block = block[: block.index("});")]
     keys = {lang: set(re.findall(r"^\s*(\w+):\s*\"", part, re.MULTILINE))

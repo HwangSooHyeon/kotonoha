@@ -42,7 +42,7 @@ def test_the_editor_cleans_text_like_the_server_does():
     fn = fn[: fn.index("\n}\n") + 2].replace("export function", "function").replace("(text: string): string", "(text)")
     samples = ["abc\n", " abc ", "안녕  하세요", "a\n\nb", "a\r\nb", "\u3000가\u3000나 ", "\t줄\n  \n끝  "]
     out = subprocess.run([node, "-e", fn + f"\nprocess.stdout.write(JSON.stringify({json.dumps(samples)}.map(cleanText)))"],
-                         capture_output=True, text=True, timeout=30, check=True).stdout
+                         capture_output=True, encoding="utf-8", timeout=30, check=True).stdout
     assert json.loads(out) == [_clean_text(x) for x in samples]
 
 
