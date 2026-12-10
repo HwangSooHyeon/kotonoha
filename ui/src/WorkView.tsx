@@ -14,6 +14,8 @@ const M = msgs({
     approveTitle: "시험 번역을 승인하고 나머지를 번역해요",
     continue: "계속 번역",
     reveal: "번역본 위치 열기",
+    revealShort: "위치 열기",
+    exportShort: "내보내기",
     exportTitle: "내보내기 설정 (형태·포맷·위치)",
     pause: "일시정지",
     resume: "이어서 하기",
@@ -40,6 +42,8 @@ const M = msgs({
     approveTitle: "Approve the pilot and translate the rest",
     continue: "Continue translating",
     reveal: "Show translation in folder",
+    revealShort: "Show in folder",
+    exportShort: "Export",
     exportTitle: "Export settings (form, format, folder)",
     pause: "Pause",
     resume: "Resume",
@@ -66,6 +70,8 @@ const M = msgs({
     approveTitle: "試し翻訳を承認して残りを翻訳します",
     continue: "翻訳を続ける",
     reveal: "翻訳版の場所を開く",
+    revealShort: "場所を開く",
+    exportShort: "書き出し",
     exportTitle: "書き出し設定(形態・フォーマット・場所)",
     pause: "一時停止",
     resume: "再開",
@@ -98,7 +104,8 @@ export function useJobAction() {
   });
 }
 
-export function JobActions({ job, onView, size = "sm" }: { job: Job; onView?: () => void; size?: "sm" | "md" }) {
+// labeled: 작품 화면처럼 자리가 넉넉하면 위치 열기·내보내기에 이름도 단다. 멈춤·재개·취소는 늘 아이콘만 (작업 목록은 좁아 아이콘만)
+export function JobActions({ job, onView, size = "sm", labeled = false }: { job: Job; onView?: () => void; size?: "sm" | "md"; labeled?: boolean }) {
   const m = useT(M);
   const act = useJobAction();
   const run = (action: JobActionName) => act.mutate({ id: job.id, action });
@@ -117,10 +124,14 @@ export function JobActions({ job, onView, size = "sm" }: { job: Job; onView?: ()
         </Button>
       )}
       {job.status === "done" && job.output_exists && (
-        <Button size={size} icon="reveal" onClick={() => run("reveal")} title={m.reveal} />
+        <Button size={size} icon="reveal" onClick={() => run("reveal")} title={m.reveal}>
+          {labeled && m.revealShort}
+        </Button>
       )}
       {job.status !== "cancelled" && (
-        <Button size={size} icon="export" onClick={() => openExport(job.id)} title={m.exportTitle} />
+        <Button size={size} icon="export" onClick={() => openExport(job.id)} title={m.exportTitle}>
+          {labeled && m.exportShort}
+        </Button>
       )}
       {isActive(job.status) && <Button size={size} icon="pause" onClick={() => run("pause")} title={m.pause} />}
       {((job.status === "paused" && !pilot) || job.status === "failed") && (
@@ -172,7 +183,7 @@ function BundleRow({ b, onView }: { b: BundleItem; onView: (job: Job) => void })
                   </div>
                   {job.status !== "done" && !needsPilotReview(job) && <Progress value={job.fraction} status={job.status} />}
                 </div>
-                <JobActions job={job} onView={() => onView(job)} />
+                <JobActions job={job} onView={() => onView(job)} labeled />
               </div>
             ))}
           </div>

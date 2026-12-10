@@ -2627,6 +2627,12 @@ textarea.field.insp-text {
   overflow-wrap: anywhere; /* 구분자 뒤에서 꺾는다 (pathBreaks). 이름이 칸보다 길 때만 그 안에서 */
   padding: 6px 9px;
 }
+.export-out {
+  align-items: flex-start; /* 경로가 두 줄이면 단추는 첫 줄 옆에 */
+}
+.export-out .export-path {
+  min-width: 0;
+}
 .export-err {
   grid-column: 1 / -1;
 }

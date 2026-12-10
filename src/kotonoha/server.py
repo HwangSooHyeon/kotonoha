@@ -90,6 +90,16 @@ def reveal_in_file_manager(path: Path) -> None:
         subprocess.run(["xdg-open", str(path.parent)], check=False)
 
 
+def open_folder(path: Path) -> None:
+    """폴더 안을 연다. macOS는 Finder로 연다: 그냥 open이면 이름이 .app인 폴더는 앱을 실행한다."""
+    if sys.platform == "darwin":
+        subprocess.run(["open", "-a", "Finder", str(path)], check=False)
+    elif sys.platform == "win32":
+        subprocess.run(["explorer", str(path)], check=False)
+    else:
+        subprocess.run(["xdg-open", str(path)], check=False)
+
+
 @dataclass
 class AppState:
     """서버가 쓰는 엔진 부품. 작업 실행기는 앱(desktop)이 띄워서 넘긴다. 테스트는 None으로."""
@@ -99,6 +109,7 @@ class AppState:
     runner: object | None = None  # BackgroundRunner
     pick: Callable[[str], list[str] | None] | None = None  # "files" | "folder" → 고른 경로들 (앱 창이 있을 때)
     reveal: Callable[[Path], None] = reveal_in_file_manager
+    open_folder: Callable[[Path], None] = open_folder
     planned: set[str] = field(default_factory=set)  # 표지 미리보기를 허락한 경로 (가져오기 계획에 나온 것만)
     drops_seen: int = 0  # 창에서 받은 drop 이벤트 수 (자체 시험의 진단용)
     editor: object | None = None  # EditWorker: 결과를 고치면 그 작업의 남은 일을 바로
@@ -881,6 +892,19 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
     @app.get("/api/jobs/{job_id}", dependencies=auth)
     def job(job_id: int) -> dict:
         return job_json(_job(job_id))
+
+    @app.post("/api/jobs/{job_id}/open-folder", dependencies=auth)
+    def open_export_folder(job_id: int, folder: Annotated[str, Body(embed=True)] = "") -> dict:
+        """내보내기 설정의 저장 폴더를 연다 (원본 옆이면 빈 값). 지난 출력이 그 폴더에 있으면 그것을 골라 보인다."""
+        j = _job(job_id)
+        d = Path(folder).expanduser() if folder.strip() else j.output.parent
+        if not d.is_absolute() or not d.is_dir():
+            raise HTTPException(404, "folder not found")
+        if j.output.exists() and j.output.parent.resolve() == d.resolve():
+            st.reveal(j.output)
+        else:
+            st.open_folder(d)
+        return {"ok": True}
 
     @app.post("/api/jobs/{job_id}/{action}", dependencies=auth)
     def control(job_id: int, action: str) -> dict:

@@ -104,6 +104,22 @@ def test_import_then_translate_then_browse_results(api, tmp_path):
     assert client.post(f"/api/jobs/{job_id}/reveal", headers=H).status_code == 200
     assert revealed == [lib.job(job_id).output]
 
+    # 내보내기 설정의 「폴더 열기」: 지난 출력이 그 폴더에 있으면 골라 보이고, 다른 폴더면 그 폴더를 연다 (12-11 기기 확인)
+    opened = []
+    st.open_folder = opened.append
+    out = lib.job(job_id).output
+    assert client.post(f"/api/jobs/{job_id}/open-folder", headers=H, json={"folder": ""}).status_code == 200
+    assert revealed[-1] == out and opened == []
+    other = tmp_path / "다른 폴더"
+    other.mkdir()
+    assert client.post(f"/api/jobs/{job_id}/open-folder", headers=H, json={"folder": str(other)}).status_code == 200
+    assert opened == [other]
+    (tmp_path / "파일.txt").write_text("x")
+    for bad in (str(tmp_path / "없음"), "relative/dir", str(tmp_path / "파일.txt")):  # 없는 폴더, 상대 경로, 폴더가 아닌 것
+        assert client.post(f"/api/jobs/{job_id}/open-folder", headers=H, json={"folder": bad}).status_code == 404
+    assert opened == [other] and len(revealed) == 2
+    assert client.post(f"/api/jobs/{job_id}/open-folder", json={"folder": ""}).status_code in (401, 403)  # 토큰 없이는 안 된다
+
 
 def test_job_controls_and_auth_resume_all(api, tmp_path):
     client, _, lib = api
@@ -649,3 +665,17 @@ def test_region_and_brush_routes_redraw_the_other_languages_of_the_volume(api, t
     monkeypatch.setattr(E, name, lambda *a, **k: 1)  # 편집 자체는 test_editing이 본다: 여기서는 어떤 작업을 깨우는지만
     r = call()
     assert sorted(poked) == sorted([ko.id, en.id]), r.text
+
+
+def test_open_folder_never_launches_an_app_bundle(monkeypatch):
+    # 이름이 .app인 폴더를 그냥 open하면 앱이 실행된다 → macOS는 Finder로 연다
+    from kotonoha import server
+
+    calls = []
+    monkeypatch.setattr(server.subprocess, "run", lambda cmd, **kw: calls.append(cmd))
+    app = Path("/x/Some.app")
+    for plat, cmd in (("darwin", ["open", "-a", "Finder", str(app)]), ("win32", ["explorer", str(app)]),
+                      ("linux", ["xdg-open", str(app)])):
+        monkeypatch.setattr(server.sys, "platform", plat)
+        server.open_folder(app)
+        assert calls[-1] == cmd

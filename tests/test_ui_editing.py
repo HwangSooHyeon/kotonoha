@@ -166,3 +166,22 @@ def test_round_boxes_keep_the_scrollbar_off_their_corners():
         assert f"margin: {margin}" in rule[: rule.index("}")], sel
     pick = css[css.index(".review-item.pick {"):]
     assert "cursor: pointer" in pick[: pick.index("}")]
+
+
+def test_export_sheet_opens_the_chosen_folder_and_work_actions_have_names():
+    # 12-11 기기 확인: 내보내기 설정에서 지금 고른 저장 폴더를 바로 연다. 폴더 바꾸기 단추는 「변경」
+    sheet = _ui("ExportSheet.tsx")
+    assert 'api(`/jobs/${job.id}/open-folder`, { json: { folder: o.folder } })' in sheet
+    assert "onClick={() => openFolder.mutate()}" in sheet and "{m.openFolder}" in sheet
+    assert "isStatus(e, 404) ? m.folderMissing : errText(e)" in sheet
+    assert 'choose: "변경",' in sheet and 'choose: "Change",' in sheet and 'choose: "変更",' in sheet
+    # 작품 화면: 결과 보기 옆의 위치 열기·내보내기에 이름을 단다. 멈춤·재개·다시 시도·취소는 아이콘만. 작업 목록(좁다)은 아이콘만
+    work = _ui("WorkView.tsx")
+    assert "<JobActions job={job} onView={() => onView(job)} labeled />" in work
+    assert "{labeled && m.revealShort}" in work and "{labeled && m.exportShort}" in work
+    for icon_only in ('icon="pause" onClick={() => run("pause")} title={m.pause} />',
+                      'icon="play" onClick={() => run("resume")} title={m.resume} />',
+                      'icon="close" onClick={() => run("cancel")}'):
+        assert icon_only in work, icon_only
+    activity = _ui("Activity.tsx")
+    assert "<JobActions job={j} onView={() => (setOpen(false), onView(j))} />" in activity

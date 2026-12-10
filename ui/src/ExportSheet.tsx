@@ -2,8 +2,8 @@
 // 설정은 작품마다 기억하고, 끝난 작업이면 바로 다시 내보낸다. 포맷이나 품질을 바꾸면 바뀐 페이지를 다시 그린다(AI 호출 없음).
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, useSyncExternalStore } from "react";
-import { api, LANG_LABEL, useJobs, useStatus, type ExportOptions, type Job, type Lang, errText } from "./api";
-import { Button, Segmented, Sheet } from "./components";
+import { api, LANG_LABEL, useJobs, useStatus, type ExportOptions, type Job, type Lang, errText, isStatus } from "./api";
+import { Button, Segmented, Sheet, notify } from "./components";
 import { msgs, useT } from "./i18n";
 import { pathBreaks } from "./phrase";
 
@@ -28,7 +28,9 @@ const M = msgs({
     where: "위치",
     beside: "원본 옆",
     chosen: "사용자 지정 폴더",
-    choose: "고르기",
+    choose: "변경",
+    openFolder: "폴더 열기",
+    folderMissing: "폴더를 찾을 수 없어요. 경로를 확인해 주세요.",
     result: "결과",
     copyNote: "글자를 바꾸지 않은 페이지는 원본을 그대로 복사해요. ",
     allNote: "모든 페이지를 고른 포맷으로 다시 저장해요. ",
@@ -58,7 +60,9 @@ const M = msgs({
     where: "Location",
     beside: "Next to the original",
     chosen: "Chosen folder",
-    choose: "Choose",
+    choose: "Change",
+    openFolder: "Open folder",
+    folderMissing: "Folder not found. Check the path.",
     result: "Output",
     copyNote: "Pages whose text wasn't changed are copied from the original as they are. ",
     allNote: "Every page is saved again in the chosen format. ",
@@ -88,7 +92,9 @@ const M = msgs({
     where: "保存先",
     beside: "元ファイルの隣",
     chosen: "選んだフォルダー",
-    choose: "選択",
+    choose: "変更",
+    openFolder: "フォルダーを開く",
+    folderMissing: "フォルダーが見つかりません。パスを確認してください。",
     result: "出力",
     copyNote: "文字を変えていないページは元の画像をそのままコピーします。",
     allNote: "すべてのページを選んだ形式で保存し直します。",
@@ -154,6 +160,11 @@ export function ExportSheet({ job, onClose }: { job: Job; onClose: () => void })
       qc.invalidateQueries();
       onClose();
     },
+  });
+  // 지금 고른 저장 폴더를 연다 (원본 옆이면 원본 폴더). 지난 출력이 거기 있으면 Finder가 골라 보인다
+  const openFolder = useMutation({
+    mutationFn: () => api(`/jobs/${job.id}/open-folder`, { json: { folder: o.folder } }),
+    onError: (e) => notify(isStatus(e, 404) ? m.folderMissing : errText(e), "err"),
   });
   const pick = async () => {
     const r = await api<{ paths: string[] }>("/pick", { json: { kind: "folder" } });
@@ -252,7 +263,12 @@ export function ExportSheet({ job, onClose }: { job: Job; onClose: () => void })
 
         <span className="export-label">{m.result}</span>
         <div className="setup-col">
-          <code className="export-path">{pathBreaks(preview(job, o))}</code>
+          <div className="row gap-sm export-out">
+            <code className="export-path grow">{pathBreaks(preview(job, o))}</code>
+            <Button size="sm" icon="reveal" onClick={() => openFolder.mutate()} disabled={openFolder.isPending}>
+              {m.openFolder}
+            </Button>
+          </div>
           <div className="small muted">
             {o.scope === "changed" ? m.copyNote : m.allNote}
             {m.noOverwrite}
