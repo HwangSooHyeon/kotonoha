@@ -1382,8 +1382,9 @@ textarea.field {
 .side-slot {
   min-width: 0;
   min-height: 0;
-  /* 열고 닫는 동안 왼쪽만 자른다. 다 열리면 패널 그림자가 잘리지 않게 바깥까지 보인다
-     (overflow: hidden이면 그림자가 칸 모양 사각형으로 잘려 패널 뒤에 네모가 보였다) */
+  /* 위·오른쪽·아래는 64px 바깥까지 보여 패널 그림자가 잘리지 않는다 (overflow: hidden이면 그림자가 칸 모양
+     사각형으로 잘려 패널 뒤에 네모가 보였다). 왼쪽은 다 열리면 칸 경계(패널에서 12px)에서 잘라, 여닫을 때 패널이
+     칸 밖 무대 쪽으로 넘쳐 보이지 않게 한다. 여닫는 도중에는 (1 - --panel) × 64px만큼 덜 자른다 */
   clip-path: inset(-64px -64px -64px calc((var(--panel) - 1) * 64px));
   display: flex;
   justify-content: flex-end; /* 오른쪽 끝에 붙여 두어 밀려 나오는 것처럼 보인다 */

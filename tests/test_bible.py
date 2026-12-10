@@ -1,5 +1,7 @@
 """설정집: 옛 모양 읽기, 이어 쓰기, 바뀐 항목과 영향받는 대사, 한국어 조사 검사."""
 
+import re
+
 import pytest
 
 from kotonoha import bible as B
@@ -211,3 +213,20 @@ def test_character_names_in_each_app_language_only_show_and_never_retranslate():
     assert B.diff(old, B.merge(old, new)) == []
     # 번역 호출에는 넣지 않는다
     assert all("names" not in c for c in B.for_story(new, "")["characters"])
+
+
+def test_every_translation_call_gets_the_story_bible_without_display_names():
+    # 화면용 이름(names)과 다른 이야기의 줄거리는 번역 호출에 넣지 않는다: 번역기에 설정집을 넘기는 자리는 모두 for_story를 거친다.
+    # 새 호출 자리가 생기면 이 수가 바뀐다 → 그 자리도 for_story를 쓰는지 보고 고친다
+    import inspect
+
+    from kotonoha import pipeline
+
+    src = inspect.getsource(pipeline)
+    calls = [m.start() for m in re.finditer(r"self\.tr\.(translate_page|revise)\(", src)]
+    assert len(calls) == 5
+    for at in calls:
+        call = src[at: src.index("\n\n", at)]
+        assert "B.for_story(" in call, call[:120]
+    # 그려 넣기(줄이기 호출)도 for_story를 거친 설정집을 받는다
+    assert "bible = B.for_story(B.normalize(self.lib.bible(job)), jc.story)" in src

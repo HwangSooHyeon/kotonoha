@@ -370,6 +370,8 @@ def test_text_never_breaks_inside_a_word_in_any_ui_language():
     assert "return { ...c, ja: phraseDeep(c.ja) };" in i18n and "const c = msgs(cat);" in i18n  # 모든 화면 문구
     # 이 규칙을 덮어 다시 글자 단위로 끊는 곳은 주소 칸뿐이다 (경로는 구분자 뒤에서 꺾는다: pathBreaks)
     assert set(re.findall(r"(?m)^([^\n{]+)\{[^}]*word-break: break-all", CSS)) == {".setup-url "}
+    # 다른 곳에서 keep-all을 되돌리지 않는다 (body { word-break: normal } 등)
+    assert sorted(re.findall(r"word-break: ([\w-]+)", CSS)) == ["break-all", "keep-all", "keep-all"]
 
 
 # ---------- 설정집 남기기 · 설정집 파일 (화면 배선) ----------
@@ -480,7 +482,7 @@ def test_first_run_cannot_be_left_until_it_is_finished():
     assert re.search(r'if \(locked && !\(view\.kind === "setup" && view\.first\)\) setView\(\{ kind: "setup", first: true \}\)', APP)
     for guard in ('(over || view.kind !== "library") && !locked &&', 'disabled={locked} />', "disabled={locked}\n",
                   "<ImportMenu onPick={pick} onBibleFile={importBible} disabled={locked} />",
-                  'const openSetup = () => !locked &&', "if (paths.length && !locked) setImportPaths(paths);"):
+                  'if (locked || document.querySelector(".scrim:not([hidden])")) return;', "if (paths.length && !locked) setImportPaths(paths);"):
         assert guard in APP, guard
     setup = (ROOT / "ui" / "src" / "Setup.tsx").read_text(encoding="utf-8")
     assert 'disabled={first && !allDone}' in setup and "later:" not in setup

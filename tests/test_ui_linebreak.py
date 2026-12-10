@@ -21,17 +21,21 @@ def block(selector: str) -> str:
     return found[0]
 
 
-def _run_phrase(cases: list[str], fn: str = "phrase") -> list[str]:
-    # node 22.6+는 타입만 지우고 .ts를 바로 읽는다 (CI는 node 22)
+def _node(code: str) -> str:
     node = shutil.which("node")
     if not node:
         pytest.skip("node 없음")
-    code = (f"const m = await import({json.dumps((UI / 'phrase.ts').as_uri())});"
-            f"process.stdout.write(JSON.stringify({json.dumps(cases, ensure_ascii=False)}"
-            f".map((s) => m.{fn}(s).replace(/\\u200b/g, '|'))));")
-    out = subprocess.run([node, "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", code],
-                         capture_output=True, encoding="utf-8", timeout=60, check=True)
-    return json.loads(out.stdout)
+    ver = subprocess.run([node, "-p", "process.versions.node"], capture_output=True, encoding="utf-8", check=True).stdout
+    if tuple(map(int, ver.strip().split(".")[:2])) < (22, 6):
+        pytest.skip("node 22.6 이상이 .ts를 바로 읽는다")
+    head = f"const m = await import({json.dumps((UI / 'phrase.ts').as_uri())});"
+    return subprocess.run([node, "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", head + code],
+                          capture_output=True, encoding="utf-8", timeout=60, check=True).stdout
+
+
+def _run_phrase(cases: list[str], fn: str = "phrase") -> list[str]:
+    return json.loads(_node(f"process.stdout.write(JSON.stringify({json.dumps(cases, ensure_ascii=False)}"
+                            f".map((s) => m.{fn}(s).replace(/\\u200b/g, '|'))));"))
 
 
 def test_japanese_breaks_only_between_phrases():
@@ -42,6 +46,7 @@ def test_japanese_breaks_only_between_phrases():
         "Claude のサブスクリプション (Pro 以上) か Anthropic の APIキーで接続します。",
         "元ファイルは上書きしません。",
         "2巻・1巻完了",
+        "彼は「先輩」と言った。",  # 여는 괄호는 뒤 구절에 붙는다
         "사이토 에이지로가 말했다",  # 한국어는 띄어쓰기로 꺾는다: 그대로
         "Side by side",
         "",
@@ -52,7 +57,35 @@ def test_japanese_breaks_only_between_phrases():
     assert "APIキーで|" in got[4] and "|サブスクリプション" in got[4]
     assert got[5] == "元ファイルは|上書きしません。"
     assert got[6] == "2巻・|1巻完了"
-    assert got[7:] == ["사이토 에이지로가 말했다", "Side by side", ""]
+    assert got[7] == "彼は|「先輩」と|言った。"
+    assert got[8:] == ["사이토 에이지로가 말했다", "Side by side", ""]
+
+
+def test_phrasing_twice_or_inside_another_message_adds_no_extra_breaks():
+    # 오류 문구(errText)가 다른 문구 안에 들어가 한 번 더 지나도 기회가 겹치지 않는다. 第3版·1/2는 한 덩어리
+    once, again, inner, dai, frac = _run_phrase(
+        ["作品分析を始めます", "作品分析を\u200b始めます", "失敗: 作品分析を\u200b始めます", "第3版と第1話", "1/2ページ"])
+    assert once == again == "作品分析を|始めます"
+    assert inner == "失敗: 作品分析を|始めます"
+    assert dai == "第3版と|第1話" and frac == "1/2ページ"
+
+
+def test_copied_text_leaves_the_invisible_breaks_behind():
+    # 줄바꿈 기회는 화면에만: 복사한 경로·주소·원문에 섞이면 붙여 넣어도 맞지 않는다 (12-10 리뷰)
+    main = (UI / "main.tsx").read_text(encoding="utf-8")
+    assert 'document.addEventListener("copy"' in main
+    assert 'e.clipboardData.setData("text/plain", text.split("\\u200b").join(""));' in main and "e.preventDefault();" in main
+
+
+def test_catalog_functions_and_lists_and_repeated_calls_are_phrased():
+    # 화면 문구 묶음: 글자, 글을 돌려주는 함수(m.volumes(n)), 배열, 안쪽 객체까지. 같은 글을 다시 그려도(캐시) 같다
+    out = json.loads(_node(
+        "const c = m.phraseDeep({ s: '作品分析を始めます', f: (n) => n + '巻を開いています', a: ['吹き出しを囲んでください'],"
+        " o: { t: '元ファイルは上書きしません' }, n: 3 });"
+        "const twice = [m.phrase('組み合わせ比較で確認'), m.phrase('組み合わせ比較で確認')];"
+        "process.stdout.write(JSON.stringify([c.s, c.f(3), c.a[0], c.o.t, c.n, ...twice]).replace(/\\u200b/g, '|'));"))
+    assert out[:5] == ["作品分析を|始めます", "3巻を|開いています", "吹き出しを|囲んでください", "元ファイルは|上書きしません", 3]
+    assert out[5] == out[6] == "組み合わせ|比較で|確認"
 
 
 def test_paths_break_after_separators_only():
@@ -94,6 +127,8 @@ def test_labels_that_wrapped_or_were_cut_now_fit():
     # 왼쪽 「要確認 3ページ」: 스크롤 막대가 생기면 말줄임으로 잘렸다 → 두 줄까지
     rail = block(".rail-filter")
     assert "ellipsis" not in rail and "nowrap" not in rail
+    assert "display: -webkit-box" in hint and "-webkit-box-orient: vertical" in hint  # 없으면 line-clamp가 듣지 않는다
+    assert not re.search(r"(?m)^\s*height:|overflow: hidden", rail)
     # 경로: 글자 단위가 아니라 구분자 뒤에서
     path = block(".export-path")
     assert "break-all" not in path and "keep-all" in path

@@ -21,6 +21,8 @@ const cache = new Map<string, string>();
 
 export function phrase(s: string): string {
   if (!seg || !s || !JA.test(s) || HANGUL.test(s)) return s;
+  // 이미 꺾은 글이 다른 문구 안에 들어오면(m.cantImport(errText(e))) 기회를 지우고 처음부터: 두 번 넣지 않는다
+  if (s.includes(ZWSP)) s = s.split(ZWSP).join("");
   const hit = cache.get(s);
   if (hit !== undefined) return hit;
   const parts: string[] = [];
@@ -40,7 +42,8 @@ export function phrase(s: string): string {
         (NOUN.test(prev.slice(-1)) && NOUN.test(segment[0])) || // 복합어 (作品分析, 元ファイル)
         (/[A-Za-z0-9]$/.test(prev) && KATA.test(segment[0])) || // 로마자 + 가타카나 (APIキー)
         (OKURI.test(prev) && !PARTICLE.test(prev) && /^[\u3400-\u9fff]/.test(segment)) || // 吹き出し, 読み取る
-        (/[0-9０-９]$/.test(prev) && JA.test(segment[0]))); // 숫자 뒤 단위 (2巻)
+        (/[0-9０-９]$/.test(prev) && JA.test(segment[0])) || // 숫자 뒤 단위 (2巻)
+        (/(第|[0-9０-９][/／:：.．])$/.test(prev) && /^[0-9０-９]/.test(segment))); // 第3版, 1/2
     if (glue) parts[last] = prev + segment;
     else parts.push(segment);
   }
@@ -50,7 +53,7 @@ export function phrase(s: string): string {
   return out;
 }
 
-/** 문구 묶음의 일본어 값에 phrase를 입힌다: 글은 바로, 함수는 결과\uac00 글이면, 객체·배열은 안쪽까지 */
+/** 문구 묶음의 일본어 값에 phrase를 입힌다: 글은 바로, 함수는 결과가 글이면, 객체·배열은 안쪽까지 */
 export function phraseDeep<T>(v: T): T {
   if (typeof v === "string") return phrase(v) as T;
   if (typeof v === "function") {

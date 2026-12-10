@@ -363,7 +363,19 @@ export default function App() {
         : { kind: "library" };
   // 시작하기를 마치기 전(locked)에는 뒤로·톱니바퀴·가져오기·검색이 모두 꺼져 있다
   const goBack = () => setView(back());
-  const openSetup = () => !locked && setView({ kind: "setup", first: false, from: view.kind === "setup" ? view.from : view });
+  // 밑 화면은 살아 있으므로: 그 화면의 시트(body에 붙는다)가 떠 있으면 열지 않는다 (⌘,가 시트 위로 설정을 덮지 않게).
+  // 닫으면 열었던 단추로 초점을 돌린다
+  const opener = useRef<HTMLElement | null>(null);
+  const openSetup = () => {
+    if (locked || document.querySelector(".scrim:not([hidden])")) return;
+    if (view.kind !== "setup") opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setView({ kind: "setup", first: false, from: view.kind === "setup" ? view.from : view });
+  };
+  useEffect(() => {
+    if (settingsOver || !opener.current) return;
+    if (opener.current.isConnected) opener.current.focus({ preventScroll: true });
+    opener.current = null;
+  }, [settingsOver]);
   // macOS 앱 메뉴의 「설정…」(⌘,)도 같은 화면을 연다 (titlebar.py)
   const openSetupRef = useRef(openSetup);
   openSetupRef.current = openSetup;

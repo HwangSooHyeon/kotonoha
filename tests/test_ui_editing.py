@@ -91,7 +91,16 @@ def test_a_line_once_selected_does_not_stay_highlighted():
     # 페이지 밖 빈 곳을 누르면 고른 것을 푼다 (스크롤 막대는 빼고)
     stage = CODE[CODE.index('className={`edit-scroll'):]
     stage = stage[: stage.index("ref={stage}") + 400]
-    assert "e.target === el" in stage and "setSelected([])" in stage and "!onBar" in stage
+    assert 'if (e.target === el && e.button === 0 && tool === "select" && !onBar) setSelected([]);' in stage
+    assert "const onBar = e.nativeEvent.offsetX >= el.clientWidth || e.nativeEvent.offsetY >= el.clientHeight;" in stage
+    # 페이지를 넘기면 지난 페이지의 강조를 지운다 (고정하던 것을 없앤 자리)
+    turn = viewer[viewer.index("const resetEdit = edit.reset;"):]
+    turn = turn[: turn.index("}, [")]
+    assert "setHover(null);" in turn and "setSelected([]);" in turn
+    # 화자 이름은 화면 언어로: 결과 보기의 이름표와 편집의 화자 고르기가 같은 표를 쓴다
+    assert "const source = data?.job.source_lang;" in viewer and "const target = data?.job.target;" in viewer
+    assert "[c.id, characterName(c, lang, source, target)]" in viewer
+    assert "name: names.get(c.id) || c.id" in CODE
 
 
 def _ui(name: str) -> str:
@@ -116,7 +125,22 @@ def test_settings_stack_on_top_of_the_screen_below():
     body = app[app.index("ref={scroller}"): app.index('{view.kind === "setup" && view.from && (')]
     assert "view.kind ===" not in body  # 밑 화면은 base로만 그린다 (설정을 열어도 바뀌지 않는다)
     assert "paused={over || settingsOver}" in body
+    # 설정 밑의 화면은 보이지 않고(under-search), 눌리지 않고(inert), 화면 읽기에서도 빠진다
+    start = app.index("ref={scroller}")
+    head = app[start: app.index(">", app.index("aria-hidden=", start))]
+    for attr in ('${over || settingsOver ? " under-search" : ""}', "inert={over || settingsOver}",
+                 "aria-hidden={over || settingsOver || undefined}"):
+        assert attr in head, attr
+    # 뒤로(왼쪽 위 단추)도 쌓기 전 화면으로: 편집 중·쪽·스크롤이 그대로
+    assert re.search(r'const back = \(\): View =>\s*view\.kind === "setup" && view\.from\s*\?\s*view\.from\s*:', app)
     assert "<Setup first={false} onDone={() => setView(view.from!)} />" in app
+    # 밑 화면의 시트(body에 붙는다)가 떠 있으면 ⌘,로도 열지 않는다: 시트가 설정 위에 남는다 (12-10 리뷰)
+    opener = app[app.index("const openSetup = () => {"):]
+    opener = opener[: opener.index("\n  };")]
+    assert 'if (locked || document.querySelector(".scrim:not([hidden])")) return;' in opener
+    # 닫으면 열었던 단추로 초점이 돌아간다 (밑 화면이 살아 있으므로)
+    assert "opener.current = document.activeElement" in opener
+    assert "if (opener.current.isConnected) opener.current.focus({ preventScroll: true });" in app
 
 
 def test_round_boxes_keep_the_scrollbar_off_their_corners():
@@ -126,4 +150,11 @@ def test_round_boxes_keep_the_scrollbar_off_their_corners():
     # 패널 칸이 패널 그림자를 사각형으로 자르지 않는다
     slot = css[css.index(".side-slot {"):]
     slot = slot[: slot.index("}")]
-    assert "overflow: hidden" not in slot and "clip-path: inset(" in slot
+    assert "overflow: hidden" not in slot and "clip-path: inset(-64px -64px -64px " in slot
+    # 굴곡 안쪽에서만: 막대 길이가 상자보다 짧다
+    for sel, margin in ((".rail::-webkit-scrollbar-track", "16px;"), (".review::-webkit-scrollbar-track", "16px;"),
+                        (".popover::-webkit-scrollbar-track", "var(--radius);")):
+        rule = css[css.index(sel):]
+        assert f"margin: {margin}" in rule[: rule.index("}")], sel
+    pick = css[css.index(".review-item.pick {"):]
+    assert "cursor: pointer" in pick[: pick.index("}")]
