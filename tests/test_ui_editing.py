@@ -145,10 +145,21 @@ def test_settings_stack_on_top_of_the_screen_below():
     esc = app[app.index("const closeSettings = useRef"):]
     esc = esc[: esc.index("}, [settingsOver, over]);")]
     assert "closeSettings.current = goBack;" in esc and "if (!settingsOver || over) return;" in esc
+    # 실제로 닫고(가드 뒤 마지막 줄), 누를 때 받고, 설정이 닫히면 듣기를 거둔다 (남으면 다음 화면에서 Esc가 뒤로 간다)
+    assert esc.rstrip().endswith("""closeSettings.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);""")
+    # 닫히는 중인 잔상(.leaving)은 세지 않는다: 시트를 Esc로 닫고 곧바로 한 번 더 누르면 설정이 닫힌다 (12-11 리뷰)
     for guard in ('e.key !== "Escape" || e.isComposing || e.keyCode === 229 || e.defaultPrevented',
                   'e.target instanceof HTMLInputElement && e.target.type === "search"',
-                  'document.querySelector(".scrim:not([hidden]), .popover, .menu")'):
+                  '".scrim:not([hidden]):not(.leaving), .popover:not(.leaving), .menu:not(.leaving)"'):
         assert guard in esc, guard
+    # 그래서 메뉴는 저마다 Esc로 닫혀야 한다: 가져오기(+) 메뉴는 설정 위에서도 살아 있다 (12-11 리뷰: 막혀 있었다)
+    menu = app[app.index("function ImportMenu("):]
+    menu = menu[: menu.index('<div className="menu-wrap"')]
+    assert 'const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);' in menu
+    assert 'window.addEventListener("keydown", onKey);' in menu and 'window.removeEventListener("keydown", onKey);' in menu
 
 
 def test_round_boxes_keep_the_scrollbar_off_their_corners():

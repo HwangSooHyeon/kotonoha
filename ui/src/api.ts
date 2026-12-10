@@ -122,6 +122,7 @@ export type Job = {
   work_id: number;
   work_title: string;
   bundle_name: string;
+  source_dir: string; // 원본이 있는 폴더 (「원본 옆」)
   volume: number | null;
   format: "paged" | "webtoon";
   source_lang: Lang;

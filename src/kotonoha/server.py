@@ -91,7 +91,8 @@ def reveal_in_file_manager(path: Path) -> None:
 
 
 def open_folder(path: Path) -> None:
-    """폴더 안을 연다. macOS는 Finder로 연다: 그냥 open이면 이름이 .app인 폴더는 앱을 실행한다."""
+    """폴더 안을 연다. macOS는 Finder에게 연다 (그냥 open은 .app 같은 꾸러미 폴더를 앱으로 실행한다.
+    Finder로 열 때 꾸러미가 어떻게 되는지는 확인하지 않았다: 폴더 고르기 창은 꾸러미를 고를 수 없어 드물다)."""
     if sys.platform == "darwin":
         subprocess.run(["open", "-a", "Finder", str(path)], check=False)
     elif sys.platform == "win32":
@@ -250,7 +251,7 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             stage, frac = "done", 1.0
         return {
             "id": j.id, "bundle_id": j.bundle_id, "work_id": j.work_id, "work_title": lib.work(j.work_id).title,
-            "bundle_name": b.source.name, "volume": b.volume, "format": b.format, "source_lang": b.source_lang,
+            "bundle_name": b.source.name, "source_dir": str(b.source.parent), "volume": b.volume, "format": b.format, "source_lang": b.source_lang,
             "status": j.status, "pause_reason": j.pause_reason,
             "resume_at": j.resume_at, "error": j.error, "target": j.spec.target, "output": str(j.output),
             "output_exists": j.output.exists(), "exported": j.exported, "progress": p, "stage": stage,
@@ -895,9 +896,11 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
 
     @app.post("/api/jobs/{job_id}/open-folder", dependencies=auth)
     def open_export_folder(job_id: int, folder: Annotated[str, Body(embed=True)] = "") -> dict:
-        """내보내기 설정의 저장 폴더를 연다 (원본 옆이면 빈 값). 지난 출력이 그 폴더에 있으면 그것을 골라 보인다."""
+        """내보내기 설정의 저장 폴더를 연다 (원본 옆이면 빈 값). 지난 출력이 그 폴더에 있으면 그것을 골라 보인다.
+        원본 옆은 원본이 있는 폴더다: 지난 출력의 폴더가 아니다(사용자 지정 폴더로 내보냈다가 되돌렸을 수 있다).
+        ~는 풀지 않는다: 저장(PUT …/export)도 절대 경로만 받는다 — 열리는데 저장은 안 되는 경로가 없게."""
         j = _job(job_id)
-        d = Path(folder).expanduser() if folder.strip() else j.output.parent
+        d = Path(folder) if folder.strip() else lib.bundle(j.bundle_id).source.parent
         if not d.is_absolute() or not d.is_dir():
             raise HTTPException(404, "folder not found")
         if j.output.exists() and j.output.parent.resolve() == d.resolve():

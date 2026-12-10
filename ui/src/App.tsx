@@ -380,7 +380,8 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
       if (e.target instanceof HTMLInputElement && e.target.type === "search") return;
-      if (document.querySelector(".scrim:not([hidden]), .popover, .menu")) return;
+      // 닫히는 중인 잔상(.leaving)은 빼고 센다: 시트를 Esc로 닫고 곧바로 한 번 더 누르면 설정이 닫혀야 한다
+      if (document.querySelector(".scrim:not([hidden]):not(.leaving), .popover:not(.leaving), .menu:not(.leaving)")) return;
       closeSettings.current();
     };
     window.addEventListener("keydown", onKey);
@@ -617,8 +618,13 @@ function ImportMenu({
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false); // 키보드로도 닫힌다 (설정 위에서는 Esc가 이 메뉴부터)
     window.addEventListener("mousedown", close);
-    return () => window.removeEventListener("mousedown", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", onKey);
+    };
   }, [open]);
   return (
     <div className="menu-wrap" ref={ref}>

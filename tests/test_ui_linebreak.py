@@ -144,9 +144,31 @@ def test_export_sheet_width_follows_its_choices_not_a_fixed_width():
     # (언어마다 달라도 된다). 설명·경로 글은 폭을 늘리지 않고 그 안에서 꺾는다
     sheet = block(".sheet-fit")
     assert "width: fit-content" in sheet and "min-width: min(560px, 94vw)" in sheet and "max-width: 94vw" in sheet
-    for sel in (".sheet-fit .sheet-head .small,\n.sheet-fit .setup-col > .small,\n.sheet-fit .export-err",
-                ".sheet-fit .row > .small,\n.sheet-fit .export-out .export-path"):
-        assert re.search(re.escape(sel) + r"\s*\{[^}]*width: 0;", CSS), sel
+    # 짝으로만 듣는다: width 0만 두면 글이 한 글자 폭으로 찌그러진다 → 넓이는 칸 폭(min-width 100%)이나 남는 폭(flex 1 1 0)에서
+    notes = block(".sheet-fit .sheet-head .small,\n.sheet-fit .setup-col > .small,\n.sheet-fit .export-err")
+    assert "width: 0;" in notes and "min-width: 100%;" in notes
+    inline = block(".sheet-fit .row > .small,\n.sheet-fit .export-out .export-path")
+    assert "flex: 1 1 0;" in inline and "width: 0;" in inline and "min-width: 0;" in inline
+    head = block(".sheet-fit .sheet-head > div")
+    assert "flex: 1;" in head and "min-width: 0;" in head
     assert "<Sheet onClose={onClose} fit>" in (UI / "ExportSheet.tsx").read_text(encoding="utf-8")
     comp = (UI / "components.tsx").read_text(encoding="utf-8")
     assert '${fit ? " sheet-fit" : ""}' in comp
+
+
+def test_beside_the_original_means_the_source_folder():
+    # 12-11 리뷰: 사용자 지정 폴더로 내보낸 뒤 「원본 옆」으로 되돌리면 미리보기가 지난 출력의 폴더를 보였다
+    sheet = (UI / "ExportSheet.tsx").read_text(encoding="utf-8")
+    assert "const folder = o.folder || job.source_dir;" in sheet and "o.folder || dirname(job.output);" not in sheet
+    assert "source_dir: string;" in (UI / "api.ts").read_text(encoding="utf-8")
+
+
+def test_visible_button_text_is_inside_its_spoken_name():
+    # Button은 title을 aria-label로 쓴다: 보이는 글이 그 안에 있어야 음성 제어로 누를 수 있다 (WCAG 2.5.3, 12-11 리뷰)
+    work = (UI / "WorkView.tsx").read_text(encoding="utf-8")
+    for short, long_ in (("revealShort", "reveal"), ("exportShort", "exportTitle")):
+        shorts = re.findall(short + r': "([^"]+)"', work)
+        longs = re.findall(r"\n    " + long_ + r': "([^"]+)"', work)
+        assert len(shorts) == len(longs) == 3, (short, shorts, longs)
+        for s, t in zip(shorts, longs, strict=True):
+            assert s.lower() in t.lower(), (s, t)

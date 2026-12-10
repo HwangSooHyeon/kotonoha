@@ -143,7 +143,7 @@ function preview(job: Job, o: ExportOptions) {
   const archive = dot > 0 && /\.(zip|cbz)$/i.test(name);
   const stem = archive ? name.slice(0, dot) : name;
   const ext = { same: archive ? name.slice(dot) : "", folder: "", zip: ".zip", cbz: ".cbz", pdf: ".pdf" }[o.form];
-  const folder = o.folder || dirname(job.output);
+  const folder = o.folder || job.source_dir; // 원본 옆: 지난 출력의 폴더가 아니다 (사용자 지정 폴더로 내보냈다 되돌렸을 수 있다)
   return `${folder}${sep(folder)}${stem} [${job.target}]${ext}`;
 }
 

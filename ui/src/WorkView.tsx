@@ -41,7 +41,7 @@ const M = msgs({
     viewResults: "View results",
     approveTitle: "Approve the pilot and translate the rest",
     continue: "Continue translating",
-    reveal: "Show translation in folder",
+    reveal: "Show in folder (translation)", // 보이는 글(Show in folder)이 읽는 이름 안에 들게 (Voice Control)
     revealShort: "Show in folder",
     exportShort: "Export",
     exportTitle: "Export settings (form, format, folder)",

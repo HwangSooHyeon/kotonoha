@@ -34,26 +34,14 @@ _NOTES = {
 
 
 def _since_launch() -> float:
-    """프로세스가 시작된 뒤 지난 초 (ps etime). 새 빌드를 처음 켤 때 늦게 떠서 창이 앞으로 오지 못하는지 본다."""
+    """앱 코드가 시작된 뒤(desktop.STARTED) 지난 초. 새 빌드를 처음 켤 때 늦게 떠서 창이 앞으로 오지 못하는지 본다.
+    (ps etime은 1초 단위라 1초 안쪽 차이를 못 본다)"""
     try:
-        import os
-        import subprocess
+        from .desktop import STARTED
 
-        out = subprocess.run(["ps", "-o", "etime=", "-p", str(os.getpid())], check=False, capture_output=True, text=True,
-                             timeout=2).stdout
-        return _etime_seconds(out)
+        return time.monotonic() - STARTED
     except Exception:  # noqa: BLE001 — 기록용일 뿐
         return -1.0
-
-
-def _etime_seconds(etime: str) -> float:
-    """ps etime([[dd-]hh:]mm:ss) → 초."""
-    days, _, rest = etime.strip().rpartition("-")
-    parts = [int(p) for p in rest.split(":")]
-    while len(parts) < 3:
-        parts.insert(0, 0)
-    h, m, sec = parts
-    return (int(days) if days else 0) * 86400 + h * 3600 + m * 60 + sec
 
 
 def should_settle(kind: str, visible: bool, was_visible: bool) -> bool:

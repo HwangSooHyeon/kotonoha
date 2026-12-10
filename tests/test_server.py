@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from kotonoha import __version__
+from kotonoha.export import ExportOptions
 from kotonoha.jobs import Runner
 from kotonoha.library import DONE, PAUSED, QUEUED, RUNNING, Library
 from kotonoha.server import AppState, create_app
@@ -55,7 +56,7 @@ def api(tmp_path):
 
 
 @pytest.mark.fonts
-def test_import_then_translate_then_browse_results(api, tmp_path):
+def test_import_then_translate_then_browse_results(api, tmp_path, monkeypatch):
     client, st, lib = api
     root, dets = make_bundle(tmp_path / "vol")
 
@@ -114,10 +115,27 @@ def test_import_then_translate_then_browse_results(api, tmp_path):
     other.mkdir()
     assert client.post(f"/api/jobs/{job_id}/open-folder", headers=H, json={"folder": str(other)}).status_code == 200
     assert opened == [other]
+    link = tmp_path / "바로가기"  # 같은 폴더를 다른 이름(심볼릭 링크)으로 골라도 지난 출력을 골라 보인다
+    link.symlink_to(out.parent, target_is_directory=True)
+    assert client.post(f"/api/jobs/{job_id}/open-folder", headers=H, json={"folder": str(link)}).status_code == 200
+    assert revealed[-1] == out and len(revealed) == 3 and opened == [other]
     (tmp_path / "파일.txt").write_text("x")
-    for bad in (str(tmp_path / "없음"), "relative/dir", str(tmp_path / "파일.txt")):  # 없는 폴더, 상대 경로, 폴더가 아닌 것
+    monkeypatch.chdir(tmp_path)  # 상대 경로 「다른 폴더」가 실제로 있어도 받지 않는다. ~도 풀지 않는다(저장도 절대 경로만 받는다)
+    for bad in (str(tmp_path / "없음"), "다른 폴더", "~", str(tmp_path / "파일.txt")):  # 없는 폴더, 상대 경로, 폴더가 아닌 것
         assert client.post(f"/api/jobs/{job_id}/open-folder", headers=H, json={"folder": bad}).status_code == 404
-    assert opened == [other] and len(revealed) == 2
+    assert opened == [other] and len(revealed) == 3
+    # 지난 출력이 없으면 고를 것이 없다: 원본 옆 폴더를 연다
+    moved = out.rename(out.with_name("옮김"))
+    assert client.post(f"/api/jobs/{job_id}/open-folder", headers=H, json={"folder": "  "}).status_code == 200
+    assert opened[-1] == lib.bundle(lib.job(job_id).bundle_id).source.parent and len(revealed) == 3
+    moved.rename(out)
+    # 사용자 지정 폴더로 내보냈다가 「원본 옆」으로 되돌리면: 원본이 있는 폴더를 연다(지난 출력의 폴더가 아니다) (12-11 리뷰)
+    src_dir = lib.bundle(lib.job(job_id).bundle_id).source.parent
+    assert client.get(f"/api/jobs/{job_id}", headers=H).json()["source_dir"] == str(src_dir)
+    lib.set_export(job_id, ExportOptions(folder=str(other)), other / out.name)
+    assert lib.job(job_id).output.parent == other
+    assert client.post(f"/api/jobs/{job_id}/open-folder", headers=H, json={"folder": ""}).status_code == 200
+    assert opened[-1] == src_dir != other
     assert client.post(f"/api/jobs/{job_id}/open-folder", json={"folder": ""}).status_code in (401, 403)  # 토큰 없이는 안 된다
 
 

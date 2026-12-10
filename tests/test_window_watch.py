@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from kotonoha.window_watch import _NOTES, MAX_LOG, Recorder, Settler, _etime_seconds, should_settle
+from kotonoha.window_watch import _NOTES, MAX_LOG, Recorder, Settler, _since_launch, should_settle
 
 
 def test_settler_runs_once_after_the_last_poke():
@@ -85,6 +85,9 @@ def test_focus_changes_are_logged_without_repainting():
     assert 'rec.write(f"start {describe()} launched={_since_launch():.2f}s")' in src
 
 
-@pytest.mark.parametrize(("etime", "secs"), [("00:03", 3), ("01:02", 62), ("1:00:05", 3605), ("2-00:00:01", 172801), (" 00:07\n", 7)])
-def test_process_age_from_ps(etime, secs):
-    assert _etime_seconds(etime) == secs
+def test_launch_time_counts_from_app_start_below_a_second(monkeypatch):
+    # 12-11 리뷰: ps etime은 1초 단위라 0.3초와 0.9초를 가르지 못했다 → 앱 코드가 시작된 때부터 잰다
+    from kotonoha import desktop
+
+    monkeypatch.setattr(desktop, "STARTED", time.monotonic() - 0.42)
+    assert 0.42 <= _since_launch() < 1.0
