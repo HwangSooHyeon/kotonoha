@@ -707,3 +707,4 @@ def test_a_page_redrawn_earlier_survives_an_export_that_is_put_off(done):
         lib.edits = real
     j = lib.job(job.id)
     assert j.exported and not np.array_equal(output(j)["1.png"], before)  # 첫 페이지 고친 것이 파일에 있다
+    assert not lib.staging_dir(job.id).exists()  # 실제로 내보낸 뒤에는 그려 둔 페이지를 치운다
