@@ -73,8 +73,10 @@ export function pathBreaks(p: string): string {
   return p.replace(/([/\\])(?=.)/g, "$1" + ZWSP);
 }
 
-/** 두 결과 경로가 같은 곳인가. 엔진이 이름이 겹쳐 붙인 " (2)"는 빼고 견준다 (미리보기는 그것을 모른다) */
+/** 두 결과 경로가 같은 곳인가. 엔진이 이름이 겹쳐 붙인 " (2)"는 빼고 견준다 (미리보기는 그것을 모른다).
+ *  구분자는 /·\ 를 같게, 겹친 것은 하나로 본다 (적어 넣은 「C:/x」와 엔진의 「C:\x」, 「out//이름」) */
 export function sameOutput(a: string, b: string): boolean {
-  const norm = (p: string) => p.replace(/[/\\]+$/, "").replace(/ \(\d+\)(?=(\.[^./\\]*)?$)/, "");
+  const norm = (p: string) =>
+    p.replace(/[/\\]+/g, "/").replace(/\/$/, "").replace(/ \(\d+\)(?=(\.[^./]*)?$)/, "");
   return norm(a) === norm(b);
 }

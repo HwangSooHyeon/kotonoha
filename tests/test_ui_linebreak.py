@@ -159,7 +159,7 @@ def test_export_sheet_width_follows_its_choices_not_a_fixed_width():
 def test_beside_the_original_means_the_source_folder():
     # 12-11 리뷰: 사용자 지정 폴더로 내보낸 뒤 「원본 옆」으로 되돌리면 미리보기가 지난 출력의 폴더를 보였다
     sheet = (UI / "ExportSheet.tsx").read_text(encoding="utf-8")
-    assert "const folder = o.folder || job.source_dir;" in sheet and "o.folder || dirname(job.output);" not in sheet
+    assert "const raw = o.folder || job.source_dir;" in sheet and "o.folder || dirname(job.output);" not in sheet
     assert "source_dir: string;" in (UI / "api.ts").read_text(encoding="utf-8")
 
 
@@ -214,8 +214,14 @@ def test_same_output_ignores_the_engines_numbering_and_trailing_slash():
                            "m.sameOutput('C:\\\\x\\\\2권 [ko] (3).zip', 'C:\\\\x\\\\2권 [ko].zip'),"
                            "m.sameOutput('/a/번역/2권 [ko]', '/a/원본/2권 [ko]'),"
                            "m.sameOutput('/a/번역/2권 [ko].zip', '/a/번역/2권 [ko].pdf'),"
-                           "m.sameOutput('/a/(2)/2권 [ko]', '/a/(3)/2권 [ko]')]));"))
-    assert got == [True, True, True, True, False, False, False]
+                           "m.sameOutput('/a/(2)/2권 [ko]', '/a/(3)/2권 [ko]'),"
+                           # 12-11 리뷰: 적어 넣은 폴더 끝의 / (미리보기 「out//이름」), 섞인 구분자, 끝이 아닌 " (2)"
+                           "m.sameOutput('/Users/x/out/Foo [ko].zip', '/Users/x/out//Foo [ko].zip'),"
+                           "m.sameOutput('C:\\\\x\\\\out\\\\Foo [ko].zip', 'C:/x/out\\\\Foo [ko].zip'),"
+                           "m.sameOutput('/a/x (2)/2권 [ko]', '/a/x/2권 [ko]')]));"))
+    assert got == [True, True, True, True, False, False, False, True, True, False]
+    sheet = (UI / "ExportSheet.tsx").read_text(encoding="utf-8")
+    assert 'const folder = raw.replace(/[/\\\\]+$/, "");' in sheet  # 미리보기도 폴더 끝의 / 를 뺀다
 
 
 def test_export_sheet_says_where_the_current_file_is_when_it_differs():

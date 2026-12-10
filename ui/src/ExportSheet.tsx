@@ -146,8 +146,9 @@ function preview(job: Job, o: ExportOptions) {
   const archive = dot > 0 && /\.(zip|cbz)$/i.test(name);
   const stem = archive ? name.slice(0, dot) : name;
   const ext = { same: archive ? name.slice(dot) : "", folder: "", zip: ".zip", cbz: ".cbz", pdf: ".pdf" }[o.form];
-  const folder = o.folder || job.source_dir; // 원본 옆: 지난 출력의 폴더가 아니다 (사용자 지정 폴더로 내보냈다 되돌렸을 수 있다)
-  return `${folder}${sep(folder)}${stem} [${job.target}]${ext}`;
+  const raw = o.folder || job.source_dir; // 원본 옆: 지난 출력의 폴더가 아니다 (사용자 지정 폴더로 내보냈다 되돌렸을 수 있다)
+  const folder = raw.replace(/[/\\]+$/, ""); // 적어 넣은 폴더 끝의 / 는 엔진(Path)처럼 뺀다: 「…/out//이름」이 되지 않게
+  return `${folder}${sep(raw)}${stem} [${job.target}]${ext}`;
 }
 
 export function ExportSheet({ job, onClose }: { job: Job; onClose: () => void }) {

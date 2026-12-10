@@ -560,7 +560,8 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             combos = [valid_combo(c) for c in body.get("combos") or []]
             target = body.get("target", "ko")
             if target not in TARGETS:
-                raise ValueError(f"unknown target {target}")
+                raise ValueError(tr("지원하지 않는 번역 언어입니다: {t}", "Unsupported target language: {t}",
+                                    "対応していない翻訳言語です: {t}", t=target))
             svc.start(Path(source), [(ModelChoice.parse(c["analysis"]), ModelChoice.parse(c["translation"]))
                                      for c in combos], target, body.get("source_lang", "ja"),
                       body.get("format", "paged"))

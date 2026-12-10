@@ -735,6 +735,7 @@ def test_every_engine_error_shown_on_screen_is_translated():
                 '"no comparison service")', '"notices")', '"no updater")', "action)", "pack)", '"no brush")', "str(e))"}
     assert {r.removesuffix(" from e") for r in raw} <= internal, sorted(set(raw) - internal)
     assert "raise HTTPException(404, str(e))" not in src
+    assert 'ValueError(f"unknown target' not in src  # 조합 비교도 str(e)로 화면에 간다 (12-11 리뷰: 하나 남아 있었다)
     export = (Path(__file__).parents[1] / "src" / "kotonoha" / "export.py").read_text(encoding="utf-8")
     for msg in ("PDF cannot hold WebP", "must be an absolute path", "refusing to overwrite"):
         assert msg not in export
