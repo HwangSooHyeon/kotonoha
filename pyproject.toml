@@ -1,6 +1,6 @@
 [project]
 name = "kotonoha"
-version = "1.0.0rc3"
+version = "1.0.0rc4"
 description = "Kotonoha — manga & webtoon translator desktop app"
 readme = "README.md"
 license = "Apache-2.0"
