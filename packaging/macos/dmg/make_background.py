@@ -3,8 +3,9 @@
     uv run python packaging/macos/dmg/make_background.py
 
 - 결과: background.png (660×400 pt) · background@2x.png. dmgbuild가 둘을 묶어 레티나용 TIFF로 넣는다.
-- 배경이 남색인 이유: Finder는 아이콘 이름 글자를 시스템 모드에 따라 검정(라이트)·흰색(다크)으로 그린다.
-  밝은 배경이면 다크 모드에서 이름이 안 보인다. 이 남색은 두 색 모두 읽힌다(대비 약 3.9 · 5.1, 2026-12-11 측정).
+- 배경이 남색인 이유: 사람이 고른 디자인(B)이다. macOS 26에서는 그림 배경이면 Finder가 라이트·다크 모드 모두
+  이름을 검정으로 그렸다(2026-12-11). 옛 macOS는 다크 모드에서 흰색으로 그릴 수도 있어(확인 못 함) 두 색이 모두
+  읽히는 남색으로 했다: 검정 약 3.9, 흰색 약 5.1 (2026-12-11 측정).
 - 화살표: 소셜 프리뷰의 Arrow 층을 Figma에서 2배로 내보낸 그림(arrow-banner@2x.png, 그림자 포함 232px)
   (kotonoha-figma/scripts/35-banner-layers.tmpl.js). 배경이 남색이라 배너의 남색 원을 흰 원으로 뒤집는다.
 - 자리는 settings.py와 같다: 앱 (170, 190) · Applications (490, 190), 화살표는 그 가운데.
