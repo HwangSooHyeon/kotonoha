@@ -315,7 +315,7 @@ def test_every_pause_reason_has_a_label_in_every_screen_language():
     src = (Path(__file__).parents[1] / "ui" / "src" / "format.ts").read_text()
     block = src[src.index("export const PAUSE_REASON"):]
     block = block[: block.index("});")]
-    keys = {lang: set(re.findall(r"^\s*(\w+):\s*\"", part, re.M))
-            for lang, part in re.findall(r"^  (ko|en|ja): \{(.*?)^  \}", block, re.M | re.S)}
+    keys = {lang: set(re.findall(r"^\s*(\w+):\s*\"", part, re.MULTILINE))
+            for lang, part in re.findall(r"^  (ko|en|ja): \{(.*?)^  \}", block, re.MULTILINE | re.DOTALL)}
     assert set(keys) == {"ko", "en", "ja"}
     assert keys["ko"] == keys["en"] == keys["ja"] >= {"user", "limit", "auth", "pilot", "transient", "stop"}
