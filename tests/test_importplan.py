@@ -144,3 +144,10 @@ def test_commit_creates_works_and_queues_jobs_then_replan_marks_them_done(tmp_pa
     again = plan_import([a1], lib)
     (w,) = again.works
     assert w.work_id == work.id and w.bundles[0].existing_status == DONE and not w.bundles[0].include
+
+
+@pytest.mark.parametrize("bad", ["-1", "nan", "inf"])
+def test_unknown_comic_info_volume_falls_back_to_the_file_name(tmp_path, bad):
+    """ComicInfo의 -1은 '모름'이다. NaN·무한대와 함께 버려서 파일 이름의 권수(v02)가 권 순서를 정한다."""
+    info = COMIC_INFO.replace("<Volume>2</Volume>", f"<Volume>{bad}</Volume>")
+    assert read_comic_info(read_bundle(make_zip(tmp_path / "Foo v02.cbz", comic_info=info))).volume is None

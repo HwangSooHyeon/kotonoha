@@ -904,13 +904,22 @@ class Library:
         running = j.status == RUNNING
         if j.finished:
             if running:
-                return self.pause(job_id)
+                return self.pause(job_id, "stop")  # 실행기가 멈추면 settle_stopped가 완료로 돌린다
             return self._set(job_id, (QUEUED, WAITING, PAUSED, FAILED), status=DONE, resume_at=None, pause_reason="",
                              error="")
         ok = self._set(job_id, (*UNFINISHED,), status=CANCELLED, resume_at=None)
         if ok and not running:  # 돌고 있으면 실행기가 멈추면서 치운다
             self.clear_staging(job_id)
         return ok
+
+    def unexported_done(self) -> list[int]:
+        """끝났는데 고친 것을 아직 내보내지 않은 작업."""
+        return [r["id"] for r in self._all("SELECT id FROM job WHERE status=? AND exported_at IS NULL", (DONE,))]
+
+    def settle_stopped(self, job_id: int) -> bool:
+        """고치기를 그만두라고 멈춘(cancel이 "stop"으로 멈춘) 끝난 작업을 실행기가 멈춘 뒤 완료로 돌린다."""
+        return self._update("UPDATE job SET status=?, pause_reason='', updated_at=? WHERE id=? AND status=? "
+                            "AND pause_reason='stop' AND finished=1", (DONE, time.time(), job_id, PAUSED))
 
     def hide_job(self, job_id: int) -> bool:
         """작업 목록에서 지운다. 끝난(완료·실패·취소) 작업만. 결과와 작품은 그대로 남는다."""
@@ -996,6 +1005,9 @@ class Library:
     def recover_interrupted(self) -> int:
         """실행기가 죽으면 "실행 중"이 남는다. 실행기 잠금을 잡은 쪽만 부른다."""
         with self._tx() as db:
+            # 고치기를 그만두라고 멈춘 채 꺼졌으면 완료로 (settle_stopped)
+            db.execute("UPDATE job SET status=?, pause_reason='', updated_at=? WHERE status=? AND pause_reason='stop' "
+                       "AND finished=1", (DONE, time.time(), PAUSED))
             return db.execute("UPDATE job SET status=?, updated_at=? WHERE status=?",
                               (QUEUED, time.time(), RUNNING)).rowcount
 

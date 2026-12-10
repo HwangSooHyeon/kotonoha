@@ -196,13 +196,17 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             try:
                 c = valid_combo(models)
             except ValueError as e:
-                raise HTTPException(400, str(e)) from e
+                raise HTTPException(400, tr("이 버전에서 쓸 수 없는 모델 조합입니다. 설정에서 다시 골라 주세요. ({e})",
+                                            "This model combination can't be used in this version. Pick it again in Settings. ({e})",
+                                            "このバージョンでは使えないモデル構成です。設定で選び直してください。({e})", e=e)) from e
             analysis, translation = ModelChoice.parse(c["analysis"]), ModelChoice.parse(c["translation"])
         else:
             if not preset:
                 preset = st.conn.to_dict()["preset"] if st.conn is not None else "balanced"
             if preset not in PRESETS:
-                raise HTTPException(400, f"unknown preset {preset}")
+                raise HTTPException(400, tr("이 버전에 없는 모델 조합입니다. 설정에서 다시 골라 주세요. ({p})",
+                                            "This version doesn't have that model combination. Pick one again in Settings. ({p})",
+                                            "このバージョンにないモデル構成です。設定で選び直してください。({p})", p=preset))
             analysis, translation = PRESETS[preset]
         # 작품 분석 설명·번역 메모는 지금 화면 언어로 (i18n: 화면이 요청마다 알려 준다)
         return JobSpec(target, i18n.lang(), analysis, translation, PILOT_PAGES if pilot else 0)
@@ -896,6 +900,8 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             ok = all(resumed)  # 목록으로 받아 하나도 빠짐없이 재개한다
         else:
             ok = ops[action](job_id)
+        if ok and action == "cancel" and not lib.job(job_id).exported and lib.job(job_id).status == DONE:
+            st.edited(job_id)  # 고치기를 그만둔 끝난 작업: 저장소에 남은 고친 것까지 마저 내보낸다 (결과를 버리지 않는다)
         if not ok:
             raise HTTPException(409, tr("그사이 작업 상태가 바뀌어 할 수 없습니다. 목록을 다시 확인해 주세요.",
                                         "The job's state changed in the meantime, so this can't be done. Check the list again.",
@@ -1000,7 +1006,8 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             raise HTTPException(404, str(e)) from e
 
     # ---------- 결과 고치기 (편집 1~3단계) ----------
-    def edit(job_id: int, canvas_id: int, fn) -> dict:
+    def edit(job_id: int, canvas_id: int, fn, volume: bool = False) -> dict:
+        """volume: 영역·붓처럼 권에 속한 것을 바꿨다 (같은 권의 다른 번역 언어도 다시 그리고 다시 내보낸다)."""
         _job(job_id)
         try:
             out = fn()
@@ -1009,6 +1016,9 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         except KeyError as e:
             raise HTTPException(404, str(e)) from e
         st.edited(job_id)
+        if volume:
+            for other in E.sharing_jobs(lib, job_id):
+                st.edited(other)
         return {**page_json(job_id, canvas_id), **(out if isinstance(out, dict) else {})}
 
     @app.patch("/api/jobs/{job_id}/pages/{canvas_id}/regions/{tag}", dependencies=auth)
@@ -1017,23 +1027,23 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
 
     @app.post("/api/jobs/{job_id}/pages/{canvas_id}/regions", dependencies=auth)
     def add_region(job_id: int, canvas_id: int, box: Annotated[list[float], Body(embed=True)]) -> dict:
-        return edit(job_id, canvas_id, lambda: {"tag": E.add_region(lib, job_id, canvas_id, box)})
+        return edit(job_id, canvas_id, lambda: {"tag": E.add_region(lib, job_id, canvas_id, box)}, volume=True)
 
     @app.delete("/api/jobs/{job_id}/pages/{canvas_id}/regions/{tag}", dependencies=auth)
     def remove_region(job_id: int, canvas_id: int, tag: int) -> dict:
-        return edit(job_id, canvas_id, lambda: E.remove_region(lib, job_id, canvas_id, tag))
+        return edit(job_id, canvas_id, lambda: E.remove_region(lib, job_id, canvas_id, tag), volume=True)
 
     @app.post("/api/jobs/{job_id}/pages/{canvas_id}/regions/merge", dependencies=auth)
     def merge_regions(job_id: int, canvas_id: int, tags: Annotated[list[int], Body(embed=True)]) -> dict:
-        return edit(job_id, canvas_id, lambda: {"tag": E.merge_regions(lib, job_id, canvas_id, tags)})
+        return edit(job_id, canvas_id, lambda: {"tag": E.merge_regions(lib, job_id, canvas_id, tags)}, volume=True)
 
     @app.post("/api/jobs/{job_id}/pages/{canvas_id}/brush", dependencies=auth)
     def paint(job_id: int, canvas_id: int, strokes: Annotated[list[dict], Body(embed=True)]) -> dict:
-        return edit(job_id, canvas_id, lambda: E.paint(lib, job_id, canvas_id, strokes))
+        return edit(job_id, canvas_id, lambda: E.paint(lib, job_id, canvas_id, strokes), volume=True)
 
     @app.delete("/api/jobs/{job_id}/pages/{canvas_id}/brush", dependencies=auth)
     def clear_brush(job_id: int, canvas_id: int) -> dict:
-        return edit(job_id, canvas_id, lambda: E.clear_brush(lib, job_id, canvas_id))
+        return edit(job_id, canvas_id, lambda: E.clear_brush(lib, job_id, canvas_id), volume=True)
 
     @app.delete("/api/jobs/{job_id}/pages/{canvas_id}/missing/{missing_id}", dependencies=auth)
     def dismiss_missing(job_id: int, canvas_id: int, missing_id: int) -> dict:

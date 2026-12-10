@@ -289,8 +289,10 @@ class Runner:
             self.lib.fail(job_id, str(e))
         except Exception as e:  # noqa: BLE001 — 버그도 작업 하나만 실패로 두고 실행기는 계속 돈다
             self.lib.fail(job_id, describe_error(e))
+            traceback.print_exc()  # 원래 오류 전체는 오류 기록(PC에만)에
             note(traceback.format_exc())
         finally:
+            self.lib.settle_stopped(job_id)  # 고치기를 그만둔 끝난 작업: 멈추면 완료로 (결과는 그대로)
             j = self.lib.job(job_id)
             if j.status == CANCELLED:
                 self.lib.clear_staging(job_id)
@@ -326,9 +328,18 @@ class EditWorker:
         self._todo: dict[int, float] = {}  # 작업 → 마지막으로 고친 때
         self._stopping = False
         self._thread = threading.Thread(target=self._loop, name="kotonoha-editor", daemon=True)
+        runner.events.subscribe(self._on_runner_event)
+
+    def _on_runner_event(self, ev: JobEvent) -> None:
+        """실행기가 끝난 작업을 '완료'로 돌렸는데 고친 것을 아직 내보내지 않았으면(고치기를 그만둔 작업) 마저 내보낸다."""
+        if ev.kind == "status" and ev.status == DONE and self._thread.is_alive() and not self.lib.job(ev.job_id).exported:
+            self.poke(ev.job_id)
 
     def start(self) -> None:
         self._thread.start()
+        # 지난번에 고친 뒤 내보내기 전에 꺼졌거나(조용히 기다리는 2초 안), 고치기를 그만둔 끝난 작업: 지금 마저 내보낸다
+        for job_id in self.lib.unexported_done():
+            self.poke(job_id)
 
     def stop(self, timeout: float = 3.0) -> None:
         with self._cv:

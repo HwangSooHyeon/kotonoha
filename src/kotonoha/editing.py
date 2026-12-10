@@ -187,14 +187,28 @@ def add_region(lib: Library, job_id: int, canvas_id: int, area) -> int:
     c = lib.canvas(canvas_id)
     if not c.detected:
         raise EditError(tr("아직 감지하지 않은 페이지입니다", "This page hasn't been scanned for text yet", "まだ文字を検出していないページです"))
-    return lib.add_region(canvas_id, _box(area, c.size)).tag
+    tag = lib.add_region(canvas_id, _box(area, c.size)).tag
+    _dirty_volume(lib, job_id, canvas_id)  # 다른 번역 언어도 이 영역을 번역해 그려 넣는다
+    return tag
+
+
+def sharing_jobs(lib: Library, job_id: int) -> list[int]:
+    """같은 권(묶음)의 다른 번역 언어 작업. 영역과 마스크 붓은 권에 속해서 함께 바뀐다 (취소한 작업은 빼고)."""
+    j = lib.job(job_id)
+    return [o.id for o in lib.jobs() if o.bundle_id == j.bundle_id and o.id != job_id and o.status != CANCELLED]
+
+
+def _dirty_volume(lib: Library, job_id: int, canvas_id: int) -> None:
+    """영역·붓을 바꿨다: 이 권의 모든 번역 언어에서 그 페이지를 다시 그리고 다시 내보낸다."""
+    for jid in (job_id, *sharing_jobs(lib, job_id)):
+        lib.dirty(jid, canvas_id)
 
 
 def remove_region(lib: Library, job_id: int, canvas_id: int, tag: int) -> None:
     """영역을 지운다 (글자가 아닌 것을 잡았거나, 다시 그리려고). 그 자리는 원본대로 돌아간다."""
     _check_job(lib, job_id, canvas_id)
     lib.remove_regions([_region(lib, canvas_id, tag).id])
-    lib.dirty(job_id, canvas_id)
+    _dirty_volume(lib, job_id, canvas_id)
 
 
 def merge_regions(lib: Library, job_id: int, canvas_id: int, tags: list[int]) -> int:
@@ -228,7 +242,7 @@ def merge_regions(lib: Library, job_id: int, canvas_id: int, tags: list[int]) ->
                             union(bubbles) if bubbles else None, "".join(d.ocr_text for d in dets), glyph)
     new = lib.insert_region(canvas_id, merged)
     lib.remove_regions([r.id for r in regs])
-    lib.dirty(job_id, canvas_id)
+    _dirty_volume(lib, job_id, canvas_id)
     return new.tag
 
 
@@ -257,13 +271,13 @@ def paint(lib: Library, job_id: int, canvas_id: int, strokes: list[dict]) -> Non
         lib.set_brush(canvas_id, 0, 0, None)
     else:
         lib.set_brush(canvas_id, new.x, new.y, new.mask)
-    lib.dirty(job_id, canvas_id)
+    _dirty_volume(lib, job_id, canvas_id)
 
 
 def clear_brush(lib: Library, job_id: int, canvas_id: int) -> None:
     _check_job(lib, job_id, canvas_id)
     lib.set_brush(canvas_id, 0, 0, None)
-    lib.dirty(job_id, canvas_id)
+    _dirty_volume(lib, job_id, canvas_id)
 
 
 def dismiss_missing(lib: Library, job_id: int, canvas_id: int, missing_id: int) -> None:

@@ -22,6 +22,7 @@ jobs:
       - run: uv sync --frozen
       - run: uv run kotonoha-cli assets fetch --fonts-only  # 식자 테스트용 (약 3MB). 모델은 받지 않음
       - run: uv run pytest -q
+        timeout-minutes: 15  # 실행기·파이프라인이 끝없이 돌면 멈춰 있지 말고 실패로
       - run: uv run kotonoha --self-test
 
   windows:
@@ -36,6 +37,7 @@ jobs:
       - run: uv sync --frozen
       - run: uv run kotonoha-cli assets fetch --fonts-only
       - run: uv run pytest -q  # 파일 잠금, 잠자기 방지, 경로 처리가 윈도우에서도 맞는지
+        timeout-minutes: 15
       - run: uv run pyinstaller packaging/kotonoha.spec --noconfirm --distpath dist --workpath build
       - name: self-test (bundled exe, no window)
         shell: pwsh

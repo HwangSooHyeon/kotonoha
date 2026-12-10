@@ -312,3 +312,42 @@ def test_reviewed_hides_flags_until_the_text_changes(done):
     E.edit_region(lib, job.id, c3.id, 1, {"translation": "나" * 1000})
     w.drain(job.id)
     assert "overflow" in line(lib, job, c3, 1).result.flags
+
+
+def test_region_edits_redraw_every_target_language_of_the_volume(done, tmp_path):
+    """영역·붓은 권에 속한다: 한국어 작업에서 지우면 같은 권의 영어 작업도 그 페이지를 다시 그리고 다시 내보낸다."""
+    lib, job, _ = done
+    en = lib.create_job(job.bundle_id, JobSpec(target="en", pilot=0), tmp_path / "vol [en]")
+    lib.claim(en.id)
+    lib.finish(en.id)
+    lib._update("UPDATE job SET exported_at=1 WHERE id=?", (en.id,))
+    c1 = page(lib, job, 0)
+    assert E.sharing_jobs(lib, job.id) == [en.id]
+    E.remove_region(lib, job.id, c1.id, 1)
+    assert not lib.job(en.id).exported and lib.unexported_done() == sorted([job.id, en.id])
+
+
+def test_edits_left_unexported_when_the_app_quit_are_exported_at_the_next_start(done):
+    lib, job, _ = done
+    lib._update("UPDATE job SET exported_at=NULL WHERE id=?", (job.id,))
+    w, _, _ = editor(lib)
+    poked = []
+    w.poke = poked.append
+    w.start()
+    w.stop()
+    assert poked == [job.id]
+
+
+def test_a_finished_job_settled_by_the_runner_is_exported(done):
+    """고치기를 그만둬 실행기가 '완료'로 돌린 작업: 고친 것이 남아 있으면 마저 내보낸다."""
+    from kotonoha.jobs import JobEvent
+
+    lib, job, _ = done
+    w, _, _ = editor(lib)
+    poked = []
+    w.poke = poked.append
+    w.start()
+    lib._update("UPDATE job SET exported_at=NULL WHERE id=?", (job.id,))
+    w.runner.events.publish(JobEvent(job.id, "status", DONE))
+    w.stop()
+    assert poked[-1:] == [job.id]

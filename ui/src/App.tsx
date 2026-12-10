@@ -260,7 +260,12 @@ function StatusBanners({ onSetup }: { onSetup: () => void }) {
             <div className="row gap-sm">
               {setup(m.login)}
               {authJob && (
-                <Button size="sm" icon="retry" onClick={() => jobAction(authJob.id, "resume").then(() => qc.invalidateQueries())}>
+                <Button size="sm" icon="retry" onClick={() =>
+                    jobAction(authJob.id, "resume")
+                      .catch((e) => notify(errText(e), "err"))
+                      .finally(() => qc.invalidateQueries())
+                  }
+                >
                   {m.retry}
                 </Button>
               )}

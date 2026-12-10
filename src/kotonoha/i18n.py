@@ -46,7 +46,12 @@ def describe_error(e: BaseException) -> str:
     if isinstance(e, PermissionError):
         return tr("파일에 쓸 권한이 없습니다: {p}", "No permission to write the file: {p}",
                   "ファイルに書き込む権限がありません: {p}", p=e.filename or e)
-    if type(e).__module__.startswith("httpx") or isinstance(e, (ConnectionError, TimeoutError)):
+    import socket
+    import urllib.error
+
+    if type(e).__module__.startswith("httpx") or isinstance(
+            e, (ConnectionError, TimeoutError, socket.gaierror, urllib.error.URLError)) and not isinstance(
+            e, urllib.error.HTTPError):
         return tr("인터넷 연결을 확인한 뒤 다시 시도해 주세요. ({e})", "Check your internet connection and try again. ({e})",
                   "インターネット接続を確認してから、もう一度試してください。({e})", e=type(e).__name__)
     return tr("예상하지 못한 오류가 났습니다: {e}", "Something unexpected went wrong: {e}", "予期しないエラーが発生しました: {e}",

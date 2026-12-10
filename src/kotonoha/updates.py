@@ -27,7 +27,7 @@ import webbrowser
 from collections.abc import Callable
 from pathlib import Path
 
-from .i18n import tr
+from .i18n import describe_error, tr
 
 REPO = "HwangSooHyeon/kotonoha"
 RELEASES = f"https://github.com/{REPO}/releases"
@@ -120,7 +120,7 @@ class Updater:
             except Exception as e:  # noqa: BLE001 — 오프라인 등: 다음에 다시
                 self.checked_at = time.time()
                 self._set("failed", tr("새 버전을 확인하지 못했습니다: {e}", "Couldn't check for updates: {e}",
-                                       "新しいバージョンを確認できませんでした: {e}", e=e))
+                                       "新しいバージョンを確認できませんでした: {e}", e=describe_error(e)))
                 return self.to_dict()
             self.checked_at = time.time()
             version = str(d.get("tag_name") or "").lstrip("v")

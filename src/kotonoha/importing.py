@@ -13,6 +13,8 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from PIL import Image
 
+from .i18n import tr
+
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".avif"}
 ARCHIVE_EXTS = {".zip", ".cbz"}
 
@@ -37,7 +39,8 @@ def safe_rel_path(name: str) -> PurePosixPath:
         or any(_DRIVE.match(part) or "\0" in part for part in p.parts)
         or PureWindowsPath(name).anchor
     ):
-        raise ImportError_(f"unsafe path in bundle: {name!r}")
+        raise ImportError_(tr("묶음 안에 안전하지 않은 경로가 있습니다: {n}", "The archive contains an unsafe path: {n}",
+                              "アーカイブに安全でないパスがあります: {n}", n=repr(name)))
     return p
 
 
@@ -82,8 +85,9 @@ def read_zip_member(source: Path, rel: PurePosixPath) -> bytes:
 
 def folder_files(source: Path) -> list[PurePosixPath]:
     """폴더 묶음 안의 파일. 바로가기(심볼릭 링크)는 따라가지 않는다: 폴더 밖 파일이 AI로 가거나 결과에 복사되지 않게."""
+    root = source.resolve()
     return [PurePosixPath(p.relative_to(source).as_posix()) for p in source.rglob("*")
-            if p.is_file() and not p.is_symlink()]
+            if p.is_file() and not p.is_symlink() and not p.is_junction() and p.resolve().is_relative_to(root)]
 
 
 def folder_path(source: Path, rel: PurePosixPath) -> Path:
@@ -182,12 +186,14 @@ def read_bundle(source: Path, legacy: bool = False) -> Bundle:
             with zipfile.ZipFile(source) as z:
                 names = list(zip_entries(z, legacy))
         except zipfile.BadZipFile as e:
-            raise ImportError_(f"not a zip file: {source}") from e
+            raise ImportError_(tr("zip 파일이 아니거나 깨져 있습니다.", "Not a zip file, or the file is damaged.",
+                                  "zip ファイルではないか、壊れています。")) from e
         kind = "zip"
     else:
-        raise ImportError_(f"unsupported input (folder, .zip, .cbz): {source}")
+        raise ImportError_(tr("폴더, .zip, .cbz만 가져올 수 있습니다.", "Only folders, .zip and .cbz can be imported.",
+                              "取り込めるのはフォルダ、.zip、.cbz だけです。"))
     images = [n for n in names if n.suffix.lower() in IMAGE_EXTS and not _is_hidden(n)]
     if not images:
-        raise ImportError_(f"no images in {source}")
+        raise ImportError_(tr("이미지가 없습니다.", "There are no images in it.", "画像がありません。"))
     images.sort(key=lambda n: natural_key(str(n)))
     return Bundle(source, kind, tuple(images), legacy and kind == "zip")

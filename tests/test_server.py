@@ -533,3 +533,62 @@ def test_engine_errors_follow_the_screen_language(api, tmp_path):
     ja = {**H, "X-Kotonoha-Lang": "ja"}
     r = client.post("/api/bible-file/import", headers=ja, json={"path": str(bad)})
     assert r.status_code == 422 and r.json()["detail"] == "Kotonoha の設定集ファイルではありません。", r.text
+
+
+def _custom_conn(preset="balanced"):
+    class Conn:
+        def to_dict(self):
+            return {"preset": preset, "pilot": True,
+                    "custom": {"analysis": "gpt-6.2-astra:high", "translation": "gpt-6.2-sol:medium"}}
+
+    return Conn()
+
+
+def test_translating_again_uses_the_saved_custom_combo(api, tmp_path):
+    client, st, lib = api
+    st.conn = _custom_conn()
+    b = lib.add_bundle(make_bundle(tmp_path / "vol")[0])
+    j = lib.job(client.post(f"/api/bundles/{b.id}/translate", headers=H, json={"target": "ko"}).json()["id"])
+    assert (j.spec.analysis.model, j.spec.translation.model) == ("gpt-6.2-astra", "gpt-6.2-sol")
+
+
+def test_a_preset_the_screen_picks_wins_over_the_saved_custom_combo(api, tmp_path):
+    client, st, lib = api
+    st.conn = _custom_conn()
+    b = lib.add_bundle(make_bundle(tmp_path / "vol")[0])
+    r = client.post(f"/api/bundles/{b.id}/translate", headers=H, json={"target": "ko", "preset": "balanced"})
+    j = lib.job(r.json()["id"])
+    assert not j.spec.analysis.model.startswith("gpt-") and not j.spec.translation.model.startswith("gpt-")
+
+
+def test_every_api_route_requires_the_token(api):
+    """화면 밖(브라우저의 다른 페이지 등)에서 127.0.0.1의 엔진을 부르지 못하게: /api 경로는 모두 토큰을 검사한다."""
+    client, _, _ = api
+    from fastapi.routing import APIRoute
+
+    routes = [r for r in client.app.routes if isinstance(r, APIRoute) and r.path.startswith("/api/")]
+    assert len(routes) > 40
+    unguarded = [r.path for r in routes if not any(d.call.__name__ == "require_token" for d in r.dependant.dependencies)]
+    assert unguarded == []
+
+
+def test_more_engine_errors_follow_the_screen_language(api, tmp_path):
+    client, st, lib = api
+    ja = {**H, "X-Kotonoha-Lang": "ja"}
+    newer = tmp_path / "new.kotonoha-bible.json"
+    newer.write_text('{"format": "kotonoha-bible", "version": 999, "bibles": {}}')
+    st.picked.add(str(newer))
+    r = client.post("/api/bible-file/import", headers=ja, json={"path": str(newer)})
+    assert r.status_code == 422 and "アプリを更新してください" in r.json()["detail"]
+
+    b = lib.add_bundle(make_bundle(tmp_path / "vol")[0])
+    from kotonoha.library import JobSpec
+
+    j = lib.create_job(b.id, JobSpec(), tmp_path / "vol [ko]")
+    r = client.post(f"/api/jobs/{j.id}/approve", headers=ja)
+    assert r.status_code == 409 and "ジョブの状態が変わった" in r.json()["detail"]
+    r = client.put(f"/api/jobs/{j.id}/export", headers=ja, json={"options": {"folder": str(tmp_path / "gone")}})
+    assert r.status_code == 400 and r.json()["detail"].startswith("保存先のフォルダが見つかりません")
+    lib.cancel(j.id)
+    r = client.put(f"/api/jobs/{j.id}/export", headers=ja, json={"options": {}})
+    assert r.status_code == 409 and r.json()["detail"] == "キャンセルしたジョブです。"

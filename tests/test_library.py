@@ -437,8 +437,28 @@ def test_cancelling_a_finished_job_that_came_back_to_fix_keeps_its_results(lib, 
     lib.reopen(j.id)
     lib.claim(j.id)
     assert lib.cancel(j.id) and lib.job(j.id).status == PAUSED  # 고치는 중이면 멈춘다 (실행기가 치우지 않게)
+    assert lib.settle_stopped(j.id) and lib.job(j.id).status == DONE  # 실행기가 멈추면 완료로
     fresh = job_for(lib, tmp_path, "w")
     assert lib.cancel(fresh.id) and lib.job(fresh.id).status == CANCELLED  # 끝난 적 없는 작업은 그대로 취소
+
+    for leave in ("wait", "fail"):  # 고치러 돌아와 한도를 기다리거나 실패한 끝난 작업도 완료로 (남은 오류·시각은 지운다)
+        lib.reopen(j.id)
+        lib.claim(j.id)
+        lib.wait(j.id, 9e9, "limit") if leave == "wait" else lib.fail(j.id, "boom")
+        assert lib.cancel(j.id)
+        k = lib.job(j.id)
+        assert (k.status, k.error, k.resume_at, k.pause_reason) == (DONE, "", None, "")
+
+
+def test_a_hidden_finished_job_requeued_by_a_bible_edit_shows_again(lib, tmp_path):
+    a = job_for(lib, tmp_path, "a", work="A")
+    lib.save_bible(a.id, {"summary": "s", "characters": [{"id": "mayu", "name_target": "마유"}]})
+    lib.claim(a.id)
+    lib.finish(a.id)
+    assert lib.hide_job(a.id)
+    lib.save_bible_edit(a.work_id, "ko", {"characters": [{"id": "mayu", "name_target": "마유코"}]}, 1, {a.id}, {})
+    k = lib.job(a.id)
+    assert k.status == QUEUED and not k.hidden
 
 
 def test_a_job_that_runs_again_shows_in_the_list_again(lib, tmp_path):

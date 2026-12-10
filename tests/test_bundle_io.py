@@ -225,3 +225,19 @@ def test_folder_bundles_do_not_follow_shortcuts(tmp_path):
         b.read(PurePosixPath("002.jpg"))
     with pytest.raises(FileNotFoundError):
         read_member(vol, "folder", PurePosixPath("002.jpg"))
+
+
+def test_import_errors_follow_the_screen_language(tmp_path):
+    from kotonoha import i18n
+
+    empty = tmp_path / "empty.zip"
+    with zipfile.ZipFile(empty, "w") as z:
+        z.writestr("readme.txt", "x")
+    bad = tmp_path / "bad.cbz"
+    bad.write_bytes(b"not a zip")
+    i18n.set_lang("ja")
+    for src, text in ((empty, "画像がありません。"), (bad, "zip ファイルではないか、壊れています。")):
+        with pytest.raises(ImportError_) as e:
+            read_bundle(src)
+        assert str(e.value) == text  # 경로는 화면이 따로 보인다
+    i18n.set_lang("ko")
