@@ -19,9 +19,11 @@ notice_file.parent.mkdir(exist_ok=True)
 notice_file.write_text(notices.notices(), encoding="utf-8")
 
 linux = sys.platform.startswith("linux")
+icons = root / "packaging" / "icons"  # 앱 아이콘 (packaging/icons/make.py 가 만든다)
 datas = [(str(root / "ui" / "dist"), "ui/dist"), (str(notice_file), "."), (str(root / "LICENSE"), ".")]
 excludes = ["tkinter"]
 if linux:
+    datas.append((str(icons / "icon-512.png"), "icons"))  # 창 아이콘 (GTK는 실행 파일에서 읽지 않는다)
     # Linux (ADR-0009): GTK·WebKitGTK는 시스템 것을 쓴다. gi.repository.* 훅은 GTK 전체와 그 자료를 싣으므로 막는다
     # (실행할 때 gi가 시스템 typelib에서 불러온다). Qt 백엔드는 PyQt가 GPL이라 쓰지 않는다.
     excludes += [f"gi.repository.{m}" for m in ("Gtk", "Gdk", "GdkPixbuf", "Gio", "GLib", "GObject", "Pango", "PangoCairo",
@@ -82,6 +84,7 @@ exe = EXE(
     exclude_binaries=True,
     name="Kotonoha",
     console=False,
+    icon=str(icons / "icon.ico") if sys.platform == "win32" else None,  # Windows: exe·작업 표시줄·창 아이콘
     codesign_identity=None,  # 서명은 빌드 뒤 packaging/macos/sign.sh 에서
 )
 if sys.platform == "darwin":
@@ -101,6 +104,7 @@ if sys.platform == "darwin":
     app = BUNDLE(
         coll,
         name="Kotonoha.app",
+        icon=str(icons / "icon.icns"),
         bundle_identifier="io.github.hwangsoohyeon.kotonoha",
         version=__version__,
         info_plist={

@@ -31,6 +31,7 @@ Compression=lzma2
 SolidCompression=yes
 CloseApplications=yes
 RestartApplications=no
+SetupIconFile=..\icons\icon.ico
 UninstallDisplayIcon={app}\Kotonoha.exe
 UninstallDisplayName=Kotonoha
 WizardStyle=modern

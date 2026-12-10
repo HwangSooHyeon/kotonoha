@@ -28,7 +28,7 @@ chmod +x "$work/appimagetool"
 app="$work/Kotonoha.AppDir"
 mkdir -p "$app/usr/lib"
 cp -a "$root/dist/Kotonoha" "$app/usr/lib/kotonoha"
-cp "$root/ui/public/app-icon.png" "$app/kotonoha.png"
+cp "$root/packaging/icons/icon-512.png" "$app/kotonoha.png"
 ln -s kotonoha.png "$app/.DirIcon"
 cat > "$app/kotonoha.desktop" <<DESKTOP
 [Desktop Entry]
