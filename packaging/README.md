@@ -51,3 +51,22 @@ dist\Kotonoha\Kotonoha.exe --self-test-ui --self-test-out selftest-ui.json
 
 - GitHub Actions의 `build` 워크플로가 `windows-latest`에서 빌드하고, 묶은 exe로 자체 점검(`--self-test`, 실제 WebView2 창을 띄우는 `--self-test-ui`)까지 한 뒤 `Kotonoha-windows-x64` 아티팩트로 올린다(7일 보관).
 - 코드 서명은 SignPath Foundation(오픈소스 무료) 승인 뒤에 붙인다. 그 전까지는 서명 없이 배포하고, SmartScreen 경고를 넘기는 방법("추가 정보 → 실행")을 안내한다.
+
+## Linux (AppImage)
+
+- CI(`linux` 작업, Ubuntu 22.04)에서 빌드한다. 이 맥에서는 만들지 않는다. glibc 2.35 이상인 배포판에서 돈다.
+- GTK 3·WebKitGTK 4.1은 싣지 않고 사용자 시스템의 것을 쓴다([ADR-0009](../docs/adr/0009-linux-appimage-lgpl-gui-exception.md)).
+  - 싣는 것: Python·앱, PyGObject·pycairo(.py 파일 그대로), libgirepository-1.0, libffi, 그리고 gobject-introspection이 만든 기본 typelib
+    (시스템에 없을 때만 쓴다). GTK·WebKit의 typelib는 싣지 않는다.
+  - spec이 시스템 라이브러리를 이 둘 말고는 빼고, 다른 것이 섞이면 빌드를 멈춘다.
+- `packaging/linux/build-appimage.sh <버전>`이 `dist/Kotonoha`를 AppImage로 싼다. appimagetool과 런타임은 고정한 판을 받아 체크섬을 확인한다.
+- `linux-distros` 작업이 Ubuntu 24.04·Debian 12·Fedora·Arch·openSUSE 컨테이너에서 AppImage로 창을 띄운다(Xvfb, `--self-test-ui`).
+  WebKitGTK가 없는 Ubuntu(아무것도 없는 것, GTK만 있는 것)에서는 창 대신 설치 명령을 알리고 끝나는지 본다.
+  자체 시험 결과와, 그냥 켰을 때 터미널(stderr)에 나오는 안내를 둘 다 본다. 화면이 없을 때의 안내도 본다.
+- 같은 작업이 LGPL 소스(`Kotonoha-<버전>-linux-lgpl-sources.tar.gz`: PyGObject·pycairo sdist, Ubuntu의 gobject-introspection 소스(설치된 판과 같은지 확인),
+  AppImage 런타임과 그 안에 묶인 libfuse·squashfuse 소스(해시 확인))를 만든다. 태그를 올리면 `release` 작업이 Windows 파일과 함께 초안 릴리스에 올리고 체크섬을 합친다.
+
+```sh
+dist/Kotonoha/Kotonoha --self-test-ui                                   # 묶은 앱 (가상 화면이면 xvfb-run -a)
+APPIMAGE_EXTRACT_AND_RUN=1 dist/Kotonoha-<버전>-linux-x86_64.AppImage --self-test-ui   # FUSE가 없는 곳
+```

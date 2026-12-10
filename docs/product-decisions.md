@@ -39,7 +39,7 @@
 
 - macOS, Windows, Linux용으로 배포한다. Apache-2.0 오픈소스이고 무료다([ADR-0003](./adr/0003-apache-2-permissive-dependencies-only.md)). Linux는 2026-12-06에 더했다([ADR-0009](./adr/0009-linux-appimage-lgpl-gui-exception.md)).
 - 허용형 라이선스(MIT, Apache, BSD, OFL)의 코드, 모델, 글꼴만 쓴다. GPL, AGPL, 비상업 라이선스는 쓰지 않는다.
-  - 예외: Linux 판에서 창을 띄우는 GTK 부품(PyGObject, GTK, WebKitGTK)은 LGPL이다. 고치지 않고 갈아 끼울 수 있는 별도 파일로 싣고, 라이선스 원문과 소스를 함께 제공한다([ADR-0009](./adr/0009-linux-appimage-lgpl-gui-exception.md)).
+  - 예외: Linux 판에서 창을 띄우는 부품은 LGPL이다. GTK·WebKitGTK는 싣지 않고 사용자 시스템의 것을 쓴다(2026-12-11 개정). 싣는 것(PyGObject, pycairo, gobject-introspection의 libgirepository-1.0과 기본 typelib, AppImage 런타임 안의 libfuse)은 라이선스 원문과 소스를 릴리스에 함께 올린다. 앱 쪽 부품은 고치지 않고 갈아 끼울 수 있는 별도 파일로 둔다([ADR-0009](./adr/0009-linux-appimage-lgpl-gui-exception.md)).
   - 예외: 이미지 처리에 쓰는 OpenCV(`opencv-python-headless`)는 pip 판에 LGPL인 FFmpeg 라이브러리가 별도 파일로 함께 들어 있다(macOS 약 17MB). 앱은 영상 기능을 쓰지 않지만 cv2가 이들에 연결돼 있어 뺄 수 없다. GTK와 같은 조건(고치지 않고 동적으로 연결, 라이선스 원문과 소스 위치를 `THIRD_PARTY_NOTICES.txt`에 싣는다)으로 허용한다 (2026-12-10, 배포 전 점검에서 발견). OpenCV를 BSD 라이브러리(scipy, scikit-image)로 바꾸는 것은 지우기·식자 품질 재검증이 필요해 v1 뒤에 검토한다.
 - Koharu를 포크하지 않고 새로 만든다. 모델과 문서화된 알고리즘만 출처를 밝히고 가져다 쓴다([ADR-0004](./adr/0004-own-app-reuse-components-not-fork-koharu.md)).
 - 화면은 React로 만들고 pywebview 창에 띄운다. 엔진은 Python(onnxruntime, OpenCV)이다. 둘을 실행 파일 하나로 묶는다([ADR-0007](./adr/0007-react-ui-in-pywebview-python-engine.md)).
@@ -48,14 +48,14 @@
   - 채널: GitHub Releases
   - Windows: 설치 파일과 포터블 버전
   - macOS: `.dmg`
-  - Linux: AppImage(x86_64)
+  - Linux: AppImage(x86_64, glibc 2.35 이상). 시스템의 WebKitGTK 4.1을 쓰고, 없으면 설치 명령을 알린다
 - 코드 서명:
   - macOS: 이미 있는 Apple Developer 계정으로 서명하고 공증한다.
   - Windows: 무료 오픈소스 서명 서비스(SignPath Foundation 등)를 신청하고, 승인 전까지는 서명 없이 배포하면서 안내한다.
   - Linux: 서명하지 않는다. 릴리스의 `SHA256SUMS.txt`로 확인한다.
 - 자동 업데이트: 앱을 켤 때 새 버전을 확인해서 알리고, 사용자가 누르면 업데이트한다. 번역 작업이 진행 중이면 미룬다.
   - M8: 설치 파일(macOS DMG, Windows 설치 파일)을 받아 릴리스의 `SHA256SUMS.txt`로 확인하고 연다. 포터블 판은 릴리스 페이지를 연다. 확인은 설정에서 끌 수 있다.
-  - Linux(계획): 새 AppImage를 받아 체크섬을 확인하고 바꿔 끼운다([ADR-0009](./adr/0009-linux-appimage-lgpl-gui-exception.md)).
+  - Linux: 새 AppImage를 받아 체크섬을 확인하고, 지금 쓰는 파일(같은 경로)을 바꿔 끼운 뒤 앱이 닫히면 새것을 켠다. 그 폴더에 쓸 수 없으면 릴리스 페이지를 연다([ADR-0009](./adr/0009-linux-appimage-lgpl-gui-exception.md)).
 - AI 모델 파일은 처음 실행할 때 필요한 것만 받는다. 검증한 버전을 우리 GitHub Releases에 고정해 두고 거기서 받는다.
   - M8: 묶음(공통, 원문 언어별 인식, 번역 언어별 글꼴)으로 받는다. 첫 실행에는 공통과 고른 언어만 받고, 다른 언어는 그 언어의 작업이 시작할 때 받는다.
   - 미러가 없거나 다르면 원래 배포처의 고정 커밋에서 받는다. 어디서 받든 체크섬이 같아야 쓴다.

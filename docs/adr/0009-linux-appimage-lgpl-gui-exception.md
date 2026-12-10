@@ -29,3 +29,33 @@ ADR-0003이 허용형만 고집한 이유 하나는 나중에 비공개·유료 
 - 처리 장치는 CPU다. GPU 가속은 v1 범위가 아니다.
 - CI에 Linux 빌드와 `--self-test-ui`(가상 화면 Xvfb)를 더한다.
 - 코드 서명은 없다. 릴리스의 `SHA256SUMS.txt`로 확인한다.
+
+## 개정 (2026-12-11): GTK·WebKitGTK는 시스템 것을 쓴다
+
+처음 결정은 GTK·WebKitGTK까지 AppImage에 싣는 것이었다. 만들기 전에 알아보니 WebKitGTK는 화면을 그리는 보조 프로그램
+(WebKitWebProcess 등)을 빌드 때 정해진 경로에서만 찾고, 이를 바꾸는 환경 변수는 개발용 빌드에서만 듣는다. 다른 앱은 라이브러리
+파일 안의 경로 글자를 바꿔 끼워 피하는데, 그렇게 만든 AppImage가 Ubuntu 밖의 배포판(Arch 등)이나 Wayland에서 깨진다는
+보고가 많다. 우리에게는 Linux 기기가 없어 그런 문제를 직접 찾을 수 없다. 그래서 바꿨다(사람이 결정).
+
+- AppImage에는 Python·앱 코드와 창을 잇는 Python 부품(PyGObject, pycairo)만 싣는다. GTK 3·WebKitGTK 4.1·glib·cairo는 사용자
+  시스템의 것을 쓴다. 보조 프로그램 경로 문제가 없고, 그래픽 드라이버·Wayland와도 시스템이 맞춘 그대로 쓴다.
+- 시스템에 없을 수 있는 두 라이브러리만 함께 싣는다: libgirepository-1.0(LGPL, PyGObject가 쓴다), libffi(MIT).
+- typelib(타입 정보)도 시스템 것을 쓴다. GTK·WebKit의 typelib는 싣지 않는다(Debian·Ubuntu는 `gir1.2-webkit2-4.1`을 따로 깐다).
+  시스템에 없을 때를 위해 libgirepository와 같은 gobject-introspection 소스에서 만든 기본 typelib만 싣는다(GLib·GObject·Gio와
+  xlib·cairo·freetype2 같은 바탕 타입 정보). Arch는 이것을 따로 나눈 패키지에 두어 없을 때가 있다(CI에서 확인).
+- PyGObject·pycairo는 실행 파일 안이 아니라 `_internal/gi`·`_internal/cairo`에 .py 파일 그대로 둔다(바꿔 끼울 수 있게).
+- WebKitGTK 4.1이 없으면 창 대신 배포판에 맞는 설치 명령을 알리고 끝낸다(`kotonoha/linux.py`). typelib만 보지 않고 실제
+  라이브러리 함수를 한 번 불러 확인한다. 화면(DISPLAY·WAYLAND_DISPLAY)이 없으면 그것을 알린다.
+- 빌드는 Ubuntu 22.04(glibc 2.35)에서 한다. PyGObject는 3.50까지만 쓸 수 있다(3.51부터 glib 2.80이 필요하다).
+- 묶은 앱이 켜질 때 바꾼 `LD_LIBRARY_PATH`는 자식 프로그램에게 원래 값으로 돌려준다(WebKit 보조 프로그램, xdg-open, claude).
+- LGPL 예외의 대상은 그대로 "창을 띄우는 부품"이다. 싣는 것은 PyGObject·pycairo와 gobject-introspection의
+  libgirepository-1.0·기본 typelib이고, 소스는 릴리스마다 `Kotonoha-<버전>-linux-lgpl-sources.tar.gz`로 함께 올린다.
+- AppImage 런타임(type2-runtime, MIT)은 AppImage 프로젝트가 Alpine에서 빌드한 것이다. 그 안에 libfuse 3.15.0(LGPL 2.1, 런타임
+  빌드가 패치한다), squashfuse 0.5.2(BSD), zstd(BSD), zlib, musl(MIT), mimalloc(MIT)이 정적으로 들어 있다. 파일 맨 앞에 붙는
+  별도 실행부이고 우리 코드와 연결되지 않는다. 런타임·libfuse·squashfuse 소스를 같은 묶음에 넣고, 각 라이선스 원문을 고지에
+  싣는다(`packaging/linux/runtime-licenses.txt`). `--appimage-extract`로 런타임 없이 실행할 수 있음도 고지에 적는다.
+- 검증: CI가 Ubuntu 24.04·Debian 12·Fedora·Arch·openSUSE 컨테이너에서 AppImage로 실제 창을 띄우고(Xvfb), WebKitGTK가 없는
+  시스템(아무것도 없는 것, GTK만 있는 것)에서 설치 안내가, 화면이 없을 때 그 안내가 나오는지 본다. 실제 사용 문제는 Linux 사용자의 피드백(Issues)으로 받는다.
+- 앞의 "새로 더할 곳" 가운데 업데이트(AppImage 바꿔 끼우기), 잠자기 막기(`systemd-inhibit`), 기본 글꼴 경로, 키체인이 없을 때의
+  안내를 이 개정과 함께 넣었다. 앱 아이콘 바꾸기는 다른 운영체제에도 아직 없어 따로 한다.
+

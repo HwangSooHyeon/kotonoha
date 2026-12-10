@@ -74,6 +74,14 @@ def _pil_font(path: str, index: int, size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(path, size, index=index)
 
 
+# Linux의 Noto CJK (index 1 = KR). 배포판마다 경로가 다르다: Debian·Ubuntu, Fedora, Arch, openSUSE
+LINUX_CJK = [("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", 1),
+             ("/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc", 1),
+             ("/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Bold.ttc", 1),
+             ("/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc", 1),
+             ("/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc", 1)]
+
+
 def system_fallbacks() -> list[FontFace]:
     """사용자 PC에 있는 한국어·일본어 글꼴(대체용). 앱에 넣지 않는다."""
     cands = {
@@ -81,7 +89,7 @@ def system_fallbacks() -> list[FontFace]:
                    ("/System/Library/Fonts/Apple Symbols.ttf", 0)],
         "win32": [("C:/Windows/Fonts/malgunbd.ttf", 0), ("C:/Windows/Fonts/malgun.ttf", 0), ("C:/Windows/Fonts/YuGothB.ttc", 0),
                   ("C:/Windows/Fonts/seguisym.ttf", 0)],
-    }.get(sys.platform, [("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", 1)])
+    }.get(sys.platform, LINUX_CJK)
     return [FontFace(Path(p), i) for p, i in cands if Path(p).exists()]
 
 

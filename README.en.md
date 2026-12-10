@@ -61,7 +61,7 @@ You're responsible for what you translate and how you use it.
 ### Logins and keys
 
 - The app never asks for your password. You sign in on each company's own page in your browser.
-- API keys and the ChatGPT login token are kept only in your system's secure storage (Keychain on macOS, Credential Manager on Windows).
+- API keys and the ChatGPT login token are kept only in your system's secure storage (Keychain on macOS, Credential Manager on Windows, a Secret Service keychain such as GNOME Keyring on Linux).
 - When you sign in with ChatGPT, the app also sends OpenAI a random ID for this computer (`ext_agent_host_id`).
   It's created once, the first time you sign in, and stays the same after that. It isn't derived from your email or account.
 - "Disconnect" for ChatGPT asks OpenAI to revoke the token, then deletes the copy on your computer.
@@ -82,14 +82,27 @@ Download it from [Releases](https://github.com/HwangSooHyeon/kotonoha/releases).
 |---|---|---|
 | macOS | `Kotonoha-<version>-macos-arm64.dmg` (signed and notarized) | Apple Silicon, macOS 12 or later |
 | Windows | `…-windows-x64-setup.exe` (installer, no admin rights needed) or `…-portable.zip` | 64-bit Windows 10 or 11, WebView2 (included with Windows 11) |
+| Linux | `…-linux-x86_64.AppImage` | x86_64, glibc 2.35 or later (Ubuntu 22.04 and newer, etc.), WebKitGTK 4.1 |
 
-- **Both**: 8GB of RAM or more and about 1GB of disk space. No GPU needed; everything runs on the CPU.
+- **All**: 8GB of RAM or more and about 1GB of disk space. No GPU needed; everything runs on the CPU.
   - Disk: about 820MB for models and fonts, plus 20–50MB of translation data per volume
 - **Windows**: the build isn't code-signed yet (I plan to apply to the SignPath Foundation). If SmartScreen shows a warning,
   click "More info", then "Run anyway".
+- **Linux**: make the file executable (`chmod +x`) and open it.
+  - The window uses your system's WebKitGTK 4.1. If it's missing, the app shows the install command for your distribution.
+    - Ubuntu, Debian: `sudo apt install libwebkit2gtk-4.1-0 gir1.2-webkit2-4.1`
+    - Fedora: `sudo dnf install webkit2gtk4.1`
+    - Arch: `sudo pacman -S webkit2gtk-4.1`
+    - openSUSE: `sudo zypper install libwebkit2gtk-4_1-0 typelib-1_0-WebKit2-4_1`
+  - Saving an API key or the ChatGPT sign-in needs a keychain that supports Secret Service.
+    - GNOME Keyring is the usual one. On KDE, turn on KWallet's Secret Service support.
+  - It isn't code-signed. Verify it with `SHA256SUMS.txt`.
+  - I haven't been able to test it on a Linux machine (CI only checks that the window opens on Ubuntu, Debian, Fedora,
+    Arch and openSUSE). If something goes wrong, please tell me in [Issues](https://github.com/HwangSooHyeon/kotonoha/issues).
 - **Updates**: the app tells you when a new version is out. Click it to download the installer (checksum verified) and open it.
   - If a translation is running, the update waits until it's done.
   - The portable build opens the releases page instead.
+  - On Linux it replaces the AppImage you're running and restarts. If it can't write to that folder, it opens the releases page.
 
 ### Speed and usage
 

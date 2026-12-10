@@ -38,7 +38,7 @@ from types import SimpleNamespace
 import httpx
 
 from .ai.provider import AuthRequired, Transient
-from .i18n import tr
+from .i18n import no_keyring, tr
 
 AUTHORIZE = "https://auth.openai.com/api/accounts/authorize"
 TOKEN = "https://auth.openai.com/api/accounts/oauth/token"
@@ -122,11 +122,14 @@ class ChatGPTStore:
 
     def save_refresh_token(self, token: str) -> None:
         kr = self._keyring()
-        old = kr.get_password(KEYRING_SERVICE, f"{KEYRING_USER}#n")
         parts = [token[i:i + CHUNK] for i in range(0, len(token), CHUNK)]
-        for i, p in enumerate(parts):
-            kr.set_password(KEYRING_SERVICE, f"{KEYRING_USER}#{i}", p)
-        kr.set_password(KEYRING_SERVICE, f"{KEYRING_USER}#n", str(len(parts)))
+        try:
+            old = kr.get_password(KEYRING_SERVICE, f"{KEYRING_USER}#n")
+            for i, p in enumerate(parts):
+                kr.set_password(KEYRING_SERVICE, f"{KEYRING_USER}#{i}", p)
+            kr.set_password(KEYRING_SERVICE, f"{KEYRING_USER}#n", str(len(parts)))
+        except Exception as e:  # 키체인이 없거나 잠겼다 (D-Bus 오류 포함): 로그인 실패로 보이고 무엇을 할지 안내한다
+            raise no_keyring(e) from e
         for i in range(len(parts), int(old or 0)):  # 전보다 짧아졌으면 남은 조각을 지운다
             with suppress(Exception):
                 kr.delete_password(KEYRING_SERVICE, f"{KEYRING_USER}#{i}")

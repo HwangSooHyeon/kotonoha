@@ -370,6 +370,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("paths", nargs="*", type=Path, help="열면서 가져올 zip·CBZ·폴더")
     a = ap.parse_args(argv)
     self_test = a.self_test or a.self_test_ui or a.self_test_drop is not None
+    if sys.platform.startswith("linux"):  # 시스템 프로그램이 묶은 라이브러리를 쓰지 않게, 시스템 GTK·WebKitGTK를 쓰게 (linux.py)
+        from . import linux
+
+        linux.prepare()
     # 창 모드 exe(PyInstaller)에서는 sys.stdout/stderr가 None이라 로깅·uvicorn이 깨진다 → 로그 파일로.
     # 자체 시험은 결과를 표준 출력과 --self-test-out 파일로 내므로 건드리지 않는다.
     if not self_test and (sys.stdout is None or getattr(sys, "frozen", False)):
@@ -401,6 +405,14 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if ui_ok or a.dev else 1
         finally:
             engine.stop()
+
+    if sys.platform.startswith("linux") and (msg := linux.check()) is not None:
+        engine.stop()  # 화면이 없거나 WebKitGTK가 없다: 무엇을 할지 알리고 끝낸다 (linux.check)
+        if a.self_test_ui or a.self_test_drop is not None:
+            report({"ui": "error", "error": msg}, a.self_test_out)
+        else:
+            linux.tell(msg)
+        return 1
 
     import webview  # 창이 필요할 때만 불러온다 (self-test/CI에서는 GUI 없이)
 

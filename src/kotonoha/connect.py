@@ -36,7 +36,7 @@ from .ai.claude_cli import ClaudeCodeCLI, find_claude
 from .ai.provider import Block, Completion
 from .backdrop import MODES as BACKDROP_MODES
 from .backdrop import version as backdrop_version
-from .i18n import describe_error, tr
+from .i18n import describe_error, no_keyring, tr
 
 log = logging.getLogger(__name__)
 DISK_MARGIN = 200 * 1024 * 1024  # 받을 크기에 더해 남겨 둘 공간
@@ -342,7 +342,10 @@ class KeyStore:
     def save(self, key: str) -> None:
         import keyring
 
-        keyring.set_password(KEYRING_SERVICE, self.user, key)
+        try:
+            keyring.set_password(KEYRING_SERVICE, self.user, key)
+        except Exception as e:  # 키체인이 없거나 잠겼다 (Linux의 Secret Service·D-Bus 오류 포함): 저장을 막고 안내 (ADR-0009)
+            raise no_keyring(e) from e
 
     def delete(self) -> None:
         import keyring

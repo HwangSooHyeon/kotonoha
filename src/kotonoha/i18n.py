@@ -34,6 +34,25 @@ def tr(ko: str, en: str, ja: str, **kw) -> str:
     return s.format(**kw) if kw else s
 
 
+def no_keyring(e: BaseException) -> ValueError:
+    """운영체제 키체인에 넣지 못했을 때. Linux에서 Secret Service(GNOME 키링 등)가 없거나, 잠금 해제를 취소했을 때 흔하다.
+    keyring의 오류(KeyringError)만이 아니라 그 아래 D-Bus 오류(secretstorage·jeepney)도 이리로 온다."""
+    from keyring.errors import KeyringLocked
+
+    if isinstance(e, KeyringLocked) or type(e).__name__ in ("LockedException", "PromptDismissedException"):
+        return ValueError(tr("키체인이 잠겨 있어 로그인 정보를 저장하지 못했습니다. 잠금 해제 창에서 암호를 넣은 뒤 다시 시도해 주세요.",
+                             "The keychain is locked, so the sign-in couldn't be saved. Unlock it when asked, then try again.",
+                             "キーチェーンがロックされているため、サインイン情報を保存できませんでした。ロック解除の画面でパスワードを"
+                             "入力してから、もう一度お試しください。"))
+    return ValueError(tr("로그인 정보를 안전하게 저장할 곳(운영체제 키체인)을 쓸 수 없습니다. Linux라면 Secret Service를 지원하는 "
+                         "키체인(GNOME 키링 등)이 설치되어 켜져 있는지 확인해 주세요. ({e})",
+                         "Can't use the system keychain to store the sign-in safely. On Linux, make sure a keychain that "
+                         "supports Secret Service (such as GNOME Keyring) is installed and running. ({e})",
+                         "サインイン情報を安全に保存する場所(OSのキーチェーン)を使えません。Linux では Secret Service に対応した"
+                         "キーチェーン (GNOME キーリングなど) がインストールされ、動いているか確認してください。({e})",
+                         e=type(e).__name__))
+
+
 def describe_error(e: BaseException) -> str:
     """화면에 보일 오류 글 (화면 언어). 흔한 것(디스크 가득 참, 권한, 네트워크)은 할 일을 알려 주고,
     그 밖의 것은 원래 글을 덧붙인다. 원래 글 전체는 오류 기록(PC에만)에 남긴다."""
