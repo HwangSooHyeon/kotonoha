@@ -11,7 +11,7 @@ from kotonoha import editing as E
 from kotonoha.ai import FLAG_SPEAKER
 from kotonoha.ai.provider import LimitReached
 from kotonoha.jobs import EditWorker, Runner, enqueue
-from kotonoha.library import CANCELLED, DONE, QUEUED, JobSpec, Library
+from kotonoha.library import CANCELLED, DONE, FAILED, PAUSED, QUEUED, JobSpec, Library
 from kotonoha.typesetting import FontBook
 
 from .fakes import (
@@ -314,17 +314,31 @@ def test_reviewed_hides_flags_until_the_text_changes(done):
     assert "overflow" in line(lib, job, c3, 1).result.flags
 
 
-def test_region_edits_redraw_every_target_language_of_the_volume(done, tmp_path):
-    """영역·붓은 권에 속한다: 한국어 작업에서 지우면 같은 권의 영어 작업도 그 페이지를 다시 그리고 다시 내보낸다."""
+@pytest.mark.parametrize("op", ["remove", "add", "merge", "paint", "clear"])
+def test_region_edits_redraw_every_target_language_of_the_volume(done, tmp_path, op):
+    """영역·붓은 권에 속한다: 한국어 작업에서 고치면 같은 권의 영어 작업도 그 페이지를 다시 그리고 다시 내보낸다.
+    다른 권의 작업과 취소한 작업은 건드리지 않는다."""
     lib, job, _ = done
-    en = lib.create_job(job.bundle_id, JobSpec(target="en", pilot=0), tmp_path / "vol [en]")
-    lib.claim(en.id)
-    lib.finish(en.id)
-    lib._update("UPDATE job SET exported_at=1 WHERE id=?", (en.id,))
     c1 = page(lib, job, 0)
+    if op == "merge":
+        E.add_region(lib, job.id, c1.id, DRAWN_B)
+        editor(lib, {"regions": [region(2)], "missing_regions": []})[0].drain(job.id)  # 그린 영역을 읽어 둔다
+    en = lib.create_job(job.bundle_id, JobSpec(target="en", pilot=0), tmp_path / "vol [en]")
+    gone = lib.create_job(job.bundle_id, JobSpec(target="ja", pilot=0), tmp_path / "vol [ja]")
+    lib.cancel(gone.id)
+    other_root, _ = make_edit_bundle(tmp_path / "other")
+    other, _ = enqueue(lib, other_root, JobSpec(pilot=0))
+    for j in (en, other):
+        lib.claim(j.id)
+        lib.finish(j.id)
+    lib._update("UPDATE job SET exported_at=1")
     assert E.sharing_jobs(lib, job.id) == [en.id]
-    E.remove_region(lib, job.id, c1.id, 1)
-    assert not lib.job(en.id).exported and lib.unexported_done() == sorted([job.id, en.id])
+    {"remove": lambda: E.remove_region(lib, job.id, c1.id, 1),
+     "add": lambda: E.add_region(lib, job.id, c1.id, DRAWN_B),
+     "merge": lambda: E.merge_regions(lib, job.id, c1.id, [1, 2]),
+     "paint": lambda: E.paint(lib, job.id, c1.id, [{"mode": "erase", "r": 5, "points": [[100, 100]]}]),
+     "clear": lambda: E.clear_brush(lib, job.id, c1.id)}[op]()
+    assert lib.unexported_done() == sorted([job.id, en.id])
 
 
 def test_edits_left_unexported_when_the_app_quit_are_exported_at_the_next_start(done):
@@ -365,3 +379,66 @@ def test_stopping_a_revision_does_not_come_back_when_the_app_cannot_run_it_now(d
     w, _, _ = editor(lib, can_run=False)
     w.poke(job.id, requeue=False)
     assert lib.job(job.id).status == DONE
+
+
+def test_only_finished_unexported_jobs_are_left_to_export(done, tmp_path):
+    lib, job, _ = done
+    failed, _ = enqueue(lib, make_edit_bundle(tmp_path / "f")[0], JobSpec(pilot=0))
+    lib.claim(failed.id)
+    lib.fail(failed.id, "x")
+    assert lib.unexported_done() == []  # 끝나서 내보낸 작업, 실패한 작업은 빼고
+    lib._update("UPDATE job SET exported_at=NULL WHERE id=?", (job.id,))
+    assert lib.unexported_done() == [job.id]
+
+
+def test_the_editor_only_exports_jobs_the_runner_finished(done):
+    from kotonoha.jobs import JobEvent
+
+    lib, job, _ = done
+    w, _, _ = editor(lib)
+    poked = []
+    w.poke = lambda job_id, requeue=True: poked.append(job_id)
+    w.start()
+    lib._update("UPDATE job SET exported_at=NULL WHERE id=?", (job.id,))
+    poked.clear()
+    w.runner.events.publish(JobEvent(job.id, "status", PAUSED))
+    lib._update("UPDATE job SET exported_at=1 WHERE id=?", (job.id,))
+    w.runner.events.publish(JobEvent(job.id, "status", DONE))  # 이미 내보냈으면 할 일 없음
+    w.stop()
+    assert poked == []
+
+
+def test_stopping_a_revision_while_it_runs_settles_to_done_when_the_runner_stops(done):
+    """고치는 중에 '고치기 그만두기': 실행기는 그 단계를 마치고 멈추며, 작업은 결과 그대로 완료로 돌아간다."""
+    from types import SimpleNamespace
+
+    lib, job, _ = done
+    w, _, _ = editor(lib)
+    lib.reopen(job.id)
+    lib.claim(job.id)
+
+    class Pipe:
+        def next_step(self):
+            return SimpleNamespace(stage="revise", index=1, total=1, label="", run=lambda: lib.cancel(job.id))
+
+    w.runner.pipeline = lambda job_id, note: Pipe()
+    w.runner._run_job(job.id)
+    k = lib.job(job.id)
+    assert (k.status, k.pause_reason) == (DONE, "")
+
+
+def test_an_unexpected_job_error_goes_to_the_local_error_log(done, capsys):
+    from types import SimpleNamespace
+
+    lib, job, _ = done
+    w, _, _ = editor(lib)
+    lib.reopen(job.id)
+    lib.claim(job.id)
+
+    def boom():
+        raise RuntimeError("deep inside")
+
+    w.runner.pipeline = lambda job_id, note: SimpleNamespace(
+        next_step=lambda: SimpleNamespace(stage="x", index=1, total=1, label="", run=boom))
+    w.runner._run_job(job.id)
+    assert lib.job(job.id).status == FAILED and "Traceback" in capsys.readouterr().err  # 오류 기록(stderr → kotonoha.log)

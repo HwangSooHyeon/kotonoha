@@ -240,4 +240,27 @@ def test_import_errors_follow_the_screen_language(tmp_path):
         with pytest.raises(ImportError_) as e:
             read_bundle(src)
         assert str(e.value) == text  # 경로는 화면이 따로 보인다
+    with pytest.raises(ImportError_, match="^取り込めるのはフォルダ"):
+        read_bundle(tmp_path / "a.rar")
+    with pytest.raises(ImportError_, match="^アーカイブに安全でないパス"):
+        safe_rel_path("../evil.jpg")
     i18n.set_lang("ko")
+
+
+def test_files_that_resolve_outside_the_folder_are_skipped(tmp_path, monkeypatch):
+    """Windows 연결 폴더(junction)처럼 링크로 보이지 않아도 폴더 밖으로 풀리는 파일은 건너뛴다."""
+    from pathlib import Path
+
+    from kotonoha.importing import folder_files
+
+    root = tmp_path / "vol"
+    (root / "j").mkdir(parents=True)
+    for p in (root / "1.png", root / "j" / "secret.png"):
+        p.write_bytes(b"x")
+    real = Path.resolve
+
+    def resolve(self, strict=False):
+        return tmp_path / "elsewhere" / self.name if self.parent.name == "j" else real(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    assert [str(n) for n in folder_files(root)] == ["1.png"]

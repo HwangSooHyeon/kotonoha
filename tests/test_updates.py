@@ -111,3 +111,11 @@ def test_a_failed_install_says_so_in_the_screen_language(release, tmp_path):
     i18n.set_lang("ko")
     u.install(lambda: False, None)
     assert wait_for(u, "failed", timeout=8) == "failed" and u.error.startswith("업데이트를 설치하지 못했습니다")
+
+
+def test_an_offline_update_check_says_so_in_the_screen_language(tmp_path):
+    from kotonoha import i18n
+
+    i18n.set_lang("ko")
+    d = Updater("1.0.0", tmp_path, api="http://127.0.0.1:9/nothing").check()
+    assert d["state"] == "failed" and "인터넷 연결을 확인한 뒤" in d["error"]

@@ -613,3 +613,39 @@ def test_stopping_a_revision_exports_what_is_left_without_queueing_it_again(api,
     assert client.post(f"/api/jobs/{j.id}/cancel", headers=H).status_code == 200
     assert lib.job(j.id).status == DONE
     assert pokes == [(j.id, False)]  # 밀린 내보내기만 맡기고, 지금 못 하면 대기열로 돌리지 않는다
+
+
+def test_an_unknown_preset_or_combo_is_explained_in_the_screen_language(api, tmp_path):
+    client, st, lib = api
+    ko = {**H, "X-Kotonoha-Lang": "ko"}
+    b = lib.add_bundle(make_bundle(tmp_path / "vol")[0])
+    r = client.post(f"/api/bundles/{b.id}/translate", headers=ko, json={"target": "ko", "preset": "no-such"})
+    assert r.status_code == 400 and r.json()["detail"].startswith("이 버전에 없는 모델 조합입니다")
+    st.conn = _custom_conn()
+    st.conn.to_dict = lambda: {"custom": {"analysis": "nope:high", "translation": "nope:high"}}
+    r = client.post(f"/api/bundles/{b.id}/translate", headers=ko, json={"target": "ko"})
+    assert r.status_code == 400 and r.json()["detail"].startswith("이 버전에서 쓸 수 없는 모델 조합입니다")
+
+
+@pytest.mark.parametrize("route", ["add", "remove", "merge", "paint", "clear"])
+def test_region_and_brush_routes_redraw_the_other_languages_of_the_volume(api, tmp_path, route, monkeypatch):
+    client, st, lib = api
+    from kotonoha.library import JobSpec
+
+    b = lib.add_bundle(make_bundle(tmp_path / "vol")[0])
+    ko = lib.create_job(b.id, JobSpec(), tmp_path / "vol [ko]")
+    en = lib.create_job(b.id, JobSpec(target="en"), tmp_path / "vol [en]")
+    poked = []
+    st.edited = poked.append
+    import kotonoha.editing as E
+
+    base = f"/api/jobs/{ko.id}/pages/1"
+    calls = {"add": ("add_region", lambda: client.post(f"{base}/regions", headers=H, json={"box": [0, 0, 5, 5]})),
+             "remove": ("remove_region", lambda: client.delete(f"{base}/regions/1", headers=H)),
+             "merge": ("merge_regions", lambda: client.post(f"{base}/regions/merge", headers=H, json={"tags": [1, 2]})),
+             "paint": ("paint", lambda: client.post(f"{base}/brush", headers=H, json={"strokes": []})),
+             "clear": ("clear_brush", lambda: client.delete(f"{base}/brush", headers=H))}
+    name, call = calls[route]
+    monkeypatch.setattr(E, name, lambda *a, **k: 1)  # 편집 자체는 test_editing이 본다: 여기서는 어떤 작업을 깨우는지만
+    r = call()
+    assert sorted(poked) == sorted([ko.id, en.id]), r.text

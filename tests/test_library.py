@@ -437,7 +437,23 @@ def test_cancelling_a_finished_job_that_came_back_to_fix_keeps_its_results(lib, 
     lib.reopen(j.id)
     lib.claim(j.id)
     assert lib.cancel(j.id) and lib.job(j.id).status == PAUSED  # 고치는 중이면 멈춘다 (실행기가 치우지 않게)
-    assert lib.settle_stopped(j.id) and lib.job(j.id).status == DONE  # 실행기가 멈추면 완료로
+    other = job_for(lib, tmp_path, "o")
+    lib.claim(other.id)
+    lib.finish(other.id)
+    lib.reopen(other.id)
+    lib.claim(other.id)
+    lib.pause(other.id, "limit")  # 고치러 돌아와 한도로 멈춘 끝난 작업: 그만둔 것이 아니다
+    assert not lib.settle_stopped(other.id) and lib.job(other.id).status == PAUSED
+    assert lib.settle_stopped(j.id)
+    k = lib.job(j.id)
+    assert (k.status, k.pause_reason) == (DONE, "")  # 실행기가 멈추면 완료로
+    assert lib.job(other.id).status == PAUSED
+
+    lib.reopen(j.id)
+    lib.claim(j.id)
+    lib.cancel(j.id)  # 그만두라고 멈춘 채 앱이 꺼졌다
+    lib.recover_interrupted()
+    assert lib.job(j.id).status == DONE and lib.job(other.id).status == PAUSED
     fresh = job_for(lib, tmp_path, "w")
     assert lib.cancel(fresh.id) and lib.job(fresh.id).status == CANCELLED  # 끝난 적 없는 작업은 그대로 취소
 

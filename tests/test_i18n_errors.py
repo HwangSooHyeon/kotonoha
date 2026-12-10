@@ -29,4 +29,5 @@ def test_common_errors_tell_what_to_do(err, start):
 
 def test_other_errors_keep_the_original_text_for_bug_reports():
     assert i18n.describe_error(RuntimeError("boom")) == "예상하지 못한 오류가 났습니다: RuntimeError: boom"
-    assert "HTTPError" in i18n.describe_error(urllib.error.HTTPError("u", 500, "x", None, None))  # 서버 오류는 네트워크 탓이 아니다
+    server = i18n.describe_error(urllib.error.HTTPError("u", 500, "x", None, None))
+    assert "HTTPError" in server and not server.startswith("인터넷 연결")  # 서버 오류는 네트워크 탓이 아니다
