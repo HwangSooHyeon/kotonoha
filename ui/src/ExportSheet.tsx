@@ -17,7 +17,7 @@ const M = msgs({
     sameAs: (kind: string) => `원본과 같게 (${kind})`,
     image: "이미지 포맷",
     same: "원본과 같게",
-    pdfNote: "PDF에는 JPEG는 그대로, 나머지는 무손실로 넣어요.",
+    pdfNote: "PDF로 내보낼 때는 JPEG는 그대로, 나머지는 무손실로 넣어요.",
     quality: "품질",
     matchOriginal: "원본에 맞춤",
     lossyNote: "JPEG·WebP에 써요. 원본에 맞춤은 JPEG 원본의 압축 설정을 그대로 써요.",
@@ -49,7 +49,7 @@ const M = msgs({
     sameAs: (kind: string) => `Same as original (${kind})`,
     image: "Image format",
     same: "Same as original",
-    pdfNote: "In a PDF, JPEG pages go in as they are and everything else is stored losslessly.",
+    pdfNote: "When exporting as PDF, JPEG pages go in as they are and everything else is stored losslessly.",
     quality: "Quality",
     matchOriginal: "Match original",
     lossyNote: "Used for JPEG and WebP. Match original keeps the compression settings of the original JPEG.",
@@ -81,7 +81,7 @@ const M = msgs({
     sameAs: (kind: string) => `元と同じ (${kind})`,
     image: "画像形式",
     same: "元と同じ",
-    pdfNote: "PDFにはJPEGはそのまま、それ以外は可逆圧縮で入れます。",
+    pdfNote: "PDFで書き出すときは、JPEGはそのまま、それ以外は可逆圧縮で入れます。",
     quality: "品質",
     matchOriginal: "元に合わせる",
     lossyNote: "JPEG・WebPに使います。「元に合わせる」では元のJPEGの圧縮設定をそのまま使います。",
@@ -209,12 +209,8 @@ export function ExportSheet({ job, onClose }: { job: Job; onClose: () => void })
             ]}
             onChange={(image) => set({ image })}
           />
-          {/* PDF 안내는 늘 그려 두고 펼치고 접는다: 갑자기 생기며 창이 툭 늘어나지 않게 (12-11 기기 확인) */}
-          <div className={`expand${o.form === "pdf" ? " open" : ""}`} aria-hidden={o.form !== "pdf"}>
-            <div>
-              <div className="small muted">{m.pdfNote}</div>
-            </div>
-          </div>
+          {/* PDF 안내는 늘 보인다: 고를 때 생기면 시트가 늘어났다. 펼치는 애니메이션은 기기(WebKit)에서 끝이 툭 끊겼다 (12-11 기기 확인) */}
+          <div className="small muted">{m.pdfNote}</div>
         </div>
 
         <span className="export-label">{m.quality}</span>

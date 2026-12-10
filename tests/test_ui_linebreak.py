@@ -174,16 +174,13 @@ def test_visible_button_text_is_inside_its_spoken_name():
             assert s.lower() in t.lower(), (s, t)
 
 
-def test_pdf_note_unfolds_instead_of_popping_in():
-    # 12-11 기기 확인: PDF를 고르면 안내가 갑자기 생기며 시트가 툭 늘어났다 → 늘 그려 두고 높이를 펼친다
+def test_pdf_note_is_always_there_so_the_sheet_does_not_jump():
+    # 12-11 기기 확인: PDF를 고르면 안내가 생기며 시트가 툭 늘어났고, 펼치는 애니메이션은 끝이 끊겼다 → 늘 보인다
     sheet = (UI / "ExportSheet.tsx").read_text(encoding="utf-8")
-    assert '<div className={`expand${o.form === "pdf" ? " open" : ""}`} aria-hidden={o.form !== "pdf"}>' in sheet
-    assert '{o.form === "pdf" && <div className="small muted">{m.pdfNote}</div>}' not in sheet
-    ex, op = block(".expand"), block(".expand.open")
-    assert "grid-template-rows: 0fr;" in ex and "grid-template-rows var(--dur)" in ex and "margin-top: -10px;" in ex
-    assert "grid-template-rows: 1fr;" in op and "margin-top: 0;" in op and "opacity: 1;" in op
-    assert "min-height: 0;" in block(".expand > div") and "overflow: hidden;" in block(".expand > div")
-    # 안내가 시트를 넓히지 않는다 (펼친 칸 안에 있어도), 스크롤 막대가 생겨도 폭이 튀지 않는다
+    assert '<div className="small muted">{m.pdfNote}</div>' in sheet and 'o.form === "pdf" && <div' not in sheet
+    assert "expand" not in sheet and not re.search(r"(?m)^\.expand", CSS)
+    assert all(x in sheet for x in ("PDF로 내보낼 때는", "When exporting as PDF", "PDFで書き出すときは"))  # PDF일 때의 이야기임을 밝힌다
+    # 안내가 시트를 넓히지 않는다, 스크롤 막대가 생겨도 폭이 튀지 않는다
     assert "width: 0;" in block(".sheet-fit .sheet-head .small,\n.sheet-fit .setup-col .small,\n.sheet-fit .export-err")
     assert re.search(r"@supports \(scrollbar-gutter: stable\) \{\s*\.sheet-fit \.sheet-body \{\s*scrollbar-gutter: stable;"
                      r"\s*padding-right: 13px;", CSS)
