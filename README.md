@@ -59,7 +59,7 @@ Kotonoha는 가지고 있는 만화를 직접 읽기 위해 번역하는 앱입�
 ### 로그인과 키
 
 - 앱은 비밀번호를 받지 않습니다. 로그인은 각 회사의 브라우저 화면에서 합니다.
-- API 키와 ChatGPT 로그인 토큰은 운영체제의 안전한 저장소(macOS 키체인, Windows 자격 증명 관리자, Linux GNOME 키링·KWallet)에만 저장합니다.
+- API 키와 ChatGPT 로그인 토큰은 운영체제의 안전한 저장소(macOS 키체인, Windows 자격 증명 관리자, Linux는 GNOME 키링 같은 Secret Service 키체인)에만 저장합니다.
 - ChatGPT 로그인 때 OpenAI에 이 PC를 가리키는 무작위 값(`ext_agent_host_id`)을 함께 전송합니다.
   처음 로그인할 때 한 번 만들어 계속 같은 값을 쓰고, 이메일이나 계정 정보로 만들지 않습니다.
 - ChatGPT 「연결 끊기」는 OpenAI에 토큰 폐기를 요청하고 PC에 저장한 토큰을 지웁니다.
@@ -87,10 +87,12 @@ Kotonoha는 가지고 있는 만화를 직접 읽기 위해 번역하는 앱입�
 - **Windows**: 아직 코드 서명이 없습니다(SignPath Foundation 신청 예정). SmartScreen 경고가 뜨면 "추가 정보 → 실행"을 누릅니다.
 - **Linux**: 받은 파일에 실행 권한을 주고(`chmod +x`) 엽니다.
   - 창은 시스템의 WebKitGTK 4.1로 띄웁니다. 없으면 앱이 배포판에 맞는 설치 명령을 알려 드립니다.
-    - Ubuntu·Debian: `sudo apt install libwebkit2gtk-4.1-0`
+    - Ubuntu·Debian: `sudo apt install libwebkit2gtk-4.1-0 gir1.2-webkit2-4.1`
     - Fedora: `sudo dnf install webkit2gtk4.1`
     - Arch: `sudo pacman -S webkit2gtk-4.1`
-  - API 키·ChatGPT 로그인을 저장하려면 GNOME 키링이나 KWallet이 있어야 합니다.
+    - openSUSE: `sudo zypper install libwebkit2gtk-4_1-0 typelib-1_0-WebKit2-4_1`
+  - API 키·ChatGPT 로그인을 저장하려면 Secret Service를 지원하는 키체인이 있어야 합니다.
+    - GNOME 키링이 대표적입니다. KDE는 KWallet의 Secret Service를 켜야 합니다.
   - 코드 서명이 없습니다. `SHA256SUMS.txt`로 확인합니다.
   - Linux 기기로 직접 확인하지 못했습니다(CI에서 Ubuntu·Debian·Fedora·Arch·openSUSE로 창이 뜨는지만 확인합니다).
     문제가 있으면 [Issues](https://github.com/HwangSooHyeon/kotonoha/issues)로 알려 주세요.

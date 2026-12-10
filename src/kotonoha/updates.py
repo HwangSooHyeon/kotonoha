@@ -76,9 +76,14 @@ def installed() -> bool:
 
 
 def appimage() -> Path | None:
-    """지금 켜진 AppImage 파일 (AppImage 런타임이 APPIMAGE에 넣는다). 그 폴더에 쓸 수 있어야 바꿔 끼울 수 있다."""
-    p = os.environ.get("APPIMAGE")
-    if not p or not Path(p).is_file() or not os.access(Path(p).parent, os.W_OK):
+    """지금 켜진 AppImage 파일 (AppImage 런타임이 APPIMAGE·APPDIR에 넣는다). 그 폴더에 쓸 수 있어야 바꿔 끼울 수 있다.
+    이 앱이 그 AppImage 안(APPDIR)에서 돌 때만: 다른 AppImage 앱(의 터미널)에서 물려받은 APPIMAGE로 남의 파일을 덮지 않게."""
+    p, appdir = os.environ.get("APPIMAGE"), os.environ.get("APPDIR")
+    if not p or not appdir or not Path(p).is_file() or not os.access(Path(p).parent, os.W_OK):
+        return None
+    try:
+        Path(sys.executable).resolve().relative_to(Path(appdir).resolve())
+    except ValueError:
         return None
     return Path(p)
 
@@ -87,9 +92,13 @@ def replace_appimage(new: Path, target: Path, pid: int | None = None) -> None:
     """받은 AppImage로 target을 바꾸고, 이 앱(pid)이 끝나면 새것을 켠다.
     같은 폴더에 먼저 복사한 뒤 이름을 바꾼다(한 번에 바뀐다). 켜진 옛 파일은 이미 열려 있어 그대로 돈다."""
     tmp = target.with_name(f".{target.name}.new")
-    shutil.copyfile(new, tmp)
-    os.chmod(tmp, 0o755)
-    os.replace(tmp, target)
+    try:
+        shutil.copyfile(new, tmp)
+        os.chmod(tmp, 0o755)
+        os.replace(tmp, target)
+    except BaseException:
+        tmp.unlink(missing_ok=True)  # 디스크가 찼을 때 등: 큰 임시 파일을 남기지 않는다
+        raise
     pid = os.getpid() if pid is None else pid
     # 옛 앱이 닫힌 뒤에 켠다 (서재를 두 앱이 같이 열지 않게). 앱을 닫은 뒤에도 남도록 새 세션으로
     subprocess.Popen(["/bin/sh", "-c", 'while kill -0 "$1" 2>/dev/null; do sleep 0.5; done; exec "$2"', "kotonoha-update",

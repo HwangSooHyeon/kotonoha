@@ -98,16 +98,23 @@ LGPL_NOTE = [
 LINUX_NOTE = [
     "##### Linux (AppImage)",
     "",
-    "The Linux AppImage uses the GTK 3 and WebKitGTK 4.1 installed on your system; it does not include them.",
-    "It includes these LGPL components unmodified, as separate files you may replace with your own builds:",
-    "- PyGObject (GNU LGPL 2.1 or later) and pycairo (GNU LGPL 2.1 or MPL 1.1): Python modules under",
-    "  usr/lib/kotonoha/_internal/gi and usr/lib/kotonoha/_internal/cairo. Their license texts are below.",
-    "- libgirepository-1.0.so.1 from Ubuntu 22.04's gobject-introspection package (GNU LGPL 2.1 or later), in",
-    "  usr/lib/kotonoha/_internal. Delete it to use your system's copy, or put your own build in its place.",
-    "- The AppImage runtime (https://github.com/AppImage/type2-runtime, tag 20251108, MIT), which is statically",
-    "  linked with libfuse 3 (GNU LGPL 2.1), squashfuse (BSD 2-clause), zstd (BSD) and zlib (zlib license).",
-    "  To run the app without the runtime, extract it with --appimage-extract and start squashfs-root/AppRun.",
-    "Source code of all of these is published with each release as Kotonoha-<version>-linux-lgpl-sources.tar.gz",
+    "The Linux AppImage uses the GTK 3 and WebKitGTK 4.1 installed on your system; it includes neither their",
+    "libraries nor their type information (typelibs).",
+    "It includes these LGPL components, as separate files you may replace with your own builds:",
+    "- PyGObject (GNU LGPL 2.1 or later) and pycairo (GNU LGPL 2.1 or MPL 1.1), unmodified: Python source files",
+    "  and compiled modules under usr/lib/kotonoha/_internal/gi and usr/lib/kotonoha/_internal/cairo.",
+    "  Their license texts are below.",
+    "- From Ubuntu 22.04's gobject-introspection 1.72.0-1 (GNU LGPL 2.1 or later), unmodified:",
+    "  libgirepository-1.0.so.1 in usr/lib/kotonoha/_internal (delete it to use your system's copy), and the",
+    "  typelibs GLib-2.0, GObject-2.0, Gio-2.0, GModule-2.0 and GIRepository-2.0 in",
+    "  usr/lib/kotonoha/_internal/gi_typelibs_fallback, used only when your system has none.",
+    "- The AppImage runtime (https://github.com/AppImage/type2-runtime, tag 20251108, MIT), the small program at",
+    "  the start of the AppImage file. The AppImage project builds it on Alpine Linux 3.21, statically linked with",
+    "  libfuse 3.15.0 (GNU LGPL 2.1; patched by that build, see patches/libfuse in its source), squashfuse 0.5.2",
+    "  (BSD 2-clause), zstd (BSD), zlib (zlib license), musl (MIT) and mimalloc (MIT). Their license texts are",
+    "  below. To run the app without the runtime, extract it with --appimage-extract and start squashfs-root/AppRun.",
+    "Source code of PyGObject, pycairo, gobject-introspection, the runtime, libfuse and squashfuse is published",
+    "with each release as Kotonoha-<version>-linux-lgpl-sources.tar.gz",
     "(https://github.com/HwangSooHyeon/kotonoha/releases), next to the AppImage it was built into.",
     "It also includes libffi (MIT); its license text follows.",
     "",
@@ -116,6 +123,8 @@ LINUX_NOTE = [
 
 def linux_section() -> list[str]:
     lines = list(LINUX_NOTE)
+    runtime = Path(__file__).parent / "linux" / "runtime-licenses.txt"  # 런타임과 그 안의 라이브러리 (저장소에 둔다)
+    lines += [f"--- {runtime.name} ---", runtime.read_text(encoding="utf-8").strip(), ""]
     for path in ("/usr/share/doc/libffi8/copyright", "/usr/share/doc/libgirepository-1.0-1/copyright"):
         try:
             lines += [f"--- {path} ---", Path(path).read_text(encoding="utf-8", errors="replace").strip(), ""]

@@ -121,8 +121,6 @@ class ChatGPTStore:
         return "".join(parts) if all(parts) else None
 
     def save_refresh_token(self, token: str) -> None:
-        from keyring.errors import KeyringError
-
         kr = self._keyring()
         parts = [token[i:i + CHUNK] for i in range(0, len(token), CHUNK)]
         try:
@@ -130,7 +128,7 @@ class ChatGPTStore:
             for i, p in enumerate(parts):
                 kr.set_password(KEYRING_SERVICE, f"{KEYRING_USER}#{i}", p)
             kr.set_password(KEYRING_SERVICE, f"{KEYRING_USER}#n", str(len(parts)))
-        except KeyringError as e:  # 키체인이 없다: 로그인 실패로 보이고 무엇을 할지 안내한다
+        except Exception as e:  # 키체인이 없거나 잠겼다 (D-Bus 오류 포함): 로그인 실패로 보이고 무엇을 할지 안내한다
             raise no_keyring(e) from e
         for i in range(len(parts), int(old or 0)):  # 전보다 짧아졌으면 남은 조각을 지운다
             with suppress(Exception):

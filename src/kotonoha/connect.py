@@ -341,11 +341,10 @@ class KeyStore:
 
     def save(self, key: str) -> None:
         import keyring
-        from keyring.errors import KeyringError
 
         try:
             keyring.set_password(KEYRING_SERVICE, self.user, key)
-        except KeyringError as e:  # 키체인이 없다 (Linux에서 Secret Service가 없을 때): 저장을 막고 안내 (ADR-0009)
+        except Exception as e:  # 키체인이 없거나 잠겼다 (Linux의 Secret Service·D-Bus 오류 포함): 저장을 막고 안내 (ADR-0009)
             raise no_keyring(e) from e
 
     def delete(self) -> None:

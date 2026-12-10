@@ -406,9 +406,8 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             engine.stop()
 
-    if sys.platform.startswith("linux") and (why := linux.missing()) is not None:
-        msg = linux.message(why)  # WebKitGTK가 없다: 설치 명령을 알리고 끝낸다
-        engine.stop()
+    if sys.platform.startswith("linux") and (msg := linux.check()) is not None:
+        engine.stop()  # 화면이 없거나 WebKitGTK가 없다: 무엇을 할지 알리고 끝낸다 (linux.check)
         if a.self_test_ui or a.self_test_drop is not None:
             report({"ui": "error", "error": msg}, a.self_test_out)
         else:

@@ -27,9 +27,14 @@ if linux:
     excludes += [f"gi.repository.{m}" for m in ("Gtk", "Gdk", "GdkPixbuf", "Gio", "GLib", "GObject", "Pango", "PangoCairo",
                                                  "WebKit2", "JavaScriptCore", "Soup", "HarfBuzz", "Atk", "cairo")]
     excludes += ["PyQt5", "PyQt6", "PySide2", "PySide6", "qtpy", "webview.platforms.qt", "webview.platforms.cef"]
-    # 시스템에 typelib가 없을 때 쓸 것 (Debian·Ubuntu는 gir1.2-* 가 따로다). linux.py가 시스템 것 다음에 둔다
+    # 시스템에 GLib 계열 typelib가 없을 때 쓸 것. linux.py가 시스템 것 다음에 둔다. gobject-introspection 소스에서
+    # 만든 다섯 개만 (그 소스를 릴리스에 함께 싣는다). GTK·WebKit 등의 typelib는 싣지 않는다: 시스템 패키지가 준다
     gir = Path("/usr/lib/x86_64-linux-gnu/girepository-1.0")
-    datas += [(str(f), "gi_typelibs_fallback") for f in sorted(gir.glob("*.typelib"))]
+    for name in ("GLib-2.0", "GObject-2.0", "Gio-2.0", "GModule-2.0", "GIRepository-2.0"):
+        f = gir / f"{name}.typelib"
+        if not f.is_file():
+            raise SystemExit(f"[kotonoha] missing {f} (install gir1.2-glib-2.0 and gir1.2-girepository-2.0)")
+        datas.append((str(f), "gi_typelibs_fallback"))
 
 a = Analysis(
     [str(root / "packaging" / "entry.py")],
@@ -39,6 +44,8 @@ a = Analysis(
     # gi.overrides.*: 위에서 막은 훅이 대신 넣던 것. 없으면 Gtk 등이 덧붙인 파이썬 API 없이 불려 pywebview가 깨진다
     + (["webview.platforms.gtk", "gi", "gi._gi", "gi._gi_cairo", "cairo", *collect_submodules("gi.overrides")] if linux else []),
     excludes=excludes,
+    # PyGObject·pycairo(LGPL)는 실행 파일 안(PYZ)이 아니라 _internal/gi·cairo에 .py 파일로 둔다: 사용자가 바꿔 끼울 수 있게
+    module_collection_mode={"gi": "py", "cairo": "py"} if linux else {},
 )
 if linux:
     # 시스템 라이브러리는 싣지 않는다 (manylinux처럼): 사용자의 GTK·WebKitGTK·glib·cairo·libstdc++와 섞이면 깨진다.

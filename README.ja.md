@@ -59,7 +59,7 @@ Kotonoha は、お持ちのマンガをご自身で読むために翻訳する�
 ### ログインとキー
 
 - アプリがパスワードを尋ねることはありません。ログインは各社のページでブラウザーから行います。
-- API キーと ChatGPT のログイントークンは、OS の安全な保管場所 (macOS はキーチェーン、Windows は資格情報マネージャー、Linux は GNOME キーリングか KWallet) にだけ保存します。
+- API キーと ChatGPT のログイントークンは、OS の安全な保管場所 (macOS はキーチェーン、Windows は資格情報マネージャー、Linux は GNOME キーリングなどの Secret Service 対応キーチェーン) にだけ保存します。
 - ChatGPT でログインするとき、この PC を表すランダムな ID (`ext_agent_host_id`) も OpenAI に送ります。
   最初のログイン時に一度だけ作り、以後は同じものを使います。メールアドレスやアカウント情報から作ることはありません。
 - ChatGPT の「接続を解除」は、OpenAI にトークンの無効化を依頼したうえで、PC に保存したトークンを削除します。
@@ -88,10 +88,12 @@ Kotonoha は、お持ちのマンガをご自身で読むために翻訳する�
   「詳細情報」→「実行」を押してください。
 - **Linux**: ダウンロードしたファイルに実行権限を付けて (`chmod +x`) 開きます。
   - ウィンドウはシステムの WebKitGTK 4.1 で開きます。入っていなければ、ディストリビューションに合ったインストールコマンドをアプリが案内します。
-    - Ubuntu・Debian: `sudo apt install libwebkit2gtk-4.1-0`
+    - Ubuntu・Debian: `sudo apt install libwebkit2gtk-4.1-0 gir1.2-webkit2-4.1`
     - Fedora: `sudo dnf install webkit2gtk4.1`
     - Arch: `sudo pacman -S webkit2gtk-4.1`
-  - API キーや ChatGPT のログインを保存するには、GNOME キーリングか KWallet が必要です。
+    - openSUSE: `sudo zypper install libwebkit2gtk-4_1-0 typelib-1_0-WebKit2-4_1`
+  - API キーや ChatGPT のログインを保存するには、Secret Service に対応したキーチェーンが必要です。
+    - 代表的なのは GNOME キーリングです。KDE では KWallet の Secret Service を有効にしてください。
   - コード署名はありません。`SHA256SUMS.txt` で確認してください。
   - Linux の実機では確認できていません (CI で Ubuntu・Debian・Fedora・Arch・openSUSE でウィンドウが開くことだけを確認しています)。
     問題があれば [Issues](https://github.com/HwangSooHyeon/kotonoha/issues) で教えてください。

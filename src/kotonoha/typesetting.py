@@ -77,7 +77,7 @@ def _pil_font(path: str, index: int, size: int) -> ImageFont.FreeTypeFont:
 # Linux의 Noto CJK (index 1 = KR). 배포판마다 경로가 다르다: Debian·Ubuntu, Fedora, Arch, openSUSE
 LINUX_CJK = [("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", 1),
              ("/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc", 1),
-             ("/usr/share/fonts/google-noto-cjk/NotoSansCJK-Bold.ttc", 1),
+             ("/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Bold.ttc", 1),
              ("/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc", 1),
              ("/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc", 1)]
 
