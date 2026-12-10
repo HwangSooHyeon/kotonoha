@@ -158,8 +158,15 @@ def test_settings_stack_on_top_of_the_screen_below():
     # 그래서 메뉴는 저마다 Esc로 닫혀야 한다: 가져오기(+) 메뉴는 설정 위에서도 살아 있다 (12-11 리뷰: 막혀 있었다)
     menu = app[app.index("function ImportMenu("):]
     menu = menu[: menu.index('<div className="menu-wrap"')]
-    assert 'const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);' in menu
+    assert 'const onKey = (e: KeyboardEvent) => e.key === "Escape" && (e.preventDefault(), setOpen(false));' in menu
     assert 'window.addEventListener("keydown", onKey);' in menu and 'window.removeEventListener("keydown", onKey);' in menu
+    # 맨 위 하나만 닫는다: 메뉴·목록·시트·검색 칸이 받은 Esc는 표시(defaultPrevented)를 남겨 설정이 같이 닫히지 않는다.
+    # 열린 순서와 상관없이 (⌘,로 메뉴 위에 설정을 연 경우도) (12-11 리뷰)
+    for name, needle in (("Activity.tsx", 'e.key === "Escape" && (e.preventDefault(), setOpen(false))'),
+                         ("components.tsx", 'e.key === "Escape" && (e.preventDefault(), onClose())'),
+                         ("Library.tsx", 'e.key === "Escape" && (e.preventDefault(), onClose())')):
+        assert needle in _ui(name), (name, needle)
+    assert re.search(r'if \(e\.key === "Escape"\) \{\s*e\.preventDefault\(\);\s*onChange\(""\);', _ui("components.tsx"))  # 검색 칸
 
 
 def test_round_boxes_keep_the_scrollbar_off_their_corners():

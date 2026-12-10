@@ -87,7 +87,7 @@ def test_focus_changes_are_logged_without_repainting():
 
 def test_launch_time_counts_from_app_start_below_a_second(monkeypatch):
     # 12-11 리뷰: ps etime은 1초 단위라 0.3초와 0.9초를 가르지 못했다 → 앱 코드가 시작된 때부터 잰다
-    from kotonoha import desktop
+    import kotonoha
 
-    monkeypatch.setattr(desktop, "STARTED", time.monotonic() - 0.42)
+    monkeypatch.setattr(kotonoha, "STARTED", time.monotonic() - 0.42)
     assert 0.42 <= _since_launch() < 1.0

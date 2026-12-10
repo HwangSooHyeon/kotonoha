@@ -136,6 +136,7 @@ def test_import_then_translate_then_browse_results(api, tmp_path, monkeypatch):
     assert lib.job(job_id).output.parent == other
     assert client.post(f"/api/jobs/{job_id}/open-folder", headers=H, json={"folder": ""}).status_code == 200
     assert opened[-1] == src_dir != other
+    assert client.get(f"/api/jobs/{job_id}", headers=H).json()["source_dir"] == str(src_dir)  # 출력이 다른 폴더여도
     assert client.post(f"/api/jobs/{job_id}/open-folder", json={"folder": ""}).status_code in (401, 403)  # 토큰 없이는 안 된다
 
 

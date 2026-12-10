@@ -275,6 +275,7 @@ export function SearchField({
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
+            e.preventDefault(); // 검색어만 지운다 (설정은 그대로)
             onChange("");
             input.current?.blur();
           }
@@ -482,7 +483,7 @@ export function Sheet({
 }) {
   useEffect(() => {
     if (hidden) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && (e.preventDefault(), onClose()); // 받았다고 남긴다: 밑의 설정은 그대로
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose, hidden]);

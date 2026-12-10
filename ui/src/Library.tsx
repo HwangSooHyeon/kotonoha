@@ -251,7 +251,7 @@ function CardMenu({
       });
     }
     const down = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && onClose();
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && (e.preventDefault(), onClose());
     window.addEventListener("mousedown", down);
     window.addEventListener("keydown", key);
     window.addEventListener("scroll", onClose, true);

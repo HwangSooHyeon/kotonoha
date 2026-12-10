@@ -618,7 +618,7 @@ function ImportMenu({
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false); // 키보드로도 닫힌다 (설정 위에서는 Esc가 이 메뉴부터)
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && (e.preventDefault(), setOpen(false)); // 키보드로도 닫힌다. 받았다고 남겨 설정은 그대로
     window.addEventListener("mousedown", close);
     window.addEventListener("keydown", onKey);
     return () => {

@@ -31,8 +31,6 @@ from . import APP_NAME, __version__
 from .i18n import tr
 from .server import AppState, Hub, create_app
 
-STARTED = time.monotonic()  # 앱 코드가 시작된 때 (창이 뜨기까지 걸린 시간을 window.log에 남긴다)
-
 DEV_PORT = 8765
 VITE_URL = "http://localhost:5173"
 

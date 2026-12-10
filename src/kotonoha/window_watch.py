@@ -34,10 +34,10 @@ _NOTES = {
 
 
 def _since_launch() -> float:
-    """앱 코드가 시작된 뒤(desktop.STARTED) 지난 초. 새 빌드를 처음 켤 때 늦게 떠서 창이 앞으로 오지 못하는지 본다.
-    (ps etime은 1초 단위라 1초 안쪽 차이를 못 본다)"""
+    """kotonoha를 처음 읽은 뒤(STARTED) 지난 초: 서버·엔진 모듈을 들이는 시간까지 센다. 파이썬·PyInstaller가 뜨는
+    시간은 빠진다. 새 빌드를 처음 켤 때 늦게 떠서 창이 앞으로 오지 못하는지 본다 (ps etime은 1초 단위라 못 가른다)."""
     try:
-        from .desktop import STARTED
+        from . import STARTED
 
         return time.monotonic() - STARTED
     except Exception:  # noqa: BLE001 — 기록용일 뿐
