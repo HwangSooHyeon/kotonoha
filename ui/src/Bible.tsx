@@ -18,10 +18,13 @@ import {
   type Lang,
   type Scene,
   type StorySpan,
+  errText,
+  isStatus,
 } from "./api";
 import { Button, Icon, notify, Segmented, Sheet } from "./components";
 import { changeSummary, volumeLabel } from "./format";
 import { msgs, tr, useT } from "./i18n";
+import { phrase } from "./phrase";
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
@@ -252,7 +255,7 @@ function PersonCard({
           )}
         </div>
       </div>
-      {c.description && <p className="person-desc">{c.description}</p>}
+      {c.description && <p className="person-desc">{phrase(c.description)}</p>}
       {lines.length > 0 && (
         <div className="person-scenes">
           {lines.map((s, i) => (
@@ -280,7 +283,7 @@ export function useExportBible() {
       const r = await exportBible(workId);
       if (r.path) notify(m.exported(r.path));
     } catch (e) {
-      notify(m.fileFailed(String(e).replace(/^Error: \d+ /, "")), "err");
+      notify(m.fileFailed(errText(e)), "err");
     }
   };
 }
@@ -320,7 +323,7 @@ function ImportBibleSheet({
       onLoaded(r.data);
       onClose();
     } catch (e) {
-      setError(m.fileFailed(String(e).replace(/^Error: \d+ /, "")));
+      setError(m.fileFailed(errText(e)));
     } finally {
       setBusy(false);
     }
@@ -372,7 +375,7 @@ function BibleFileActions({ workId, canExport, onPick }: { workId: number; canEx
       const f = await pickBibleFile();
       if (f) onPick(f);
     } catch (e) {
-      notify(m.fileFailed(String(e).replace(/^Error: \d+ /, "")), "err");
+      notify(m.fileFailed(errText(e)), "err");
     }
   };
   return (
@@ -468,7 +471,7 @@ export function BibleView({
         const r = await api<EditSummary>(`/works/${workId}/bible/preview`, { json: { data: draft, base, target } });
         if (n === seq.current) setPreview(r);
       } catch (e) {
-        if (n === seq.current && String(e).startsWith("Error: 409")) setConflict(true);
+        if (n === seq.current && isStatus(e, 409)) setConflict(true);
       }
     }, 350);
     return () => window.clearTimeout(t);
@@ -482,7 +485,7 @@ export function BibleView({
       setPreview(null);
       qc.invalidateQueries();
     },
-    onError: (e) => String(e).startsWith("Error: 409") && setConflict(true),
+    onError: (e) => isStatus(e, 409) && setConflict(true),
   });
   useEffect(() => {
     if (!applied) return;
@@ -561,7 +564,7 @@ export function BibleView({
           <div className="bible-section-head">
             <h2>{m.summary}</h2>
           </div>
-          <p className="prose">{draft.summary}</p>
+          <p className="prose">{phrase(draft.summary)}</p>
         </div>
       )}
 
@@ -653,7 +656,7 @@ export function BibleView({
                   value={t.target}
                   onChange={(e) => set({ terms: draft.terms.map((x, j) => (j === i ? { ...x, target: e.target.value } : x)) })}
                 />
-                {t.note && <span className="muted small term-note">{t.note}</span>}
+                {t.note && <span className="muted small term-note">{phrase(t.note)}</span>}
               </div>
             );
           })}
@@ -684,7 +687,7 @@ export function BibleView({
             <div key={st.id} className="story-row">
               <div className="story-title">{st.title || m.story(st.id)}</div>
               <div className="muted small">{(bible.story_pages[st.id] ?? []).map(spanLabel).join(" · ") || m.noVolumes}</div>
-              {st.summary && <p className="prose small">{st.summary}</p>}
+              {st.summary && <p className="prose small">{phrase(st.summary)}</p>}
             </div>
           ))}
         </div>
@@ -721,7 +724,7 @@ export function BibleView({
                       : m.noEffect}
                 </div>
               </div>
-              {apply.error && !conflict && <span className="err small">{(apply.error as Error).message}</span>}
+              {apply.error && !conflict && <span className="err small">{errText(apply.error)}</span>}
               <Button size="sm" icon="undo" onClick={() => setDraft(server ? structuredClone(server) : null)}>
                 {m.revert}
               </Button>

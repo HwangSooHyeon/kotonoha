@@ -17,6 +17,7 @@ import {
   type CompareState,
   type Lang,
   type PresetInfo,
+  errText,
 } from "./api";
 import { Button, Sheet } from "./components";
 import { live, msgs, tr, useT } from "./i18n";
@@ -331,7 +332,7 @@ export function CompareSheet({
             {useCustom && <ComboPicker value={custom} onChange={setCustom} />}
             {dup && <div className="small warn-text">{m.dup}</div>}
             <div className="small muted">{m.callsNote(combos.length, combos.length * 4)}</div>
-            {start.error && <div className="err small">{String((start.error as Error).message).replace(/^\d+ /, "")}</div>}
+            {start.error && <div className="err small">{errText(start.error)}</div>}
           </div>
         ) : mine.state === "preparing" ? (
           <div className="setup-wait">

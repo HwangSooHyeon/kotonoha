@@ -18,6 +18,7 @@ import {
   type Job,
   type Lang,
   type PickedBibleFile,
+  errText,
 } from "./api";
 import { Banner, Button, ExitDiv, Icon, NoticeHost, notify, SearchField, withTransition } from "./components";
 import { volumeLabel } from "./format";
@@ -28,6 +29,7 @@ import { Library } from "./Library";
 import { Setup } from "./Setup";
 import { Viewer } from "./Viewer";
 import { WorkView } from "./WorkView";
+import { phrase } from "./phrase";
 
 const M = msgs({
   ko: {
@@ -211,7 +213,7 @@ function Title({ view }: { view: View }) {
   const job = view.kind === "viewer" ? jobs?.find((j) => j.id === view.jobId) : undefined;
   return (
     <span className="crumb ellipsis">
-      {work.title}
+      {phrase(work.title)}
       {job && <span className="muted"> · {volumeLabel(job.volume, job.bundle_name)} {m.results}</span>}
       {view.kind === "bible" && <span className="muted"> · {m.bible}</span>}
     </span>
@@ -259,7 +261,12 @@ function StatusBanners({ onSetup }: { onSetup: () => void }) {
             <div className="row gap-sm">
               {setup(m.login)}
               {authJob && (
-                <Button size="sm" icon="retry" onClick={() => jobAction(authJob.id, "resume").then(() => qc.invalidateQueries())}>
+                <Button size="sm" icon="retry" onClick={() =>
+                    jobAction(authJob.id, "resume")
+                      .catch((e) => notify(errText(e), "err"))
+                      .finally(() => qc.invalidateQueries())
+                  }
+                >
                   {m.retry}
                 </Button>
               )}
@@ -336,7 +343,7 @@ export default function App() {
         qc.invalidateQueries();
       }
     } catch (e) {
-      notify(m.bibleFailed(String(e).replace(/^Error: \d+ /, "")), "err");
+      notify(m.bibleFailed(errText(e)), "err");
     }
   };
   const pick = async (kind: "files" | "folder") => {
@@ -344,18 +351,47 @@ export default function App() {
     openImport(r.paths);
   };
   const viewJob = (job: Job) => setView({ kind: "viewer", jobId: job.id, workId: job.work_id });
-  // 설정은 어느 화면에서든 열 수 있다. 닫으면(뒤로·완료) 열기 직전 화면으로 돌아간다. 결과 보기는 보던 쪽으로.
-  const lastCanvas = useRef<Record<number, number>>({});
-  const resume = (v: View): View => (v.kind === "viewer" ? { ...v, canvas: lastCanvas.current[v.jobId] ?? v.canvas } : v);
+  // 설정은 어느 화면에서든 열 수 있다. 닫으면(뒤로·완료) 열기 직전 화면으로 그 상태 그대로 돌아간다.
+  // 설정은 보던 화면 위에 덮어 연다(쌓기): 밑 화면은 숨겨 둔 채 그대로 살아 있고, 닫으면 그 상태로 돌아간다(꺼내기)
+  const settingsOver = view.kind === "setup" && !!view.from;
+  const base: View = view.kind === "setup" && view.from ? view.from : view;
   const back = (): View =>
     view.kind === "setup" && view.from
-      ? resume(view.from)
+      ? view.from
       : view.kind === "viewer" || view.kind === "bible"
         ? { kind: "work", id: view.workId }
         : { kind: "library" };
   // 시작하기를 마치기 전(locked)에는 뒤로·톱니바퀴·가져오기·검색이 모두 꺼져 있다
   const goBack = () => setView(back());
-  const openSetup = () => !locked && setView({ kind: "setup", first: false, from: view.kind === "setup" ? view.from : view });
+  // 밑 화면은 살아 있으므로: 그 화면의 시트(body에 붙는다)가 떠 있으면 열지 않는다 (⌘,가 시트 위로 설정을 덮지 않게).
+  // 닫으면 열었던 단추로 초점을 돌린다
+  const opener = useRef<HTMLElement | null>(null);
+  const openSetup = () => {
+    if (locked || document.querySelector(".scrim:not([hidden])")) return;
+    if (view.kind !== "setup") opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setView({ kind: "setup", first: false, from: view.kind === "setup" ? view.from : view });
+  };
+  // Esc로 설정을 닫는다 (창 안에 겹쳐 뜨는 설정: Slack·Discord처럼). ⌘,는 열기만 한다 (macOS 관례: 다시 눌러도 그대로).
+  // 시트·작업 목록·메뉴가 열려 있으면 Esc는 그것만 닫는다. 입력기 조합 중(한·일 입력 취소)과 검색 칸(검색어 지우기)은 건드리지 않는다
+  const closeSettings = useRef<() => void>(() => {});
+  closeSettings.current = goBack;
+  useEffect(() => {
+    if (!settingsOver || over) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
+      if (e.target instanceof HTMLInputElement && e.target.type === "search") return;
+      // 닫히는 중인 잔상(.leaving)은 빼고 센다: 시트를 Esc로 닫고 곧바로 한 번 더 누르면 설정이 닫혀야 한다
+      if (document.querySelector(".scrim:not([hidden]):not(.leaving), .popover:not(.leaving), .menu:not(.leaving)")) return;
+      closeSettings.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [settingsOver, over]);
+  useEffect(() => {
+    if (settingsOver || !opener.current) return;
+    if (opener.current.isConnected) opener.current.focus({ preventScroll: true });
+    opener.current = null;
+  }, [settingsOver]);
   // macOS 앱 메뉴의 「설정…」(⌘,)도 같은 화면을 연다 (titlebar.py)
   const openSetupRef = useRef(openSetup);
   openSetupRef.current = openSetup;
@@ -412,8 +448,9 @@ export default function App() {
   const band = useRef<HTMLElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const searchLayer = useRef<HTMLDivElement>(null);
+  const settingsLayer = useRef<HTMLDivElement>(null);
   useDragZone(band);
-  const under = useScrolledUnder(over ? searchLayer : scroller, over ? "search" : view);
+  const under = useScrolledUnder(over ? searchLayer : settingsOver ? settingsLayer : scroller, over ? "search" : view);
 
   return (
     <main className="app" data-engine={health.data ? "ok" : health.error ? "error" : "pending"}>
@@ -458,21 +495,21 @@ export default function App() {
       {/* 검색 덮개가 있는 동안 밑 화면은 보이지 않고 누를 수 없지만 그대로 살아 있다 (걷으면 그 상태로 돌아온다) */}
       <div
         ref={scroller}
-        className={`${view.kind === "viewer" ? "content content-full" : "content"}${over ? " under-search" : ""}`}
-        inert={over}
-        aria-hidden={over || undefined}
+        className={`${base.kind === "viewer" ? "content content-full" : "content"}${over || settingsOver ? " under-search" : ""}`}
+        inert={over || settingsOver}
+        aria-hidden={over || settingsOver || undefined}
       >
-        {view.kind !== "viewer" && view.kind !== "setup" && <StatusBanners onSetup={openSetup} />}
-        {view.kind === "setup" && (
+        {base.kind !== "viewer" && base.kind !== "setup" && <StatusBanners onSetup={openSetup} />}
+        {base.kind === "setup" && (
           <Setup
-            first={view.first}
+            first={base.first}
             onDone={() => {
-              if (view.first) setFinished(true);
-              setView(view.first || !view.from ? { kind: "library" } : resume(view.from));
+              if (base.first) setFinished(true);
+              setView({ kind: "library" });
             }}
           />
         )}
-        {view.kind === "library" && (
+        {base.kind === "library" && (
           <Library
             onOpen={(id) => setView({ kind: "work", id })}
             onPick={pick}
@@ -481,33 +518,43 @@ export default function App() {
             query={query}
           />
         )}
-        {view.kind === "work" && (
+        {base.kind === "work" && (
           <WorkView
-            workId={view.id}
+            workId={base.id}
             onView={viewJob}
-            onBible={() => setView({ kind: "bible", workId: view.id })}
+            onBible={() => setView({ kind: "bible", workId: base.id })}
             onDeleted={() => setView({ kind: "library" })}
           />
         )}
-        {view.kind === "bible" && (
+        {base.kind === "bible" && (
           <BibleScreen
-            workId={view.workId}
-            target={view.target}
-            file={view.file}
-            onOpenPage={(jobId, canvas) => setView({ kind: "viewer", jobId, workId: view.workId, canvas })}
+            workId={base.workId}
+            target={base.target}
+            file={base.file}
+            onOpenPage={(jobId, canvas) => setView({ kind: "viewer", jobId, workId: base.workId, canvas })}
           />
         )}
-        {view.kind === "viewer" && (
+        {base.kind === "viewer" && (
           <Viewer
-            key={`${view.jobId}:${view.canvas ?? ""}`}
-            jobId={view.jobId}
-            startCanvas={view.canvas}
-            onPage={(canvas) => (lastCanvas.current[view.jobId] = canvas)}
-            paused={over}
-            onBible={(target) => setView({ kind: "bible", workId: view.workId, target })}
+            key={`${base.jobId}:${base.canvas ?? ""}`}
+            jobId={base.jobId}
+            startCanvas={base.canvas}
+            paused={over || settingsOver}
+            onBible={(target) => setView({ kind: "bible", workId: base.workId, target })}
           />
         )}
       </div>
+
+      {view.kind === "setup" && view.from && (
+        <div
+          ref={settingsLayer}
+          className={`content search-layer${over ? " under-search" : ""}`}
+          inert={over}
+          aria-hidden={over || undefined}
+        >
+          <Setup first={false} onDone={() => setView(view.from!)} />
+        </div>
+      )}
 
       {over && (
         <div ref={searchLayer} className="content search-layer">
@@ -571,8 +618,13 @@ function ImportMenu({
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && (e.preventDefault(), setOpen(false)); // 키보드로도 닫힌다. 받았다고 남겨 설정은 그대로
     window.addEventListener("mousedown", close);
-    return () => window.removeEventListener("mousedown", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", onKey);
+    };
   }, [open]);
   return (
     <div className="menu-wrap" ref={ref}>

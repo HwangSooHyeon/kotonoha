@@ -1,5 +1,5 @@
 // 여러 화면이 함께 쓰는 문구 (화면 언어 3개: i18n.ts)
-import type { BibleChange, Job, JobStatus } from "./api";
+import type { BibleChange, Character, Job, JobStatus } from "./api";
 import { live, LOCALE, msgs, tr, uiLang } from "./i18n";
 
 export const STATUS_LABEL = live<Record<JobStatus, string>>({
@@ -9,9 +9,30 @@ export const STATUS_LABEL = live<Record<JobStatus, string>>({
 });
 
 export const PAUSE_REASON = live<Record<string, string>>({
-  ko: { user: "직접 멈춤", limit: "사용 한도", auth: "로그인 필요", pilot: "시험 번역 확인" },
-  en: { user: "Paused by you", limit: "Usage limit", auth: "Sign-in needed", pilot: "Review the pilot" },
-  ja: { user: "手動で停止", limit: "使用上限", auth: "ログインが必要", pilot: "試し翻訳の確認" },
+  ko: {
+    user: "직접 멈춤",
+    limit: "사용 한도",
+    auth: "로그인 필요",
+    pilot: "시험 번역 확인",
+    transient: "오류가 이어져 멈춤 · 잠시 뒤 이어서 하기",
+    stop: "고치기를 그만두는 중",
+  },
+  en: {
+    user: "Paused by you",
+    limit: "Usage limit",
+    auth: "Sign-in needed",
+    pilot: "Review the pilot",
+    transient: "Stopped after repeated errors · Resume later",
+    stop: "Stopping the revision",
+  },
+  ja: {
+    user: "手動で停止",
+    limit: "使用上限",
+    auth: "ログインが必要",
+    pilot: "試し翻訳の確認",
+    transient: "エラーが続いたため停止 · 少し待って再開",
+    stop: "修正を止めています",
+  },
 });
 
 const M = msgs({
@@ -113,6 +134,14 @@ export function statusLabel(j: Pick<Job, "status" | "pause_reason" | "held">): s
   if (j.status === "paused" && j.pause_reason === "pilot") return m.awaitingReview;
   if (j.held) return m.waiting;
   return STATUS_LABEL[j.status];
+}
+
+/** 화면에 보일 인물 이름: 화면 언어가 원문 언어면 원문 이름, 번역 언어면 번역 이름(사람이 고친 것),
+ *  둘 다 아니면 설정집이 받아 둔 그 언어 이름(names). 없으면 번역 이름 → 원문 이름 → id */
+export function characterName(c: Pick<Character, "id" | "name_source" | "name_target" | "names">, ui: string, source?: string, target?: string): string {
+  if (ui === source) return c.name_source || c.name_target || c.id;
+  const own = ui === target ? "" : c.names?.[ui as keyof typeof c.names];
+  return own || c.name_target || c.name_source || c.id;
 }
 
 export const needsPilotReview = (j: Job) => j.status === "paused" && j.pause_reason === "pilot";

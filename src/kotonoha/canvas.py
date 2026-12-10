@@ -75,12 +75,12 @@ class Canvas:
         """RGB uint8 (H, W, 3). 읽을 때마다 새 배열이라 고쳐도 원본에 영향이 없다."""
         ims = self._open_all()
         if len(ims) == 1:
-            return np.array(ims[0].convert("RGB"))
+            return np.array(rgb(ims[0]))
         w = max(im.size[0] for im in ims)
         out = np.full((sum(im.size[1] for im in ims), w, 3), 255, np.uint8)
         y = 0
         for im in ims:
-            out[y : y + im.size[1], : im.size[0]] = np.array(im.convert("RGB"))
+            out[y : y + im.size[1], : im.size[0]] = np.array(rgb(im))
             y += im.size[1]
         return out
 
@@ -106,10 +106,27 @@ class Canvas:
         ys = self.bounds()
         for src, im, y0, y1 in zip(self.sources, ims, ys, ys[1:], strict=False):
             piece = edited[y0:y1, : im.size[0]]
-            if np.array_equal(piece, np.array(im.convert("RGB"))):
+            if np.array_equal(piece, np.array(rgb(im))):
                 continue
             out.append(OutputImage(src.rel_path, _encode_piece(np.ascontiguousarray(piece), im, image, quality)))
         return out
+
+
+WIDE = ("I;16", "I;16B", "I;16L", "I;16N", "I", "F")
+
+
+def eight_bit(im: Image.Image) -> Image.Image:
+    """16비트 흑백 PNG 같은 넓은 흑백(I;16, I, F)을 8비트 흑백으로. convert("RGB")는 255에서 잘라 거의 흰 페이지가 된다."""
+    if im.mode not in WIDE:
+        return im
+    a = np.asarray(im).astype(np.float64)
+    if im.mode.startswith("I;16") or (a.size and a.max() > 255):  # 16비트는 늘 0~65535. I·F는 값 범위로 짐작한다
+        a = a / 257
+    return Image.fromarray(np.clip(a, 0, 255).round().astype(np.uint8), "L")
+
+
+def rgb(im: Image.Image) -> Image.Image:
+    return eight_bit(im).convert("RGB")
 
 
 def _encode_piece(edited: np.ndarray, orig: Image.Image, image: str = "same", quality: int = 0) -> bytes:
@@ -118,8 +135,8 @@ def _encode_piece(edited: np.ndarray, orig: Image.Image, image: str = "same", qu
     if has_alpha:  # 투명도는 원본 그대로 둔다
         out = out.convert("RGBA")
         out.putalpha(orig.convert("RGBA").getchannel("A"))
-    if orig.mode in ("L", "LA"):
-        out = out.convert(orig.mode)
+    if orig.mode in ("L", "LA", *WIDE):
+        out = out.convert("LA" if orig.mode == "LA" else "L")
     return encode(out, orig, image, quality)
 
 
@@ -130,22 +147,29 @@ def encode(img: Image.Image, orig: Image.Image, image: str = "same", quality: in
     """image: same(원본과 같은 형식) | png | jpeg | webp. quality 0은 원본에 맞춤: JPEG 원본을 JPEG로 쓰면
     원본의 양자화 표와 크로마 서브샘플링을 그대로 써서 원본과 같은 품질로 저장한다."""
     buf = io.BytesIO()
-    fmt = FORMAT.get(image) or orig.format or "PNG"
+    fmt = FORMAT.get(image) or {"MPO": "JPEG"}.get(orig.format or "", orig.format) or "PNG"  # MPO: 폰 사진 JPEG
     icc = orig.info.get("icc_profile")
+    exif = orig.info.get("exif") or b""  # 사진으로 찍은 페이지의 회전 정보(Orientation)를 남긴다: 안 그러면 고친 페이지만 눕는다
+    if fmt != "PNG" or img.mode in WIDE:
+        img = eight_bit(img)
+    if fmt in ("PNG", "WEBP") and img.mode not in ("1", "L", "LA", "P", "RGB", "RGBA", *WIDE):
+        img = img.convert("RGB")  # CMYK 등은 PNG·WebP로 쓸 수 없다
     if fmt == "JPEG":
         if img.mode not in ("L", "RGB"):  # JPEG에는 투명도가 없다: 흰 바탕에 얹는다
             rgba = img.convert("RGBA")
             img = Image.new("RGB", img.size, (255, 255, 255))
             img.paste(rgba, mask=rgba.getchannel("A"))
-        if quality == 0 and orig.format == "JPEG":
+        if len(exif) > 65533:  # JPEG의 EXIF 칸에 들어가지 않는다 (PNG·WebP 원본에서 올 수 있다)
+            exif = b""
+        if quality == 0 and orig.format in ("JPEG", "MPO"):
             img.save(buf, "JPEG", qtables=orig.quantization, subsampling=JpegImagePlugin.get_sampling(orig),
-                     icc_profile=icc)
+                     icc_profile=icc, exif=exif)
         else:
-            img.save(buf, "JPEG", quality=quality or 92, icc_profile=icc)
+            img.save(buf, "JPEG", quality=quality or 92, icc_profile=icc, exif=exif)
     elif fmt == "PNG":
-        img.save(buf, "PNG", optimize=True, icc_profile=icc)
+        img.save(buf, "PNG", optimize=True, icc_profile=icc, exif=exif)
     elif fmt == "WEBP":
-        img.save(buf, "WEBP", quality=quality or 92, method=4, icc_profile=icc)
+        img.save(buf, "WEBP", quality=quality or 92, method=4, icc_profile=icc, exif=exif)
     elif fmt == "AVIF":
         img.save(buf, "AVIF", quality=quality or 85)
     else:

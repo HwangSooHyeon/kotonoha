@@ -1,12 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { deleteWork, imageUrl, useWorks, type Job, type Work } from "./api";
+import { deleteWork, imageUrl, useWorks, type Job, type Work, errText, isStatus } from "./api";
 import { useExportBible } from "./Bible";
 import { Button, Icon, notify, Progress, Sheet, StatusChip, useExit } from "./components";
 import { isActive, jobLine, needsPilotReview } from "./format";
 import { msgs, useT } from "./i18n";
 import { matches } from "./searchNav";
+import { phrase } from "./phrase";
 
 export const M = msgs({
   ko: {
@@ -141,7 +142,7 @@ function WorkCard({ work, onOpen, onMenu }: { work: Work; onOpen: () => void; on
       </div>
       <div className="work-meta">
         <div className="work-title" title={work.title}>
-          {work.title}
+          {phrase(work.title)}
         </div>
         <div className="work-sub">
           {work.author && <span>{work.author}</span>}
@@ -250,7 +251,7 @@ function CardMenu({
       });
     }
     const down = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && onClose();
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && (e.preventDefault(), onClose());
     window.addEventListener("mousedown", down);
     window.addEventListener("keydown", key);
     window.addEventListener("scroll", onClose, true);
@@ -305,7 +306,7 @@ export function DeleteWorkSheet({
       qc.invalidateQueries();
       if (r.kept_bible) notify(m.keptNotice(work.title));
     } catch (e) {
-      setError(String(e).includes("409") ? m.deleteBusy : String(e));
+      setError(isStatus(e, 409) ? m.deleteBusy : errText(e));
     } finally {
       setBusy(false);
     }

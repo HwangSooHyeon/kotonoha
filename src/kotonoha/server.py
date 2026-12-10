@@ -30,6 +30,14 @@ from fastapi.responses import Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import APP_NAME, __version__, backdrop, i18n
+from .i18n import tr
+
+
+def gone() -> HTTPException:
+    """찾는 작업·작품·페이지가 그새 지워졌을 때 (화면 언어로)."""
+    return HTTPException(404, tr("이미 지웠거나 찾을 수 없습니다. 목록을 다시 확인해 주세요.",
+                                 "It was removed or can't be found. Check the list again.",
+                                 "削除済みか、見つかりません。一覧を確認してください。"))
 
 HEARTBEAT = 15.0
 
@@ -89,6 +97,17 @@ def reveal_in_file_manager(path: Path) -> None:
         subprocess.run(["xdg-open", str(path.parent)], check=False)
 
 
+def open_folder(path: Path) -> None:
+    """폴더 안을 연다. macOS는 Finder에게 연다 (그냥 open은 .app 같은 꾸러미 폴더를 앱으로 실행한다.
+    Finder로 열 때 꾸러미가 어떻게 되는지는 확인하지 않았다: 폴더 고르기 창은 꾸러미를 고를 수 없어 드물다)."""
+    if sys.platform == "darwin":
+        subprocess.run(["open", "-a", "Finder", str(path)], check=False)
+    elif sys.platform == "win32":
+        subprocess.run(["explorer", str(path)], check=False)
+    else:
+        subprocess.run(["xdg-open", str(path)], check=False)
+
+
 @dataclass
 class AppState:
     """서버가 쓰는 엔진 부품. 작업 실행기는 앱(desktop)이 띄워서 넘긴다. 테스트는 None으로."""
@@ -98,6 +117,7 @@ class AppState:
     runner: object | None = None  # BackgroundRunner
     pick: Callable[[str], list[str] | None] | None = None  # "files" | "folder" → 고른 경로들 (앱 창이 있을 때)
     reveal: Callable[[Path], None] = reveal_in_file_manager
+    open_folder: Callable[[Path], None] = open_folder
     planned: set[str] = field(default_factory=set)  # 표지 미리보기를 허락한 경로 (가져오기 계획에 나온 것만)
     drops_seen: int = 0  # 창에서 받은 drop 이벤트 수 (자체 시험의 진단용)
     editor: object | None = None  # EditWorker: 결과를 고치면 그 작업의 남은 일을 바로
@@ -190,18 +210,23 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
     def spec_for(preset: str = "", pilot: bool = True, target: str = "ko", models: dict | None = None) -> JobSpec:
         """preset이 비어 있으면 설정의 기본 프리셋(없으면 요금제 추천). models: 직접 고른 조합."""
         if target not in TARGETS:
-            raise HTTPException(400, f"unknown target {target}")
+            raise HTTPException(400, tr("지원하지 않는 번역 언어입니다: {t}", "Unsupported target language: {t}",
+                                        "対応していない翻訳言語です: {t}", t=target))
         if models:
             try:
                 c = valid_combo(models)
             except ValueError as e:
-                raise HTTPException(400, str(e)) from e
+                raise HTTPException(400, tr("이 버전에서 쓸 수 없는 모델 조합입니다. 설정에서 다시 골라 주세요. ({e})",
+                                            "This model combination can't be used in this version. Pick it again in Settings. ({e})",
+                                            "このバージョンでは使えないモデル構成です。設定で選び直してください。({e})", e=e)) from e
             analysis, translation = ModelChoice.parse(c["analysis"]), ModelChoice.parse(c["translation"])
         else:
             if not preset:
                 preset = st.conn.to_dict()["preset"] if st.conn is not None else "balanced"
             if preset not in PRESETS:
-                raise HTTPException(400, f"unknown preset {preset}")
+                raise HTTPException(400, tr("이 버전에 없는 모델 조합입니다. 설정에서 다시 골라 주세요. ({p})",
+                                            "This version doesn't have that model combination. Pick one again in Settings. ({p})",
+                                            "このバージョンにないモデル構成です。設定で選び直してください。({p})", p=preset))
             analysis, translation = PRESETS[preset]
         # 작품 분석 설명·번역 메모는 지금 화면 언어로 (i18n: 화면이 요청마다 알려 준다)
         return JobSpec(target, i18n.lang(), analysis, translation, PILOT_PAGES if pilot else 0)
@@ -234,15 +259,16 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             stage, frac = "done", 1.0
         return {
             "id": j.id, "bundle_id": j.bundle_id, "work_id": j.work_id, "work_title": lib.work(j.work_id).title,
-            "bundle_name": b.source.name, "volume": b.volume, "format": b.format, "source_lang": b.source_lang,
+            "bundle_name": b.source.name, "source_dir": str(b.source.parent), "volume": b.volume, "format": b.format, "source_lang": b.source_lang,
             "status": j.status, "pause_reason": j.pause_reason,
             "resume_at": j.resume_at, "error": j.error, "target": j.spec.target, "output": str(j.output),
             "output_exists": j.output.exists(), "exported": j.exported, "progress": p, "stage": stage,
             "fraction": round(frac if j.status != DONE else 1.0, 3), "pilot": j.pilot,
-            "held": lib.held_for_pilot(j.id), "hidden": j.hidden,
+            "held": lib.held_for_pilot(j.id), "hidden": j.hidden, "finished": j.finished,
             "models": {"analysis": f"{j.spec.analysis.model}:{j.spec.analysis.effort}",
                        "translation": f"{j.spec.translation.model}:{j.spec.translation.effort}"},
             "usage": lib.usage(j.id), "export": j.spec.export.to_dict(),
+            "work_export": lib.shown_export(j).to_dict(),  # 시트가 보일 설정: 작품 전체에 같다 (이 작업 것은 export)
         }
 
     def work_json(w, with_bundles: bool = True) -> dict:
@@ -326,7 +352,9 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
     @app.get("/api/import/cover", dependencies=auth)
     def import_cover(source: str, w: int = 320) -> Response:
         if source not in st.planned:
-            raise HTTPException(403, "not in an import plan")
+            raise HTTPException(403, tr("가져오기 목록에 없는 원고입니다. 다시 골라 주세요.",
+                                        "This isn't in the import list. Choose it again.",
+                                        "取り込みリストにない原稿です。もう一度選んでください。"))
         return jpeg(previews.cover(Path(source), w))
 
     @app.post("/api/import/commit", dependencies=auth)
@@ -348,8 +376,12 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         try:
             b = lib.bundle(bundle_id)
         except KeyError as e:
-            raise HTTPException(404, str(e)) from e
-        job, _ = enqueue(lib, b.source, spec_for(preset, True, target), source_lang=b.source_lang, format=b.format)
+            raise gone() from e
+        # 화면이 조합을 고르지 않으면 설정의 기본(직접 고른 조합·시험 번역 여부 포함)을 따른다: 고르지 않은 회사로 돌지 않게
+        d = st.conn.to_dict() if st.conn is not None else {}
+        custom = d.get("custom") if not preset else None
+        spec = spec_for(preset, d.get("pilot", True), target, custom)
+        job, _ = enqueue(lib, b.source, spec, source_lang=b.source_lang, format=b.format)
         st.hub.publish("library", {})
         st.poke()
         return job_json(job)
@@ -386,8 +418,10 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         if paths:
             try:
                 backdrop.save(Path(paths[0]))
-            except ValueError as e:
-                raise HTTPException(422, str(e)) from e
+            except ValueError as e:  # 그림이 아님 · 깨짐 · 너무 큼
+                raise HTTPException(422, tr("배경으로 쓸 수 없는 파일입니다. 80MB 이하의 그림 파일(JPEG·PNG 등)을 골라 주세요.",
+                                            "This file can't be used as a background. Choose an image file (JPEG, PNG…) under 80 MB.",
+                                            "背景に使えないファイルです。80MB以下の画像ファイル(JPEG・PNGなど)を選んでください。")) from e
             conn.update(backdrop="image")
             st.hub.publish("connect", {"what": "settings"})
         return conn.to_dict()
@@ -424,7 +458,9 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
     @app.post("/api/connect/login/code", dependencies=auth)
     def connect_login_code(code: Annotated[str, Body(embed=True)]) -> dict:
         if not _conn().login.send(code):
-            raise HTTPException(409, "login is not waiting for a code")
+            raise HTTPException(409, tr("로그인이 코드를 기다리고 있지 않습니다. 로그인을 다시 시작해 주세요.",
+                                        "The sign-in isn't waiting for a code. Start signing in again.",
+                                        "ログインはコードを待っていません。ログインをやり直してください。"))
         return _conn().to_dict()
 
     @app.delete("/api/connect/login", dependencies=auth)
@@ -517,12 +553,15 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         source = str(body.get("source", ""))
         known = source in st.planned or lib.find_bundle(Path(source)) is not None
         if not known:  # 가져오기 미리보기에 나왔거나 서재에 있는 원고만
-            raise HTTPException(403, "not a planned or known bundle")
+            raise HTTPException(403, tr("가져오기 목록이나 서재에 없는 원고입니다.",
+                                        "This isn't in the import list or the library.",
+                                        "取り込みリストにもライブラリにもない原稿です。"))
         try:
             combos = [valid_combo(c) for c in body.get("combos") or []]
             target = body.get("target", "ko")
             if target not in TARGETS:
-                raise ValueError(f"unknown target {target}")
+                raise ValueError(tr("지원하지 않는 번역 언어입니다: {t}", "Unsupported target language: {t}",
+                                    "対応していない翻訳言語です: {t}", t=target))
             svc.start(Path(source), [(ModelChoice.parse(c["analysis"]), ModelChoice.parse(c["translation"]))
                                      for c in combos], target, body.get("source_lang", "ja"),
                       body.get("format", "paged"))
@@ -610,7 +649,7 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         if pack not in assets.PACKS:
             raise HTTPException(404, pack)
         if _conn().download.state == "running":
-            raise HTTPException(409, "downloading")
+            raise HTTPException(409, tr("이미 내려받는 중입니다.", "Already downloading.", "すでにダウンロード中です。"))
         assets.remove(pack)
         st.hub.publish("connect", {"what": "assets"})
         return _conn().to_dict()
@@ -635,7 +674,7 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         try:
             return work_json(lib.work(work_id))
         except KeyError as e:
-            raise HTTPException(404, str(e)) from e
+            raise gone() from e
 
     @app.delete("/api/works/{work_id}", dependencies=auth)
     def delete_work(work_id: int, keep_bible: bool = True) -> dict:
@@ -648,9 +687,11 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
                     locks.enter_context(st.job_lock(jid))
                 kept = lib.delete_work(work_id, keep_bible=keep_bible)
         except KeyError as e:
-            raise HTTPException(404, str(e)) from e
+            raise gone() from e
         except WorkBusy as e:
-            raise HTTPException(409, "work has a running job") from e
+            raise HTTPException(409, tr("번역 중인 권이 있어 지울 수 없습니다. 먼저 멈추거나 취소해 주세요.",
+                                        "A volume is being translated, so this can't be deleted. Pause or cancel it first.",
+                                        "翻訳中の巻があるため削除できません。先に一時停止かキャンセルしてください。")) from e
         st.hub.publish("library", {})
         return {"deleted": work_id, "kept_bible": kept}
 
@@ -670,7 +711,8 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         try:
             lib.delete_work(work_id, keep_bible=False, only_kept=True)
         except (KeyError, NotKept) as e:
-            raise HTTPException(404, "no kept bible") from e
+            raise HTTPException(404, tr("남겨 둔 설정집이 없습니다.", "There is no kept story bible.",
+                                        "残しておいた設定集がありません。")) from e
         st.hub.publish("library", {})
         return {"deleted": work_id}
 
@@ -680,7 +722,7 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         w = _work(work_id)
         bibles = lib.latest_bibles(work_id)
         if not bibles:
-            raise HTTPException(404, "no bible")
+            raise HTTPException(404, tr("아직 설정집이 없습니다.", "There is no story bible yet.", "まだ設定集がありません。"))
         if st.save_as is None:
             raise HTTPException(501, "no window")
         path = st.save_as(B.file_name(w.title))
@@ -692,14 +734,21 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
 
     def _bible_file(path: str) -> B.BibleFile:
         if path not in st.picked:
-            raise HTTPException(403, "pick the file first")
+            raise HTTPException(403, tr("파일을 먼저 골라 주세요.", "Choose the file first.", "先にファイルを選んでください。"))
         p = Path(path)
         try:
             if p.stat().st_size > B.FILE_MAX_BYTES:
-                raise ValueError("file is too large")
+                raise HTTPException(422, tr("파일이 너무 큽니다.", "The file is too large.", "ファイルが大きすぎます。"))
             return B.read_file(json.loads(p.read_text(encoding="utf-8")))
-        except (OSError, ValueError, RecursionError) as e:  # JSONDecodeError도 ValueError, 너무 깊은 중첩은 RecursionError
-            raise HTTPException(422, f"not a bible file: {e}") from e
+        except B.NewerFile as e:
+            raise HTTPException(422, tr("더 새 버전의 Kotonoha로 만든 설정집 파일입니다. 앱을 업데이트해 주세요.",
+                                        "This series bible file was made by a newer Kotonoha. Please update the app.",
+                                        "新しいバージョンの Kotonoha で作った設定集ファイルです。アプリを更新してください。")) from e
+        except OSError as e:
+            raise HTTPException(422, tr("파일을 읽을 수 없습니다.", "Can't read the file.", "ファイルを読めません。")) from e
+        except (ValueError, RecursionError) as e:  # JSONDecodeError도 ValueError, 너무 깊은 중첩은 RecursionError
+            raise HTTPException(422, tr("Kotonoha 설정집 파일이 아닙니다.", "This isn't a Kotonoha series bible file.",
+                                        "Kotonoha の設定集ファイルではありません。")) from e
 
     @app.post("/api/bible-file/pick", dependencies=auth)
     def pick_bible_file() -> dict:
@@ -757,18 +806,19 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
                 if len(box) != 4 or box[2] <= box[0] or box[3] <= box[1]:
                     raise ValueError(crop)
             except ValueError as e:
-                raise HTTPException(400, f"bad crop {crop}") from e
+                raise HTTPException(400, tr("자를 영역이 올바르지 않습니다: {c}", "The crop area isn't valid: {c}",
+                                        "切り抜く範囲が正しくありません: {c}", c=crop)) from e
         try:
             return jpeg(previews.original(canvas_id, w, box, part))
         except (KeyError, OSError, IndexError) as e:
-            raise HTTPException(404, str(e)) from e
+            raise gone() from e
 
     # ---------- 설정집 ----------
     def _work(work_id: int):
         try:
             return lib.work(work_id)
         except KeyError as e:
-            raise HTTPException(404, str(e)) from e
+            raise gone() from e
 
     def scene_json(work_id: int) -> dict[str, list[dict]]:
         """인물 id → 얼굴과 근거 장면. 얼굴 상자는 넉넉히, 대사 장면은 말풍선 둘레를 잘라 보인다."""
@@ -821,7 +871,7 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
     def _plan(work_id: int, body: dict) -> B.EditPlan:
         _work(work_id)
         if not isinstance(body.get("data"), dict):
-            raise HTTPException(400, "data required")
+            raise HTTPException(400, tr("고칠 내용이 비어 있습니다.", "Nothing to change was sent.", "変更する内容が空です。"))
         try:
             return B.plan_edit(lib, work_id, body.get("target", "ko"), body["data"], body.get("base"))
         except BibleConflict as e:
@@ -849,7 +899,7 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         try:
             return lib.job(job_id)
         except KeyError as e:
-            raise HTTPException(404, str(e)) from e
+            raise gone() from e
 
     @app.get("/api/jobs", dependencies=auth)
     def jobs() -> list[dict]:
@@ -866,12 +916,30 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
     def job(job_id: int) -> dict:
         return job_json(_job(job_id))
 
+    @app.post("/api/jobs/{job_id}/open-folder", dependencies=auth)
+    def open_export_folder(job_id: int, folder: Annotated[str, Body(embed=True)] = "") -> dict:
+        """내보내기 설정의 저장 폴더를 연다 (원본 옆이면 빈 값). 지난 출력이 그 폴더에 있으면 그것을 골라 보인다.
+        원본 옆은 원본이 있는 폴더다: 지난 출력의 폴더가 아니다(사용자 지정 폴더로 내보냈다가 되돌렸을 수 있다).
+        ~는 풀지 않는다: 저장(PUT …/export)도 절대 경로만 받는다 — 열리는데 저장은 안 되는 경로가 없게."""
+        j = _job(job_id)
+        d = Path(folder) if folder.strip() else lib.bundle(j.bundle_id).source.parent
+        if not d.is_absolute() or not d.is_dir():
+            raise HTTPException(404, tr("폴더를 찾을 수 없습니다. 경로를 확인해 주세요.", "Folder not found. Check the path.",
+                                        "フォルダーが見つかりません。パスを確認してください。"))
+        if j.output.exists() and j.output.parent.resolve() == d.resolve():
+            st.reveal(j.output)
+        else:
+            st.open_folder(d)
+        return {"ok": True}
+
     @app.post("/api/jobs/{job_id}/{action}", dependencies=auth)
     def control(job_id: int, action: str) -> dict:
         j = _job(job_id)
         if action == "reveal":
             if not j.output.exists():
-                raise HTTPException(404, "output not found")
+                raise HTTPException(404, tr("번역 결과를 찾을 수 없습니다. 옮기거나 지웠다면 다시 내보내 주세요.",
+                                            "The translation can't be found. If it was moved or deleted, export it again.",
+                                            "翻訳結果が見つかりません。移動・削除した場合はもう一度書き出してください。"))
             st.reveal(j.output)
             return job_json(j)
         ops = {"pause": lib.pause, "resume": lib.resume, "cancel": lib.cancel, "approve": lib.approve_pilot,
@@ -884,8 +952,15 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             ok = all(resumed)  # 목록으로 받아 하나도 빠짐없이 재개한다
         else:
             ok = ops[action](job_id)
+        done = lib.job(job_id)
+        if ok and action == "cancel" and done.status == DONE and not done.exported and st.editor is not None:
+            # 고치기를 그만둔 끝난 작업: 저장소에 남은 고친 것까지 마저 내보낸다 (결과를 버리지 않는다).
+            # 지금 여기서 할 수 없으면 대기열로 돌리지 않는다 (그만둔 일을 다시 하지 않게): 다음에 켤 때 내보낸다
+            st.editor.poke(job_id, requeue=False)
         if not ok:
-            raise HTTPException(409, f"cannot {action} a {j.status} job")
+            raise HTTPException(409, tr("그사이 작업 상태가 바뀌어 할 수 없습니다. 목록을 다시 확인해 주세요.",
+                                        "The job's state changed in the meantime, so this can't be done. Check the list again.",
+                                        "その間にジョブの状態が変わったため実行できません。一覧を確認してください。"))
         st.hub.publish("job", {"job_id": job_id, "kind": "status", "status": lib.job(job_id).status})
         st.poke()
         return job_json(lib.job(job_id))
@@ -895,13 +970,14 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         """내보내기 설정을 바꾼다 (작품의 설정으로도 기억). 끝난 작업이면 바로 다시 내보낸다."""
         j = _job(job_id)
         if j.status == CANCELLED:
-            raise HTTPException(409, "cancelled job")
+            raise HTTPException(409, tr("취소한 작업입니다.", "This job was cancelled.", "キャンセルしたジョブです。"))
         try:
             opts = ExportOptions.parse(options)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         if opts.folder and not Path(opts.folder).is_dir():
-            raise HTTPException(400, f"folder not found: {opts.folder}")
+            raise HTTPException(400, tr("저장할 폴더를 찾을 수 없습니다: {p}", "Can't find the folder to save to: {p}",
+                                        "保存先のフォルダが見つかりません: {p}", p=opts.folder))
         b = lib.bundle(j.bundle_id)
         out = unique_output(lib, output_path(b, j.spec.target, opts), opts, b.kind, mine=j.output)
         with st.job_lock(job_id):
@@ -936,7 +1012,7 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             c = lib.canvas(canvas_id)
             jc = lib.job_canvas(job_id, canvas_id)
         except KeyError as e:
-            raise HTTPException(404, str(e)) from e
+            raise gone() from e
         trs = lib.translations(job_id, canvas_id)
         need = set(lib.needs_translation(job_id).get(canvas_id, []))
         shape = (c.size[1], c.size[0]) if c.size else None
@@ -982,18 +1058,22 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
         try:
             return jpeg(previews.translated(job_id, canvas_id, w, part))
         except IndexError as e:
-            raise HTTPException(404, str(e)) from e
+            raise gone() from e
 
     # ---------- 결과 고치기 (편집 1~3단계) ----------
-    def edit(job_id: int, canvas_id: int, fn) -> dict:
+    def edit(job_id: int, canvas_id: int, fn, volume: bool = False) -> dict:
+        """volume: 영역·붓처럼 권에 속한 것을 바꿨다 (같은 권의 다른 번역 언어도 다시 그리고 다시 내보낸다)."""
         _job(job_id)
         try:
             out = fn()
         except E.EditError as e:
             raise HTTPException(400, str(e)) from e
         except KeyError as e:
-            raise HTTPException(404, str(e)) from e
+            raise gone() from e
         st.edited(job_id)
+        if volume:
+            for other in E.sharing_jobs(lib, job_id):
+                st.edited(other)
         return {**page_json(job_id, canvas_id), **(out if isinstance(out, dict) else {})}
 
     @app.patch("/api/jobs/{job_id}/pages/{canvas_id}/regions/{tag}", dependencies=auth)
@@ -1002,23 +1082,23 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
 
     @app.post("/api/jobs/{job_id}/pages/{canvas_id}/regions", dependencies=auth)
     def add_region(job_id: int, canvas_id: int, box: Annotated[list[float], Body(embed=True)]) -> dict:
-        return edit(job_id, canvas_id, lambda: {"tag": E.add_region(lib, job_id, canvas_id, box)})
+        return edit(job_id, canvas_id, lambda: {"tag": E.add_region(lib, job_id, canvas_id, box)}, volume=True)
 
     @app.delete("/api/jobs/{job_id}/pages/{canvas_id}/regions/{tag}", dependencies=auth)
     def remove_region(job_id: int, canvas_id: int, tag: int) -> dict:
-        return edit(job_id, canvas_id, lambda: E.remove_region(lib, job_id, canvas_id, tag))
+        return edit(job_id, canvas_id, lambda: E.remove_region(lib, job_id, canvas_id, tag), volume=True)
 
     @app.post("/api/jobs/{job_id}/pages/{canvas_id}/regions/merge", dependencies=auth)
     def merge_regions(job_id: int, canvas_id: int, tags: Annotated[list[int], Body(embed=True)]) -> dict:
-        return edit(job_id, canvas_id, lambda: {"tag": E.merge_regions(lib, job_id, canvas_id, tags)})
+        return edit(job_id, canvas_id, lambda: {"tag": E.merge_regions(lib, job_id, canvas_id, tags)}, volume=True)
 
     @app.post("/api/jobs/{job_id}/pages/{canvas_id}/brush", dependencies=auth)
     def paint(job_id: int, canvas_id: int, strokes: Annotated[list[dict], Body(embed=True)]) -> dict:
-        return edit(job_id, canvas_id, lambda: E.paint(lib, job_id, canvas_id, strokes))
+        return edit(job_id, canvas_id, lambda: E.paint(lib, job_id, canvas_id, strokes), volume=True)
 
     @app.delete("/api/jobs/{job_id}/pages/{canvas_id}/brush", dependencies=auth)
     def clear_brush(job_id: int, canvas_id: int) -> dict:
-        return edit(job_id, canvas_id, lambda: E.clear_brush(lib, job_id, canvas_id))
+        return edit(job_id, canvas_id, lambda: E.clear_brush(lib, job_id, canvas_id), volume=True)
 
     @app.delete("/api/jobs/{job_id}/pages/{canvas_id}/missing/{missing_id}", dependencies=auth)
     def dismiss_missing(job_id: int, canvas_id: int, missing_id: int) -> dict:

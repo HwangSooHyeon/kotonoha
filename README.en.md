@@ -45,8 +45,12 @@ You're responsible for what you translate and how you use it.
 
 ### What gets sent
 
-- When you translate, downscaled page images and the recognized text are sent to the company behind the model you picked
-  (Anthropic for Claude, OpenAI for GPT).
+- When you translate, the following goes to the company behind the model you picked (Anthropic for Claude, OpenAI for GPT):
+  - downscaled page images
+  - the recognized text
+  - the work's title and author, read from the file names or ComicInfo.xml (you can edit them when importing)
+  - the series bible (characters, forms of address, terms, translation notes, including your edits)
+  - the translations so far (including your edits), to keep tone and flow consistent and to revise lines
 - The app collects nothing else. Error logs stay on your computer.
 - Whether that data can be used to train models depends on your account settings.
   - Claude: [Claude privacy settings](https://claude.ai/settings/data-privacy-controls)
@@ -148,7 +152,7 @@ The command line uses the same library.
   - Draw around a bubble the app missed to add it, and paint over leftover text with the mask brush to erase it.
   - Only the regions you edited are retranslated, and only that page is redrawn.
 - **Export**: choose from the Export button on a job.
-  - Bundle: same as original, folder, zip, CBZ, PDF
+  - Export as: same as original, folder, zip, CBZ, PDF
   - Image format: same as original, PNG, JPEG, WebP
   - Quality, scope (changed pages only or all) and location
   - Your choices are remembered per work, and finished jobs export again right away. For CBZ, the language in ComicInfo.xml is

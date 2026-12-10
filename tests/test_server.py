@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from kotonoha import __version__
+from kotonoha.export import ExportOptions
 from kotonoha.jobs import Runner
 from kotonoha.library import DONE, PAUSED, QUEUED, RUNNING, Library
 from kotonoha.server import AppState, create_app
@@ -55,7 +56,7 @@ def api(tmp_path):
 
 
 @pytest.mark.fonts
-def test_import_then_translate_then_browse_results(api, tmp_path):
+def test_import_then_translate_then_browse_results(api, tmp_path, monkeypatch):
     client, st, lib = api
     root, dets = make_bundle(tmp_path / "vol")
 
@@ -103,6 +104,40 @@ def test_import_then_translate_then_browse_results(api, tmp_path):
     st.reveal = revealed.append
     assert client.post(f"/api/jobs/{job_id}/reveal", headers=H).status_code == 200
     assert revealed == [lib.job(job_id).output]
+
+    # 내보내기 설정의 「폴더 열기」: 지난 출력이 그 폴더에 있으면 골라 보이고, 다른 폴더면 그 폴더를 연다 (12-11 기기 확인)
+    opened = []
+    st.open_folder = opened.append
+    out = lib.job(job_id).output
+    assert client.post(f"/api/jobs/{job_id}/open-folder", headers=H, json={"folder": ""}).status_code == 200
+    assert revealed[-1] == out and opened == []
+    other = tmp_path / "다른 폴더"
+    other.mkdir()
+    assert client.post(f"/api/jobs/{job_id}/open-folder", headers=H, json={"folder": str(other)}).status_code == 200
+    assert opened == [other]
+    link = tmp_path / "바로가기"  # 같은 폴더를 다른 이름(심볼릭 링크)으로 골라도 지난 출력을 골라 보인다
+    link.symlink_to(out.parent, target_is_directory=True)
+    assert client.post(f"/api/jobs/{job_id}/open-folder", headers=H, json={"folder": str(link)}).status_code == 200
+    assert revealed[-1] == out and len(revealed) == 3 and opened == [other]
+    (tmp_path / "파일.txt").write_text("x")
+    monkeypatch.chdir(tmp_path)  # 상대 경로 「다른 폴더」가 실제로 있어도 받지 않는다. ~도 풀지 않는다(저장도 절대 경로만 받는다)
+    for bad in (str(tmp_path / "없음"), "다른 폴더", "~", str(tmp_path / "파일.txt")):  # 없는 폴더, 상대 경로, 폴더가 아닌 것
+        assert client.post(f"/api/jobs/{job_id}/open-folder", headers=H, json={"folder": bad}).status_code == 404
+    assert opened == [other] and len(revealed) == 3
+    # 지난 출력이 없으면 고를 것이 없다: 원본 옆 폴더를 연다
+    moved = out.rename(out.with_name("옮김"))
+    assert client.post(f"/api/jobs/{job_id}/open-folder", headers=H, json={"folder": "  "}).status_code == 200
+    assert opened[-1] == lib.bundle(lib.job(job_id).bundle_id).source.parent and len(revealed) == 3
+    moved.rename(out)
+    # 사용자 지정 폴더로 내보냈다가 「원본 옆」으로 되돌리면: 원본이 있는 폴더를 연다(지난 출력의 폴더가 아니다) (12-11 리뷰)
+    src_dir = lib.bundle(lib.job(job_id).bundle_id).source.parent
+    assert client.get(f"/api/jobs/{job_id}", headers=H).json()["source_dir"] == str(src_dir)
+    lib.set_export(job_id, ExportOptions(folder=str(other)), other / out.name)
+    assert lib.job(job_id).output.parent == other
+    assert client.post(f"/api/jobs/{job_id}/open-folder", headers=H, json={"folder": ""}).status_code == 200
+    assert opened[-1] == src_dir != other
+    assert client.get(f"/api/jobs/{job_id}", headers=H).json()["source_dir"] == str(src_dir)  # 출력이 다른 폴더여도
+    assert client.post(f"/api/jobs/{job_id}/open-folder", json={"folder": ""}).status_code in (401, 403)  # 토큰 없이는 안 된다
 
 
 def test_job_controls_and_auth_resume_all(api, tmp_path):
@@ -297,8 +332,14 @@ def test_export_options_api_checks_values_and_moves_the_output(api, tmp_path):
     j = put({"form": "cbz", "folder": str(tmp_path / "out")}).json()
     assert j["output"] == str(tmp_path / "out" / "vol [ko].cbz") and j["export"]["form"] == "cbz"
     assert lib.work_export(j["work_id"]).form == "cbz"  # 작품의 설정으로 기억
+    assert j["work_export"]["form"] == "cbz"  # 시트는 작품의 설정을 보인다 (작품 전체에 같다)
     (tmp_path / "out" / "vol [ko].pdf").write_text("someone else's file")
     assert put({"form": "pdf", "folder": str(tmp_path / "out")}).json()["output"].endswith("vol [ko] (2).pdf")
+    # 같은 작품의 다른 권에서 설정을 바꾼 것처럼: 이 권 시트에는 작품의 설정이, 이 권 것(export)은 그대로
+    with lib._tx() as db:
+        db.execute("UPDATE work SET export=? WHERE id=?", ('{"form": "zip"}', j["work_id"]))
+    again = client.get(f"/api/jobs/{job}", headers=H).json()
+    assert again["work_export"]["form"] == "zip" and again["export"]["form"] == "pdf"
 
 
 def test_ui_language_header_sets_engine_messages_and_new_jobs_display_language(api, tmp_path):
@@ -505,3 +546,196 @@ def test_status_reports_what_the_default_profile_uses_and_needs(api, tmp_path, m
     client.patch("/api/connect", json={"preset": "gpt-balanced", "claude_off": False}, headers=H)
     d = s()
     assert (d["uses"], d["need"], d["ready"], d["login_expiring"]) == (["gpt"], [], True, False)
+
+
+def test_translating_again_uses_the_default_combo_not_claude(api, tmp_path):
+    """작업을 모두 취소한 권의 「번역하기」: 설정의 기본 조합·시험 번역 여부를 따른다 (GPT만 연결했는데 Claude로 돌지 않게)."""
+    client, st, lib = api
+
+    class Conn:
+        def to_dict(self):
+            return {"preset": "gpt-balanced", "custom": None, "pilot": False}
+
+    st.conn = Conn()
+    root, _ = make_bundle(tmp_path / "vol")
+    b = lib.add_bundle(root)
+    r = client.post(f"/api/bundles/{b.id}/translate", headers=H, json={"target": "ko"})
+    assert r.status_code == 200, r.text
+    j = lib.job(r.json()["id"])
+    assert j.spec.analysis.model.startswith("gpt-") and j.spec.translation.model.startswith("gpt-")
+    assert j.spec.pilot == 0
+
+
+def test_engine_errors_follow_the_screen_language(api, tmp_path):
+    client, st, _ = api
+    bad = tmp_path / "x.kotonoha-bible.json"
+    bad.write_text("not json")
+    st.picked.add(str(bad))
+    ja = {**H, "X-Kotonoha-Lang": "ja"}
+    r = client.post("/api/bible-file/import", headers=ja, json={"path": str(bad)})
+    assert r.status_code == 422 and r.json()["detail"] == "Kotonoha の設定集ファイルではありません。", r.text
+
+
+def _custom_conn(preset="balanced"):
+    class Conn:
+        def to_dict(self):
+            return {"preset": preset, "pilot": True,
+                    "custom": {"analysis": "gpt-6.2-astra:high", "translation": "gpt-6.2-sol:medium"}}
+
+    return Conn()
+
+
+def test_translating_again_uses_the_saved_custom_combo(api, tmp_path):
+    client, st, lib = api
+    st.conn = _custom_conn()
+    b = lib.add_bundle(make_bundle(tmp_path / "vol")[0])
+    j = lib.job(client.post(f"/api/bundles/{b.id}/translate", headers=H, json={"target": "ko"}).json()["id"])
+    assert (j.spec.analysis.model, j.spec.translation.model) == ("gpt-6.2-astra", "gpt-6.2-sol")
+
+
+def test_a_preset_the_screen_picks_wins_over_the_saved_custom_combo(api, tmp_path):
+    client, st, lib = api
+    st.conn = _custom_conn()
+    b = lib.add_bundle(make_bundle(tmp_path / "vol")[0])
+    r = client.post(f"/api/bundles/{b.id}/translate", headers=H, json={"target": "ko", "preset": "balanced"})
+    j = lib.job(r.json()["id"])
+    assert not j.spec.analysis.model.startswith("gpt-") and not j.spec.translation.model.startswith("gpt-")
+
+
+def test_every_api_route_requires_the_token(api):
+    """화면 밖(브라우저의 다른 페이지 등)에서 127.0.0.1의 엔진을 부르지 못하게: /api 경로는 모두 토큰을 검사한다."""
+    client, _, _ = api
+    from fastapi.routing import APIRoute
+
+    routes = [r for r in client.app.routes if isinstance(r, APIRoute) and r.path.startswith("/api/")]
+    assert len(routes) > 40
+    unguarded = [r.path for r in routes if not any(d.call.__name__ == "require_token" for d in r.dependant.dependencies)]
+    assert unguarded == []
+
+
+def test_more_engine_errors_follow_the_screen_language(api, tmp_path):
+    client, st, lib = api
+    ja = {**H, "X-Kotonoha-Lang": "ja"}
+    newer = tmp_path / "new.kotonoha-bible.json"
+    newer.write_text('{"format": "kotonoha-bible", "version": 999, "bibles": {}}')
+    st.picked.add(str(newer))
+    r = client.post("/api/bible-file/import", headers=ja, json={"path": str(newer)})
+    assert r.status_code == 422 and "アプリを更新してください" in r.json()["detail"]
+
+    b = lib.add_bundle(make_bundle(tmp_path / "vol")[0])
+    from kotonoha.library import JobSpec
+
+    j = lib.create_job(b.id, JobSpec(), tmp_path / "vol [ko]")
+    r = client.post(f"/api/jobs/{j.id}/approve", headers=ja)
+    assert r.status_code == 409 and "ジョブの状態が変わった" in r.json()["detail"]
+    r = client.put(f"/api/jobs/{j.id}/export", headers=ja, json={"options": {"folder": str(tmp_path / "gone")}})
+    assert r.status_code == 400 and r.json()["detail"].startswith("保存先のフォルダが見つかりません")
+    lib.cancel(j.id)
+    r = client.put(f"/api/jobs/{j.id}/export", headers=ja, json={"options": {}})
+    assert r.status_code == 409 and r.json()["detail"] == "キャンセルしたジョブです。"
+
+
+def test_stopping_a_revision_exports_what_is_left_without_queueing_it_again(api, tmp_path):
+    client, st, lib = api
+    from kotonoha.library import DONE, JobSpec
+
+    pokes = []
+
+    class Editor:
+        def poke(self, job_id, requeue=True):
+            pokes.append((job_id, requeue))
+
+    st.editor = Editor()
+    b = lib.add_bundle(make_bundle(tmp_path / "vol")[0])
+    j = lib.create_job(b.id, JobSpec(), tmp_path / "vol [ko]")
+    lib.claim(j.id)
+    lib.finish(j.id)
+    lib.reopen(j.id)  # 설정집을 고쳐 다시 대기열에 든 끝난 작업
+    assert client.post(f"/api/jobs/{j.id}/cancel", headers=H).status_code == 200
+    assert lib.job(j.id).status == DONE
+    assert pokes == [(j.id, False)]  # 밀린 내보내기만 맡기고, 지금 못 하면 대기열로 돌리지 않는다
+
+
+def test_an_unknown_preset_or_combo_is_explained_in_the_screen_language(api, tmp_path):
+    client, st, lib = api
+    ko = {**H, "X-Kotonoha-Lang": "ko"}
+    b = lib.add_bundle(make_bundle(tmp_path / "vol")[0])
+    r = client.post(f"/api/bundles/{b.id}/translate", headers=ko, json={"target": "ko", "preset": "no-such"})
+    assert r.status_code == 400 and r.json()["detail"].startswith("이 버전에 없는 모델 조합입니다")
+    st.conn = _custom_conn()
+    st.conn.to_dict = lambda: {"custom": {"analysis": "nope:high", "translation": "nope:high"}}
+    r = client.post(f"/api/bundles/{b.id}/translate", headers=ko, json={"target": "ko"})
+    assert r.status_code == 400 and r.json()["detail"].startswith("이 버전에서 쓸 수 없는 모델 조합입니다")
+
+
+@pytest.mark.parametrize("route", ["add", "remove", "merge", "paint", "clear"])
+def test_region_and_brush_routes_redraw_the_other_languages_of_the_volume(api, tmp_path, route, monkeypatch):
+    client, st, lib = api
+    from kotonoha.library import JobSpec
+
+    b = lib.add_bundle(make_bundle(tmp_path / "vol")[0])
+    ko = lib.create_job(b.id, JobSpec(), tmp_path / "vol [ko]")
+    en = lib.create_job(b.id, JobSpec(target="en"), tmp_path / "vol [en]")
+    poked = []
+    st.edited = poked.append
+    import kotonoha.editing as E
+
+    base = f"/api/jobs/{ko.id}/pages/1"
+    calls = {"add": ("add_region", lambda: client.post(f"{base}/regions", headers=H, json={"box": [0, 0, 5, 5]})),
+             "remove": ("remove_region", lambda: client.delete(f"{base}/regions/1", headers=H)),
+             "merge": ("merge_regions", lambda: client.post(f"{base}/regions/merge", headers=H, json={"tags": [1, 2]})),
+             "paint": ("paint", lambda: client.post(f"{base}/brush", headers=H, json={"strokes": []})),
+             "clear": ("clear_brush", lambda: client.delete(f"{base}/brush", headers=H))}
+    name, call = calls[route]
+    monkeypatch.setattr(E, name, lambda *a, **k: 1)  # 편집 자체는 test_editing이 본다: 여기서는 어떤 작업을 깨우는지만
+    r = call()
+    assert sorted(poked) == sorted([ko.id, en.id]), r.text
+
+
+def test_open_folder_never_launches_an_app_bundle(monkeypatch):
+    # 이름이 .app인 폴더를 그냥 open하면 앱이 실행된다 → macOS는 Finder로 연다
+    from kotonoha import server
+
+    calls = []
+    monkeypatch.setattr(server.subprocess, "run", lambda cmd, **kw: calls.append(cmd))
+    app = Path("/x/Some.app")
+    for plat, cmd in (("darwin", ["open", "-a", "Finder", str(app)]), ("win32", ["explorer", str(app)]),
+                      ("linux", ["xdg-open", str(app)])):
+        monkeypatch.setattr(server.sys, "platform", plat)
+        server.open_folder(app)
+        assert calls[-1] == cmd
+
+
+def test_errors_a_person_can_see_follow_the_screen_language(api, tmp_path):
+    # 12-11 기기 확인: 결과 폴더를 지운 뒤 「위치 열기」를 누르니 "output not found"가 영어로 나왔다
+    client, _, lib = api
+    root, _ = make_bundle(tmp_path / "vol")
+    job = client.post("/api/import/commit", json={"plan": client.post(
+        "/api/import/plan", json={"paths": [str(root)]}, headers=H).json(), "pilot": False}, headers=H).json()["jobs"][0]
+    import shutil
+    out = lib.job(job).output
+    if out.exists():
+        shutil.rmtree(out) if out.is_dir() else out.unlink()
+    ja, en = {**H, "X-Kotonoha-Lang": "ja"}, {**H, "X-Kotonoha-Lang": "en"}
+    r = client.post(f"/api/jobs/{job}/reveal", headers=ja)
+    assert r.status_code == 404 and r.json()["detail"].startswith("翻訳結果が見つかりません")
+    r = client.put(f"/api/jobs/{job}/export", json={"options": {"folder": "relative"}}, headers=en)
+    assert r.status_code == 400 and r.json()["detail"].startswith("Enter the full path")
+    r = client.post("/api/jobs/9999/reveal", headers={**H, "X-Kotonoha-Lang": "ko"})  # 그새 지운 것
+    assert r.status_code == 404 and r.json()["detail"].startswith("이미 지웠거나")
+
+
+def test_every_engine_error_shown_on_screen_is_translated():
+    # 화면에 보이는 오류는 모두 tr(…) (세 언어). 남은 영어는 화면에 오지 않는 것뿐: 그림 주소(<img>), 개발용 연결, 토큰, 잘못 부른 주소.
+    # str(e)는 그 자리에서 이미 tr로 만든 글을 넘긴다 (AI 연결·조합 비교·연결 설정·내보내기 설정. 12-11에 하나씩 확인)
+    import re
+    src = (Path(__file__).parents[1] / "src" / "kotonoha" / "server.py").read_text(encoding="utf-8")
+    raw = re.findall(r"HTTPException\((?:status_code=)?\d+, (?:detail=)?(?!tr\()([^\n]+)", src)
+    internal = {'"invalid token")', '"not rendered")', '"no window")', '"no connection manager")', '"no backdrop image")',
+                '"no comparison service")', '"notices")', '"no updater")', "action)", "pack)", '"no brush")', "str(e))"}
+    assert {r.removesuffix(" from e") for r in raw} <= internal, sorted(set(raw) - internal)
+    assert "raise HTTPException(404, str(e))" not in src
+    assert 'ValueError(f"unknown target' not in src  # 조합 비교도 str(e)로 화면에 간다 (12-11 리뷰: 하나 남아 있었다)
+    export = (Path(__file__).parents[1] / "src" / "kotonoha" / "export.py").read_text(encoding="utf-8")
+    for msg in ("PDF cannot hold WebP", "must be an absolute path", "refusing to overwrite"):
+        assert msg not in export

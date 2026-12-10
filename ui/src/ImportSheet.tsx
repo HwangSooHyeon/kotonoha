@@ -11,11 +11,13 @@ import {
   type Lang,
   type PlannedBundle,
   type PlannedWork,
+  errText,
 } from "./api";
 import { CompareSheet, ComboPicker, type Choice } from "./Compare";
 import { Button, Icon, Segmented, Sheet } from "./components";
 import { STATUS_LABEL } from "./format";
 import { msgs, useT } from "./i18n";
+import { phrase } from "./phrase";
 
 const SOURCES: Lang[] = ["ja", "ko"];
 const TARGETS: Lang[] = ["ko", "en", "ja"];
@@ -335,7 +337,7 @@ export function ImportSheet({ paths, onClose, onDone }: { paths: string[]; onClo
 
         <div className="sheet-body">
           {planQ.isLoading && <div className="loading" />}
-          {planQ.error && <div className="err">{m.cantImport((planQ.error as Error).message)}</div>}
+          {planQ.error && <div className="err">{m.cantImport(errText(planQ.error))}</div>}
           {plan?.works.map((w, i) => (
             <WorkBlock key={i} w={w} onChange={(nw) => setPlan({ ...plan, works: plan.works.map((x, j) => (j === i ? nw : x)) })} />
           ))}
@@ -382,7 +384,7 @@ export function ImportSheet({ paths, onClose, onDone }: { paths: string[]; onClo
             {current.custom ? (
               <ComboPicker value={current.custom} onChange={(c) => setChoice({ preset: "", custom: c })} />
             ) : (
-              <div className="muted small">{presets.find((p) => p.id === current.preset)?.help}</div>
+              <div className="muted small">{phrase(presets.find((p) => p.id === current.preset)?.help ?? "")}</div>
             )}
             {included.some((b) => b.existing_bundle_id === null) && plan?.works.some((w) => w.work_id === null) && (
               <div className="small muted">{m.compareHint}</div>
@@ -405,7 +407,7 @@ export function ImportSheet({ paths, onClose, onDone }: { paths: string[]; onClo
             </label>
           </div>
           <div className="row gap-sm">
-            {commit.error && <span className="err small">{(commit.error as Error).message}</span>}
+            {commit.error && <span className="err small">{errText(commit.error)}</span>}
             <Button onClick={onClose}>{m.cancel}</Button>
             <Button kind="primary" onClick={() => commit.mutate()} disabled={!jobs || commit.isPending}>
               {!count ? m.noBundles : !jobs ? m.pickTarget : jobs > count ? m.startMany(count, jobs) : m.start(count)}

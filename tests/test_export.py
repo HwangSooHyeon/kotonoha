@@ -2,6 +2,7 @@
 
 import io
 import re
+import shutil
 import zipfile
 
 import numpy as np
@@ -161,6 +162,7 @@ def worker(lib):
 def test_changing_the_form_reuses_the_rendered_pages_and_is_remembered_for_the_work(done, tmp_path):
     lib, job, root = done
     before = {p.name: p.read_bytes() for p in job.output.iterdir()}
+    assert lib.shown_export(job) == job.spec.export  # 작품에 아직 설정이 없으면 그 작업의 것
     versions = [p.version for p in lib.job_canvases(job.id)]
     opts = ExportOptions(form="cbz", folder=str(tmp_path / "exports"))
     out = output_path(lib.bundle(job.bundle_id), "ko", opts)
@@ -181,6 +183,36 @@ def test_changing_the_form_reuses_the_rendered_pages_and_is_remembered_for_the_w
     (other / "1.png").write_bytes((root / "2.png").read_bytes())
     j2, _ = enqueue(lib, other, JobSpec(pilot=0), work_id=j.work_id)
     assert j2.spec.export == opts and j2.output.suffix == ".cbz"
+
+    # 설정은 작품 전체에 같다 (12-11 결정): 다른 권에서 바꾸면 이미 마친 권의 시트에도 그 설정이 보인다.
+    # 이미 만든 파일은 그대로다 (그 권에서 내보내기를 누르면 새 설정으로 나온다)
+    zipped = ExportOptions(form="zip")
+    lib.set_export(j2.id, zipped, output_path(lib.bundle(j2.bundle_id), "ko", zipped))
+    assert lib.shown_export(lib.job(job.id)) == zipped and lib.job(job.id).spec.export == opts
+    assert lib.job(job.id).output == j.output
+    with lib._tx() as db:  # 작품에 저장한 설정이 없으면(또는 읽을 수 없으면) 그 권이 쓰던 설정을 보인다 (기본값이 아니라)
+        db.execute("UPDATE work SET export='{}' WHERE id=?", (j.work_id,))
+    assert lib.shown_export(lib.job(job.id)) == opts
+    with lib._tx() as db:
+        db.execute("""UPDATE work SET export='{"form": "pdf", "image": "webp"}' WHERE id=?""", (j.work_id,))
+    assert lib.shown_export(lib.job(job.id)) == opts
+
+
+@pytest.mark.fonts
+def test_exporting_again_with_the_same_settings_after_the_output_was_deleted(done):
+    # 12-11 리뷰: 결과를 지운 뒤 「이 설정으로 내보내기」를 눌러도 설정이 같으면 아무것도 하지 않았다
+    lib, job, _ = done
+    before = {p.name: p.read_bytes() for p in job.output.iterdir()}
+    shutil.rmtree(job.output)
+    lib.set_export(job.id, lib.shown_export(job), job.output)
+    assert not lib.job(job.id).exported
+    worker(lib).drain(job.id)
+    j = lib.job(job.id)
+    # 빠진 페이지는 저장해 둔 번역으로 다시 그린다: 원문 페이지가 섞여 나오지 않는다 (지우기 전과 같다)
+    assert j.exported and {p.name: p.read_bytes() for p in j.output.iterdir()} == before
+    # 결과가 그대로 있고 바뀐 것이 없으면 다시 내보내지 않는다
+    lib.set_export(job.id, lib.shown_export(j), j.output)
+    assert lib.job(job.id).exported
 
 
 @pytest.mark.fonts
@@ -209,3 +241,163 @@ def test_pdf_jobs_keep_their_rendered_pages_for_later_edits(done):
     assert j.output.suffix == ".pdf" and len(pdf_pages(j.output.read_bytes())) == 3
     staged = lib.staging_dir(job.id)
     assert "1.png" in {p.name for p in staged.rglob("*")}  # PDF에서는 페이지를 다시 꺼낼 수 없어서 남겨 둔다
+
+
+def _odd_pages(root):
+    """스캔·사진에서 흔한 형식: CMYK JPEG, 16비트 흑백 PNG, 세로로 찍어 EXIF 회전 정보가 있는 JPEG."""
+    root.mkdir(parents=True)
+    buf = io.BytesIO()
+    Image.new("CMYK", (40, 60), (0, 0, 0, 255)).save(buf, "JPEG")
+    (root / "1.jpg").write_bytes(buf.getvalue())
+    ramp = (np.arange(50 * 40, dtype=np.uint32) * 65535 // (50 * 40 - 1)).astype(np.uint16).reshape(50, 40)
+    buf = io.BytesIO()
+    Image.fromarray(ramp).save(buf, "PNG")
+    (root / "2.png").write_bytes(buf.getvalue())
+    photo = Image.new("RGB", (80, 40), (90, 90, 90))
+    photo.paste((255, 0, 0), (0, 0, 10, 40))  # 왼쪽 끝이 빨강: 6(시계 방향 90도)으로 세우면 위가 빨강
+    ex = Image.Exif()
+    ex[0x0112] = 6
+    buf = io.BytesIO()
+    photo.save(buf, "JPEG", exif=ex.tobytes(), quality=95)
+    (root / "3.jpg").write_bytes(buf.getvalue())
+    return read_bundle(root)
+
+
+def test_sixteen_bit_gray_pages_are_not_washed_out(tmp_path):
+    b = _odd_pages(tmp_path / "v")
+    img = canvases(b)[1].image()
+    assert 100 < img.mean() < 155  # 0~65535 그러데이션: 거의 흰색(254)이 아니라 가운데쯤
+
+
+@pytest.mark.parametrize("image", ["png", "webp", "jpeg"])
+def test_saving_all_pages_in_another_format_handles_cmyk_and_16_bit(tmp_path, image):
+    b = _odd_pages(tmp_path / "v")
+    out = export(b, {}, tmp_path / "out", ExportOptions(form="folder", image=image, scope="all"))
+    ext = {"png": ".png", "webp": ".webp", "jpeg": ".jpg"}[image]
+    with Image.open(out / f"2{ext}") as im:
+        assert 100 < np.asarray(im.convert("L")).mean() < 155
+    with Image.open(out / f"1{ext}") as im:
+        assert np.asarray(im.convert("RGB")).mean() < 60  # CMYK 검정이 검정으로
+
+
+def test_redrawn_photo_pages_keep_their_orientation_and_pdf_pages_stand_up(tmp_path):
+    b = _odd_pages(tmp_path / "v")
+    c = canvases(b)[2]
+    img = c.image()
+    img[20:24, 40:44] = 0
+    (piece,) = c.write_back(img)
+    with Image.open(io.BytesIO(piece.data)) as im:
+        assert im.getexif().get(0x0112) == 6  # 고친 페이지만 눕지 않게
+    out = export(b, {piece.rel_path: piece.data}, tmp_path / "o.pdf", ExportOptions(form="pdf"))
+    boxes = re.findall(rb"/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]", out.read_bytes())
+    w, h = (float(v) for v in boxes[2])
+    assert h > w  # 가로로 찍힌 80x40을 세워서 40x80 페이지로
+
+
+def test_names_differing_only_in_case_do_not_overwrite_each_other(tmp_path):
+    root = tmp_path / "v"
+    root.mkdir()
+    (root / "P1.JPG").write_bytes(jpeg())
+    (root / "p1.png").write_bytes(png())
+    out = export(read_bundle(root), {}, tmp_path / "o.cbz", ExportOptions(form="cbz", image="png", scope="all"))
+    names = [n.casefold() for n in zipfile.ZipFile(out).namelist()]
+    assert len(names) == len(set(names)) == 2
+
+
+def test_phone_photos_saved_as_mpo_keep_their_orientation(tmp_path):
+    ex = Image.Exif()
+    ex[0x0112] = 6
+    frames = [Image.new("RGB", (80, 40), (90, 90, 90)), Image.new("RGB", (40, 20), (0, 0, 0))]
+    buf = io.BytesIO()
+    frames[0].save(buf, "MPO", save_all=True, append_images=frames[1:], exif=ex.tobytes())
+    from kotonoha.canvas import encode
+
+    with Image.open(io.BytesIO(buf.getvalue())) as orig:
+        assert orig.format == "MPO"
+        out = encode(orig.convert("RGB"), orig)
+    with Image.open(io.BytesIO(out)) as im:
+        assert im.format in ("JPEG", "MPO") and im.getexif().get(0x0112) == 6
+        assert im.quantization == Image.open(io.BytesIO(buf.getvalue())).quantization  # 원본 품질 그대로
+
+
+def test_a_huge_exif_does_not_stop_a_jpeg_export(tmp_path):
+    from kotonoha.canvas import encode
+
+    ex = Image.Exif()
+    ex[0x010E] = "x" * 70_000  # ImageDescription
+    buf = io.BytesIO()
+    Image.new("RGB", (20, 20)).save(buf, "PNG", exif=ex.tobytes())
+    with Image.open(io.BytesIO(buf.getvalue())) as orig:
+        assert encode(orig.convert("RGB"), orig, "jpeg")[:2] == b"\xff\xd8"
+
+
+def test_a_dark_16_bit_page_stays_dark():
+    from kotonoha.canvas import eight_bit
+
+    im = Image.fromarray(np.full((4, 4), 200, np.uint16)).convert("I;16")
+    assert np.asarray(eight_bit(im)).max() <= 1  # 200/65535은 거의 검정
+
+
+def test_rotated_photo_pages_are_redrawn_upright_in_pdf_not_passed_through(tmp_path):
+    b = _odd_pages(tmp_path / "v")
+    pdf = export(b, {}, tmp_path / "o.pdf", ExportOptions(form="pdf")).read_bytes()
+    assert b"/DCTDecode" not in pdf  # 눕힌 JPEG 바이트를 그대로 넣지 않는다 (CMYK도 다시 그린다)
+
+
+@pytest.mark.parametrize(("image", "quality"), [("png", 0), ("webp", 80), ("jpeg", 80)])
+def test_photo_orientation_survives_every_output_format(tmp_path, image, quality):
+    b = _odd_pages(tmp_path / "v")
+    out = export(b, {}, tmp_path / "o", ExportOptions(form="folder", image=image, quality=quality, scope="all"))
+    ext = {"png": ".png", "webp": ".webp", "jpeg": ".jpg"}[image]
+    with Image.open(out / f"3{ext}") as im:
+        assert im.getexif().get(0x0112) == 6
+
+
+def test_sixteen_bit_pages_are_not_washed_out_in_pdf(tmp_path):
+    from kotonoha.export import _flatten
+
+    b = _odd_pages(tmp_path / "v")
+    with Image.open(io.BytesIO(b.read(b.names[1]))) as im:
+        assert im.mode.startswith("I")
+        assert 100 < np.asarray(_flatten(im)).mean() < 155
+
+
+@pytest.mark.parametrize("mode", ["P", "LA", "1"])
+def test_re_encoding_keeps_transparency_and_bit_depth(mode):
+    from kotonoha.canvas import encode
+
+    if mode == "P":
+        im = Image.new("P", (8, 8), 0)
+        im.info["transparency"] = 0
+    else:
+        im = Image.new(mode, (8, 8))
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    with Image.open(io.BytesIO(buf.getvalue())) as orig, Image.open(io.BytesIO(encode(orig, orig, "png"))) as out:
+        assert out.mode == mode and ("transparency" in out.info) == (mode == "P")
+
+
+def test_sixteen_bit_strip_pieces_are_read_and_left_alone(tmp_path):
+    from kotonoha.canvas import Canvas
+    from kotonoha.importing import SourceImage
+
+    root = tmp_path / "w"
+    root.mkdir()
+    ramp = (np.arange(30 * 20, dtype=np.uint32) * 65535 // (30 * 20 - 1)).astype(np.uint16).reshape(30, 20)
+    for n in ("1.png", "2.png"):
+        Image.fromarray(ramp).save(root / n)
+    b = read_bundle(root)
+    c = Canvas([SourceImage(b, n) for n in b.names])
+    img = c.image()
+    assert 100 < img.mean() < 155
+    assert c.write_back(img) == []  # 고치지 않은 조각은 다시 쓰지 않는다
+
+
+def test_four_names_that_collide_all_survive(tmp_path):
+    root = tmp_path / "v"
+    root.mkdir()
+    for n in ("a.png", "a.jpg", "a.jpeg", "a.webp"):  # 모두 a.webp가 된다
+        (root / n).write_bytes(png() if n.endswith((".png", ".webp")) else jpeg())
+    out = export(read_bundle(root), {}, tmp_path / "o.cbz", ExportOptions(form="cbz", image="webp", scope="all"))
+    names = [n.casefold() for n in zipfile.ZipFile(out).namelist() if n.endswith(".webp")]
+    assert len(names) == len(set(names)) == 4

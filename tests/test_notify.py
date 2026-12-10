@@ -65,7 +65,8 @@ def test_alerts_only_when_the_app_is_behind_and_counts_on_the_dock(lib, tmp_path
     assert f.badges == [1, 0]  # 지울 것이 없으면 다시 부르지 않는다
 
 
-@pytest.mark.parametrize(("reason", "kind"), [("pilot", "pilot"), ("auth", "auth"), ("limit", "limit"), ("user", None)])
+@pytest.mark.parametrize(("reason", "kind"), [("pilot", "pilot"), ("auth", "auth"), ("limit", "limit"), ("transient", "transient"),
+                                           ("user", None), ("stop", None)])
 def test_pauses_that_need_a_person_are_alerted_and_the_users_own_pause_is_not(lib, tmp_path, reason, kind):
     j = job_for(lib, tmp_path, "vol")
     f = Fake(lib)
@@ -304,3 +305,17 @@ def test_windows_toast_objects_build_with_winrt():
     toast = ToastNotification(doc)
     toast.add_activated(lambda _s, _a: None)
     assert ToastNotificationManager.get_default().create_toast_notifier(notify.WIN_APP_ID) is not None
+
+
+def test_every_pause_reason_has_a_label_in_every_screen_language():
+    """멈춘 까닭마다 화면에 보일 말이 세 언어 모두 있다 (없으면 그냥 '일시정지'로만 보여 무엇을 할지 모른다)."""
+    import re
+    from pathlib import Path
+
+    src = (Path(__file__).parents[1] / "ui" / "src" / "format.ts").read_text(encoding="utf-8")
+    block = src[src.index("export const PAUSE_REASON"):]
+    block = block[: block.index("});")]
+    keys = {lang: set(re.findall(r"^\s*(\w+):\s*\"", part, re.MULTILINE))
+            for lang, part in re.findall(r"^  (ko|en|ja): \{(.*?)^  \}", block, re.MULTILINE | re.DOTALL)}
+    assert set(keys) == {"ko", "en", "ja"}
+    assert keys["ko"] == keys["en"] == keys["ja"] >= {"user", "limit", "auth", "pilot", "transient", "stop"}

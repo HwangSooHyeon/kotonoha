@@ -1,11 +1,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { api, imageUrl, jobAction, LANG_LABEL, useBible, useWork, type BundleItem, type Job, type JobActionName, type Lang } from "./api";
-import { Button, Icon, Progress, StatusChip } from "./components";
+import { api, errText, imageUrl, jobAction, LANG_LABEL, useBible, useWork, type BundleItem, type Job, type JobActionName, type Lang } from "./api";
+import { Button, Icon, notify, Progress, StatusChip } from "./components";
 import { openExport } from "./ExportSheet";
 import { isActive, jobLine, needsPilotReview, volumeLabel } from "./format";
 import { msgs, useT } from "./i18n";
 import { DeleteWorkSheet, M as LM } from "./Library";
+import { phrase } from "./phrase";
 
 const M = msgs({
   ko: {
@@ -13,11 +14,14 @@ const M = msgs({
     approveTitle: "시험 번역을 승인하고 나머지를 번역해요",
     continue: "계속 번역",
     reveal: "번역본 위치 열기",
+    revealShort: "위치 열기",
+    exportShort: "내보내기",
     exportTitle: "내보내기 설정 (형태·포맷·위치)",
     pause: "일시정지",
     resume: "이어서 하기",
     retryNow: "지금 다시 해 보기",
     cancel: "취소",
+    stopRevising: "고치기 그만두기 (지금까지의 결과는 그대로 둬요)",
     slices: (n: number) => `웹툰 조각 ${n}개`,
     pages: (n: number) => `${n}쪽`,
     source: (lang: string) => `${lang} 원문`,
@@ -37,12 +41,15 @@ const M = msgs({
     viewResults: "View results",
     approveTitle: "Approve the pilot and translate the rest",
     continue: "Continue translating",
-    reveal: "Show translation in folder",
+    reveal: "Show in folder (translation)", // 보이는 글(Show in folder)이 읽는 이름 안에 들게 (Voice Control)
+    revealShort: "Show in folder",
+    exportShort: "Export",
     exportTitle: "Export settings (form, format, folder)",
     pause: "Pause",
     resume: "Resume",
     retryNow: "Try again now",
     cancel: "Cancel",
+    stopRevising: "Stop revising (keeps the results so far)",
     slices: (n: number) => (n === 1 ? "1 webtoon slice" : `${n} webtoon slices`),
     pages: (n: number) => (n === 1 ? "1 page" : `${n} pages`),
     source: (lang: string) => `${lang} source`,
@@ -63,11 +70,14 @@ const M = msgs({
     approveTitle: "試し翻訳を承認して残りを翻訳します",
     continue: "翻訳を続ける",
     reveal: "翻訳版の場所を開く",
+    revealShort: "場所を開く",
+    exportShort: "書き出し",
     exportTitle: "書き出し設定(形態・フォーマット・場所)",
     pause: "一時停止",
     resume: "再開",
     retryNow: "今すぐ再試行",
     cancel: "キャンセル",
+    stopRevising: "修正をやめる (これまでの結果はそのまま残ります)",
     slices: (n: number) => `ウェブトゥーンの分割画像 ${n}枚`,
     pages: (n: number) => `${n}ページ`,
     source: (lang: string) => `${lang}原文`,
@@ -89,11 +99,13 @@ export function useJobAction() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, action }: { id: number; action: JobActionName }) => jobAction(id, action),
+    onError: (e) => notify(errText(e), "err"), // 거절된 까닭을 보인다 (그새 상태가 바뀌었을 때 등)
     onSettled: () => qc.invalidateQueries(),
   });
 }
 
-export function JobActions({ job, onView, size = "sm" }: { job: Job; onView?: () => void; size?: "sm" | "md" }) {
+// labeled: 작품 화면처럼 자리가 넉넉하면 위치 열기·내보내기에 이름도 단다. 멈춤·재개·취소는 늘 아이콘만 (작업 목록은 좁아 아이콘만)
+export function JobActions({ job, onView, size = "sm", labeled = false }: { job: Job; onView?: () => void; size?: "sm" | "md"; labeled?: boolean }) {
   const m = useT(M);
   const act = useJobAction();
   const run = (action: JobActionName) => act.mutate({ id: job.id, action });
@@ -111,11 +123,16 @@ export function JobActions({ job, onView, size = "sm" }: { job: Job; onView?: ()
           {m.continue}
         </Button>
       )}
-      {job.status === "done" && job.output_exists && (
-        <Button size={size} icon="reveal" onClick={() => run("reveal")} title={m.reveal} />
+      {/* 끝난 작업이면 늘 둔다: 결과 파일이 아직(다시 내보내는 중)·이제(지움) 없으면 사라지지 않고 누를 수 없게만 (12-11 기기 확인) */}
+      {job.status === "done" && (
+        <Button size={size} icon="reveal" onClick={() => run("reveal")} title={m.reveal} disabled={!job.output_exists}>
+          {labeled && m.revealShort}
+        </Button>
       )}
       {job.status !== "cancelled" && (
-        <Button size={size} icon="export" onClick={() => openExport(job.id)} title={m.exportTitle} />
+        <Button size={size} icon="export" onClick={() => openExport(job.id)} title={m.exportTitle}>
+          {labeled && m.exportShort}
+        </Button>
       )}
       {isActive(job.status) && <Button size={size} icon="pause" onClick={() => run("pause")} title={m.pause} />}
       {((job.status === "paused" && !pilot) || job.status === "failed") && (
@@ -123,7 +140,7 @@ export function JobActions({ job, onView, size = "sm" }: { job: Job; onView?: ()
       )}
       {job.status === "waiting" && <Button size={size} icon="retry" onClick={() => run("resume")} title={m.retryNow} />}
       {job.status !== "done" && job.status !== "cancelled" && (
-        <Button size={size} kind="plain" icon="close" onClick={() => run("cancel")} title={m.cancel} />
+        <Button size={size} kind="plain" icon="close" onClick={() => run("cancel")} title={job.finished ? m.stopRevising : m.cancel} />
       )}
     </div>
   );
@@ -134,7 +151,8 @@ function BundleRow({ b, onView }: { b: BundleItem; onView: (job: Job) => void })
   const qc = useQueryClient();
   const target: Lang = b.source_lang === "ko" ? "ja" : "ko"; // 처음 번역할 때 기본 번역 언어
   const translate = useMutation({
-    mutationFn: () => api<Job>(`/bundles/${b.id}/translate`, { json: { preset: "balanced", target } }),
+    mutationFn: () => api<Job>(`/bundles/${b.id}/translate`, { json: { target } }), // 조합은 설정의 기본을 따른다
+    onError: (e) => notify(errText(e), "err"),
     onSettled: () => qc.invalidateQueries(),
   });
   const jobs = (b.jobs ?? (b.job ? [b.job] : [])).filter((j) => j.status !== "cancelled");
@@ -166,7 +184,7 @@ function BundleRow({ b, onView }: { b: BundleItem; onView: (job: Job) => void })
                   </div>
                   {job.status !== "done" && !needsPilotReview(job) && <Progress value={job.fraction} status={job.status} />}
                 </div>
-                <JobActions job={job} onView={() => onView(job)} />
+                <JobActions job={job} onView={() => onView(job)} labeled />
               </div>
             ))}
           </div>
@@ -243,7 +261,7 @@ export function WorkView({
       <header className="work-hero">
         <div className="hero-cover">{w.cover && <img src={imageUrl(`/canvases/${w.cover}/image`, 420)} alt="" />}</div>
         <div className="grow min0">
-          <h1>{w.title}</h1>
+          <h1>{phrase(w.title)}</h1>
           <div className="muted">
             {w.author && <span>{w.author} · </span>}
             {m.volumes(w.bundle_count)}

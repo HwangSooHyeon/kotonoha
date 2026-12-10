@@ -250,3 +250,16 @@ def test_windows_uses_claude_exe_not_the_npm_cmd_shim(monkeypatch, tmp_path):
     npm.write_text("@echo off")
     assert claude_cli.find_claude() != str(npm)
     assert asked == ["claude.exe"]
+
+
+@pytest.mark.parametrize("subtype", ["error_max_structured_output_retries", "error_max_turns", "error_max_budget_usd"])
+def test_claude_code_giving_up_is_bad_output_not_a_temporary_error(subtype):
+    """형식을 끝내 못 맞춘 결과는 같은 입력이면 또 그렇다: 일시적 오류로 보고 되풀이하면 돈만 든다."""
+    ev = RESULT_OK | {"subtype": subtype, "is_error": True, "structured_output": None, "result": ""}
+    with pytest.raises(BadOutput):
+        parse_stream(stream(ev), "", 1, "sonnet", 1.0)
+
+
+def test_an_answer_that_came_back_is_kept_even_if_the_limit_was_just_reached():
+    ev = {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1795986600}}
+    assert parse_stream(stream(ev, RESULT_OK), "", 0, "sonnet", 1.0).output == {"ok": True}

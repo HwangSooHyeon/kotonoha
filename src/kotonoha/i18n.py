@@ -32,3 +32,27 @@ def lang() -> str:
 def tr(ko: str, en: str, ja: str, **kw) -> str:
     s = {"ko": ko, "en": en, "ja": ja}[lang()]
     return s.format(**kw) if kw else s
+
+
+def describe_error(e: BaseException) -> str:
+    """화면에 보일 오류 글 (화면 언어). 흔한 것(디스크 가득 참, 권한, 네트워크)은 할 일을 알려 주고,
+    그 밖의 것은 원래 글을 덧붙인다. 원래 글 전체는 오류 기록(PC에만)에 남긴다."""
+    import errno
+
+    if isinstance(e, OSError) and e.errno == errno.ENOSPC:
+        return tr("디스크 공간이 부족합니다. 공간을 비운 뒤 다시 시도해 주세요.",
+                  "The disk is full. Free up some space and try again.",
+                  "ディスクの空き容量が足りません。空きを作ってからもう一度試してください。")
+    if isinstance(e, PermissionError):
+        return tr("파일에 쓸 권한이 없습니다: {p}", "No permission to write the file: {p}",
+                  "ファイルに書き込む権限がありません: {p}", p=e.filename or e)
+    import socket
+    import urllib.error
+
+    if type(e).__module__.startswith("httpx") or isinstance(
+            e, (ConnectionError, TimeoutError, socket.gaierror, urllib.error.URLError)) and not isinstance(
+            e, urllib.error.HTTPError):
+        return tr("인터넷 연결을 확인한 뒤 다시 시도해 주세요. ({e})", "Check your internet connection and try again. ({e})",
+                  "インターネット接続を確認してから、もう一度試してください。({e})", e=type(e).__name__)
+    return tr("예상하지 못한 오류가 났습니다: {e}", "Something unexpected went wrong: {e}", "予期しないエラーが発生しました: {e}",
+              e=f"{type(e).__name__}: {e}")

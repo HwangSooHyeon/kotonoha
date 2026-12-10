@@ -9,6 +9,8 @@
 - 복구: 화면·배율이 바뀌거나 가려졌던 창이 다시 보이게 된 뒤 SETTLE초 동안 더 바뀌지 않으면, 웹뷰 크기를 1px 줄였다가
   되돌리고 다시 그리기를 요청한다. MacBook 화면으로 옮기면 돌아오던 것(새 배율로 다시 그림)을 앱이 스스로 하게 한다.
   끄는 동안에는 하지 않는다(마지막 변화 뒤 한 번).
+- 앞으로 옴(12-11): 창이 앞(키 창)이 되고 밀려날 때도 남긴다. 켠 직후 클릭이 먹지 않는다는 보고가 있어, 그때 창이
+  앞에 있었는지(key·active)를 보려고. 앞으로 오지 못했다면 첫 클릭들은 창을 깨우는 데 쓰인다.
 """
 
 from __future__ import annotations
@@ -26,7 +28,20 @@ _NOTES = {
     "NSWindowDidChangeScreenNotification": "screen",
     "NSWindowDidChangeBackingPropertiesNotification": "backing",
     "NSWindowDidChangeOcclusionStateNotification": "occlusion",
+    "NSWindowDidBecomeKeyNotification": "key",
+    "NSWindowDidResignKeyNotification": "unkey",
 }
+
+
+def _since_launch() -> float:
+    """kotonoha를 처음 읽은 뒤(STARTED) 지난 초: 서버·엔진 모듈을 들이는 시간까지 센다. 파이썬·PyInstaller가 뜨는
+    시간은 빠진다. 새 빌드를 처음 켤 때 늦게 떠서 창이 앞으로 오지 못하는지 본다 (ps etime은 1초 단위라 못 가른다)."""
+    try:
+        from . import STARTED
+
+        return time.monotonic() - STARTED
+    except Exception:  # noqa: BLE001 — 기록용일 뿐
+        return -1.0
 
 
 def should_settle(kind: str, visible: bool, was_visible: bool) -> bool:
@@ -82,7 +97,8 @@ def watch(window, log_path: Path) -> None:
         visible = bool(nswin.occlusionState() & AppKit.NSWindowOcclusionStateVisible)
         f = nswin.frame()
         return (f"screen={scr.localizedName() if scr else None} scale={nswin.backingScaleFactor():g} "
-                f"visible={visible} frame=({f.origin.x:.0f},{f.origin.y:.0f},{f.size.width:.0f}x{f.size.height:.0f})")
+                f"visible={visible} key={bool(nswin.isKeyWindow())} active={bool(AppKit.NSApp.isActive())} "
+                f"frame=({f.origin.x:.0f},{f.origin.y:.0f},{f.size.width:.0f}x{f.size.height:.0f})")
 
     def repaint() -> None:
         view = nswin.contentView()
@@ -119,7 +135,7 @@ def watch(window, log_path: Path) -> None:
         center = AppKit.NSNotificationCenter.defaultCenter()
         for name in _NOTES:
             center.addObserverForName_object_queue_usingBlock_(name, nswin, None, on_note)
-        rec.write(f"start {describe()}")
+        rec.write(f"start {describe()} launched={_since_launch():.2f}s")
 
     watch.keep = on_note  # 블록이 사라지지 않게 잡아 둔다
     AppHelper.callAfter(setup)

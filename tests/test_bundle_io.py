@@ -206,3 +206,61 @@ def test_a_job_imported_with_the_old_zip_names_still_runs(tmp_path, monkeypatch)
     assert [str(n) for n in pipe.bundle.names] == old
     assert all(pipe.bundle.read(n)[:2] == b"\xff\xd8" for n in pipe.bundle.names)
     assert [str(n) for n in read_bundle(z).names] == ["表紙たち/001.jpg", "表紙たち/002.jpg"]  # 새로 가져오면 바른 이름
+
+
+def test_folder_bundles_do_not_follow_shortcuts(tmp_path):
+    """폴더 안의 바로가기(심볼릭 링크)는 건너뛴다: 폴더 밖의 이미지가 AI로 가거나 다른 파일이 결과에 복사되지 않게."""
+    from kotonoha.previews import read_member
+
+    vol = tmp_path / "vol"
+    vol.mkdir()
+    (vol / "001.jpg").write_bytes(jpeg_bytes())
+    (tmp_path / "private.jpg").write_bytes(jpeg_bytes())
+    (tmp_path / "secret.txt").write_text("secret")
+    (vol / "002.jpg").symlink_to("../private.jpg")
+    (vol / "notes.txt").symlink_to(tmp_path / "secret.txt")
+    b = read_bundle(vol)
+    assert [str(n) for n in b.names] == ["001.jpg"] and b.other_files() == []
+    with pytest.raises(FileNotFoundError):  # 가져온 뒤 바로가기로 바뀌어도 읽지 않는다
+        b.read(PurePosixPath("002.jpg"))
+    with pytest.raises(FileNotFoundError):
+        read_member(vol, "folder", PurePosixPath("002.jpg"))
+
+
+def test_import_errors_follow_the_screen_language(tmp_path):
+    from kotonoha import i18n
+
+    empty = tmp_path / "empty.zip"
+    with zipfile.ZipFile(empty, "w") as z:
+        z.writestr("readme.txt", "x")
+    bad = tmp_path / "bad.cbz"
+    bad.write_bytes(b"not a zip")
+    i18n.set_lang("ja")
+    for src, text in ((empty, "画像がありません。"), (bad, "zip ファイルではないか、壊れています。")):
+        with pytest.raises(ImportError_) as e:
+            read_bundle(src)
+        assert str(e.value) == text  # 경로는 화면이 따로 보인다
+    with pytest.raises(ImportError_, match="^取り込めるのはフォルダ"):
+        read_bundle(tmp_path / "a.rar")
+    with pytest.raises(ImportError_, match="^アーカイブに安全でないパス"):
+        safe_rel_path("../evil.jpg")
+    i18n.set_lang("ko")
+
+
+def test_files_that_resolve_outside_the_folder_are_skipped(tmp_path, monkeypatch):
+    """Windows 연결 폴더(junction)처럼 링크로 보이지 않아도 폴더 밖으로 풀리는 파일은 건너뛴다."""
+    from pathlib import Path
+
+    from kotonoha.importing import folder_files
+
+    root = tmp_path / "vol"
+    (root / "j").mkdir(parents=True)
+    for p in (root / "1.png", root / "j" / "secret.png"):
+        p.write_bytes(b"x")
+    real = Path.resolve
+
+    def resolve(self, strict=False):
+        return tmp_path / "elsewhere" / self.name if self.parent.name == "j" else real(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    assert [str(n) for n in folder_files(root)] == ["1.png"]

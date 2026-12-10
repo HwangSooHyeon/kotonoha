@@ -29,7 +29,7 @@ from pathlib import Path
 from .ai.provider import AuthRequired, LimitReached, Provider, Transient
 from .cleaning import BubbleMask, Inpaint, lazy_lama, lazy_sam
 from .export import output_path
-from .i18n import tr
+from .i18n import describe_error, tr
 from .library import CANCELLED, DONE, FAILED, PAUSED, RUNNING, WAITING, Job, JobSpec, Library
 from .pipeline import JobPipeline, SourceChanged
 from .power import KeepAwake
@@ -38,6 +38,7 @@ from .typesetting import FontBook
 LIMIT_MARGIN = 60.0  # 한도가 풀린다는 시각에서 조금 더 기다린다
 LIMIT_UNKNOWN_WAIT = 30 * 60.0  # 풀리는 시각을 모르면 이만큼 뒤에 다시 해 본다
 TRANSIENT_WAIT = 5 * 60.0
+TRANSIENT_ROUNDS = 6  # 일시적 오류로 이만큼 연달아 기다렸으면 멈추고 사람에게 맡긴다 (밤새 돈을 쓰며 되풀이하지 않게)
 IDLE_POLL = 2.0
 WAIT_CHUNK = 30.0  # 기다리는 동안에도 이 간격으로 저장소를 다시 본다 (다른 곳에서 재개·취소했을 수 있다)
 
@@ -171,6 +172,7 @@ class Runner:
         self.segment = segment or lazy_sam()  # 말풍선 안 효과음을 지울 때 말풍선 모양
         self._stop = threading.Event()
         self._wake = threading.Event()
+        self._transient: dict[int, int] = {}  # 작업마다 연달아 일시적 오류로 기다린 횟수
         self._sleep = sleep or self._wait
         self.awake = KeepAwake()
         self._announced: tuple[int, float | None] | None = None
@@ -261,7 +263,10 @@ class Runner:
             pipe = self.pipeline(job_id, note)
             while True:
                 with self.locks(job_id):  # 단계마다 (그 사이에 편집 일꾼이 고친 페이지를 다시 그릴 수 있다)
-                    if self.lib.job(job_id).status != RUNNING:  # 다른 곳에서 일시정지·취소
+                    try:
+                        if self.lib.job(job_id).status != RUNNING:  # 다른 곳에서 일시정지·취소
+                            break
+                    except KeyError:  # 멈춘 사이 작품을 지웠다
                         break
                     if self._stop.is_set():
                         self.lib.requeue(job_id)
@@ -272,6 +277,7 @@ class Runner:
                         break
                     self._emit(JobEvent(job_id, "progress", RUNNING, step.stage, step.index, step.total, step.label))
                     step.run()
+                    self._transient.pop(job_id, None)
         except LimitReached as e:
             until = self._limit_until(e.reset_at)
             if self.auto_resume:
@@ -283,19 +289,35 @@ class Runner:
             note(tr("AI 연결을 확인해 주세요: {e}", "Check the AI connection: {e}", "AI の接続を確認してください: {e}", e=e))
             result = "auth"
         except Transient as e:
-            self.lib.wait(job_id, self.clock() + TRANSIENT_WAIT, "transient")
-            note(tr("일시적 오류가 이어집니다: {e}", "Temporary errors keep happening: {e}", "一時的なエラーが続いています: {e}", e=e))
+            rounds = self._transient.get(job_id, 0) + 1
+            if rounds >= TRANSIENT_ROUNDS:
+                self._transient.pop(job_id, None)
+                self.lib.pause(job_id, "transient")
+                note(tr("같은 단계에서 오류가 계속 나서 멈췄습니다. 잠시 뒤 '이어서 하기'를 눌러 주세요: {e}",
+                        "Stopped after the same step kept failing. Press Resume later to try again: {e}",
+                        "同じ段階でエラーが続いたので止めました。しばらくしてから「再開」を押してください: {e}", e=e))
+            else:
+                self._transient[job_id] = rounds
+                self.lib.wait(job_id, self.clock() + TRANSIENT_WAIT, "transient")
+                note(tr("일시적 오류가 이어집니다: {e}", "Temporary errors keep happening: {e}", "一時的なエラーが続いています: {e}",
+                        e=e))
         except SourceChanged as e:
             self.lib.fail(job_id, str(e))
         except Exception as e:  # noqa: BLE001 — 버그도 작업 하나만 실패로 두고 실행기는 계속 돈다
-            self.lib.fail(job_id, f"{type(e).__name__}: {e}")
+            self.lib.fail(job_id, describe_error(e))
+            traceback.print_exc()  # 원래 오류 전체는 오류 기록(PC에만)에
             note(traceback.format_exc())
         finally:
-            j = self.lib.job(job_id)
-            if j.status == CANCELLED:
-                self.lib.clear_staging(job_id)
-            self._announced = (job_id, j.resume_at) if j.status == WAITING else None
-            self._emit_status(job_id)
+            self.lib.settle_stopped(job_id)  # 고치기를 그만둔 끝난 작업: 멈추면 완료로 (결과는 그대로)
+            try:
+                j = self.lib.job(job_id)
+            except KeyError:  # 마지막 단계와 이 사이에 작품을 지웠다
+                j = None
+            if j is not None:
+                if j.status == CANCELLED:
+                    self.lib.clear_staging(job_id)
+                self._announced = (job_id, j.resume_at) if j.status == WAITING else None
+                self._emit_status(job_id)
         return result
 
     def _limit_until(self, reset_at: float | None) -> float:
@@ -324,11 +346,21 @@ class EditWorker:
         self.can_run, self.delay, self.on_requeue = can_run, delay, on_requeue
         self._cv = threading.Condition()
         self._todo: dict[int, float] = {}  # 작업 → 마지막으로 고친 때
+        self._export_only: set[int] = set()  # 밀린 내보내기만 맡은 작업: 한도·로그인으로 못 하면 대기열로 돌리지 않는다
         self._stopping = False
         self._thread = threading.Thread(target=self._loop, name="kotonoha-editor", daemon=True)
+        runner.events.subscribe(self._on_runner_event)
+
+    def _on_runner_event(self, ev: JobEvent) -> None:
+        """실행기가 끝난 작업을 '완료'로 돌렸는데 고친 것을 아직 내보내지 않았으면(고치기를 그만둔 작업) 마저 내보낸다."""
+        if ev.kind == "status" and ev.status == DONE and self._thread.is_alive() and not self.lib.job(ev.job_id).exported:
+            self.poke(ev.job_id, requeue=False)
 
     def start(self) -> None:
         self._thread.start()
+        # 지난번에 고친 뒤 내보내기 전에 꺼졌거나(조용히 기다리는 2초 안), 고치기를 그만둔 끝난 작업: 지금 마저 내보낸다
+        for job_id in self.lib.unexported_done():
+            self.poke(job_id, requeue=False)
 
     def stop(self, timeout: float = 3.0) -> None:
         with self._cv:
@@ -337,12 +369,18 @@ class EditWorker:
         if self._thread.is_alive():
             self._thread.join(timeout)
 
-    def poke(self, job_id: int) -> None:
+    def poke(self, job_id: int, requeue: bool = True) -> None:
+        """requeue=False: 여기서 지금 할 수 없으면 대기열로 넘기지 않고 그냥 둔다 (밀린 내보내기만 — 다음에 켤 때 다시 본다).
+        고치기를 그만둔 작업이 대기열로 돌아가 그만둔 일을 다시 하지 않게."""
         if not self.can_run():
-            if self.lib.reopen(job_id):
+            if requeue and self.lib.reopen(job_id):
                 self.on_requeue()
             return
         with self._cv:
+            if requeue:
+                self._export_only.discard(job_id)
+            elif job_id not in self._todo:
+                self._export_only.add(job_id)
             self._todo[job_id] = time.monotonic()
             self._cv.notify()
 
@@ -361,26 +399,38 @@ class EditWorker:
                 ready = {j: t for j, t in self._todo.items() if now - t >= self.delay}
                 busy = {j for j in self._todo if j not in ready}
             for job_id in busy:  # 고친 지 얼마 안 됨: 다시 그리기까지만 하고 내보내기는 미룬다
-                self._work(job_id, export=False)
+                self._safe(job_id, export=False, requeue=job_id not in self._export_only)
             for job_id, t in ready.items():
                 with self._cv:
                     if self._todo.get(job_id) != t:  # 그새 또 고침
                         continue
                     del self._todo[job_id]
-                self._work(job_id, export=True)
+                    requeue = job_id not in self._export_only
+                    self._export_only.discard(job_id)
+                self._safe(job_id, export=True, requeue=requeue)
             with self._cv:
                 if self._todo and not self._stopping:
                     wait = min(self.delay - (time.monotonic() - t) for t in self._todo.values())
                     self._cv.wait(max(0.05, wait))
 
+    def _safe(self, job_id: int, export: bool, requeue: bool) -> None:
+        """한 작업의 오류로 편집 일꾼 스레드가 죽지 않게 (죽으면 이번 실행 내내 고친 것이 그려지지 않는다)."""
+        try:
+            self._work(job_id, export=export, requeue=requeue)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+
     def _emit(self, ev: JobEvent) -> None:
         self.runner.events.publish(ev)
 
-    def _work(self, job_id: int, export: bool, strict: bool = False) -> None:
+    def _work(self, job_id: int, export: bool, strict: bool = False, requeue: bool = True) -> None:
         def note(msg: str) -> None:
             self._emit(JobEvent(job_id, "note", message=msg))
 
-        pipe = self.runner.pipeline(job_id, note)
+        try:
+            pipe = self.runner.pipeline(job_id, note)
+        except KeyError:  # 그새 작품을 지웠다: 할 일이 없다
+            return
         try:
             while True:
                 with self.runner.locks(job_id):
@@ -390,10 +440,17 @@ class EditWorker:
                     j = self.lib.job(job_id)
                     self._emit(JobEvent(job_id, "progress", j.status, step.stage, step.index, step.total, step.label))
                     step.run()
-                    if step.stage == "export" and self.lib.job(job_id).status == DONE:
+                    done = self.lib.job(job_id)
+                    if step.stage == "export" and done.status == DONE and done.exported:
+                        # 실제로 내보냈을 때만 (내보내기를 미뤘으면 먼저 그려 둔 페이지가 아직 여기에만 있다)
                         self.lib.release_staging(job_id)
                 self._emit(JobEvent(job_id, "edited", self.lib.job(job_id).status, step.stage))  # 화면이 새로 그린다
         except (LimitReached, AuthRequired, Transient) as e:
+            if not requeue:  # 고치기를 그만둔 작업 등: 남은 일은 다음에 켤 때 (그만둔 일을 대기열에서 다시 하지 않게)
+                note(tr("지금은 고친 것을 마저 하지 못했습니다. 다음에 앱을 켤 때 이어서 합니다: {e}",
+                        "Couldn't finish applying the edits now; they'll continue the next time the app starts: {e}",
+                        "今は編集を反映しきれませんでした。次にアプリを起動したときに続けます: {e}", e=type(e).__name__))
+                return
             if self.lib.reopen(job_id):
                 self.on_requeue()
             note(tr("지금은 고친 것을 마저 하지 못해 대기열에서 이어서 합니다: {e}",

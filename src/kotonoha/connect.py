@@ -14,10 +14,13 @@ GPT: ChatGPT 요금제 연결(chatgpt.py, OpenAI가 오픈소스 앱에 문서�
 
 from __future__ import annotations
 
+import errno
 import json
+import logging
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import threading
@@ -33,7 +36,10 @@ from .ai.claude_cli import ClaudeCodeCLI, find_claude
 from .ai.provider import Block, Completion
 from .backdrop import MODES as BACKDROP_MODES
 from .backdrop import version as backdrop_version
-from .i18n import tr
+from .i18n import describe_error, tr
+
+log = logging.getLogger(__name__)
+DISK_MARGIN = 200 * 1024 * 1024  # 받을 크기에 더해 남겨 둘 공간
 
 EXPIRY_WARN_DAYS = 7  # 0단계 검증 1: 로그인은 약 4주 뒤 만료된다. 이만큼 남으면 다시 로그인하라고 알린다
 KEYRING_SERVICE = "Kotonoha"
@@ -473,6 +479,11 @@ class AssetDownload:
         from . import assets
 
         finished = self.done_bytes
+        need = sum(a.size for a in files if assets.missing([a]))
+        root = assets.data_dir()
+        root.mkdir(parents=True, exist_ok=True)
+        if need and shutil.disk_usage(root).free < need + DISK_MARGIN:  # 받다가 가득 차기 전에 알린다
+            raise OSError(errno.ENOSPC, "not enough space", str(root))
 
         def progress(a, done: int, total: int) -> None:
             self.current = a.name
@@ -508,7 +519,8 @@ class AssetDownload:
                 self._fetch(miss)
                 self.state = "done"
             except Exception as e:  # noqa: BLE001 — 네트워크, 체크섬 등: 화면에 보이고 다시 시도하게
-                self.state, self.error = "failed", f"{type(e).__name__}: {e}"
+                log.warning("asset download failed: %s: %s", type(e).__name__, e)
+                self.state, self.error = "failed", describe_error(e)
             self.current = ""
             self.on_change()
 
@@ -530,7 +542,7 @@ class AssetDownload:
             self._fetch(miss)
         except Exception as e:
             if not busy:
-                self.state, self.error = "failed", f"{type(e).__name__}: {e}"
+                self.state, self.error = "failed", describe_error(e)
             raise
         finally:
             if not busy:

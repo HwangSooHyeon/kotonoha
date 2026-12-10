@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import difflib
+import math
 import re
 import statistics
 import unicodedata
@@ -154,10 +155,12 @@ def read_comic_info(bundle: Bundle) -> Meta | None:
     volume = None
     for tag in ("Volume", "Number"):
         try:
-            volume = float(text(tag))
-            break
+            v = float(text(tag))
         except ValueError:
             continue
+        if math.isfinite(v) and v >= 0:  # -1은 ComicInfo의 "모름". NaN·무한대도 버리고 파일 이름을 따른다
+            volume = v
+            break
     lang = text("LanguageISO").lower()[:2]
     return Meta(
         title=text("Series") or text("Title"),

@@ -49,7 +49,7 @@ export function ActivityButton({ onView, onOpenWork }: { onView: (job: Job) => v
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && (e.preventDefault(), setOpen(false)); // 받았다고 남긴다: 설정은 이 Esc로 닫히지 않는다
     window.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
     return () => {

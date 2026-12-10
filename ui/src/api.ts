@@ -2,6 +2,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { live, uiLang } from "./i18n";
+import { phrase } from "./phrase";
 
 const params = new URLSearchParams(window.location.search);
 export const token = params.get("token") ?? "dev";
@@ -28,10 +29,26 @@ export async function api<T>(path: string, init?: RequestInit & { json?: unknown
     } catch {
       /* 본문 없음 */
     }
-    throw new Error(`${res.status} ${detail}`);
+    throw new ApiError(res.status, String(detail));
   }
   return (await res.json()) as T;
 }
+
+/** 엔진이 거절한 요청. message는 엔진의 문구 그대로(화면 언어), 상태 코드는 따로 둔다. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** 화면에 보일 오류 글 (상태 코드나 "Error:" 없이) */
+// 화면에 보일 오류 문구 (엔진이 화면 언어로 보낸 것). 일본어는 구절 사이에서만 꺾이게 (phrase.ts)
+export const errText = (e: unknown): string => phrase(e instanceof Error ? e.message : String(e));
+/** 엔진이 이 상태 코드로 거절했나 */
+export const isStatus = (e: unknown, status: number): boolean => e instanceof ApiError && e.status === status;
 
 /** <img src>용: 헤더를 못 붙이므로 토큰을 쿼리로 */
 export function imageUrl(path: string, w: number): string {
@@ -105,6 +122,7 @@ export type Job = {
   work_id: number;
   work_title: string;
   bundle_name: string;
+  source_dir: string; // 원본이 있는 폴더 (「원본 옆」)
   volume: number | null;
   format: "paged" | "webtoon";
   source_lang: Lang;
@@ -124,9 +142,11 @@ export type Job = {
   /** 같은 작품의 시험 번역 확인을 기다리느라 대기열에서 쉬는 중 */
   held: boolean;
   hidden: boolean; // 작업 목록에서 지웠다 (결과는 작품에 남는다)
+  finished: boolean; // 한 번 끝났다: 대기열에 있으면 결과를 고치는 중 (취소하면 고치기만 그만둔다)
   models: { analysis: string; translation: string };
   usage: { calls: number; wall_s: number; cost_usd_equivalent: number };
-  export: ExportOptions;
+  export: ExportOptions; // 이 권을 지금 내보낸 설정
+  work_export: ExportOptions; // 작품의 설정 (내보내기 시트가 보인다: 작품 전체에 같다)
 };
 
 /** 내보내기 설정 (작품마다 기억). quality 0: 원본에 맞춤. folder "": 원본 옆 */
@@ -284,6 +304,7 @@ export type Character = {
   aliases: string[];
   description: string;
   visual_cues: string;
+  names?: { ko: string; en: string; ja: string }; // 화면 언어별 이름 (보이기만 한다). 예전 설정집에는 빈 값
 };
 export type Relation = {
   story: string;

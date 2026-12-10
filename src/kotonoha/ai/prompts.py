@@ -15,6 +15,17 @@ LANG = {"ja": "Japanese", "ko": "Korean", "en": "English"}
 KINDS = ["dialogue", "narration", "aside", "sfx", "scene_text"]
 TONES = ["normal", "shout", "thought", "whisper", "electronic", "none"]
 
+# 인물 이름을 앱 화면 언어 셋으로: 화면에 보이기만 한다 (번역에는 name_target을 쓴다)
+CHARACTER_NAMES = {
+    "type": "object",
+    "description": "the character's name as readers of each language know it: the official localized name if one "
+                   "exists, otherwise the usual way to write it in that language; used only to show the name in the "
+                   "app's own language",
+    "properties": {"ko": {"type": "string"}, "en": {"type": "string"}, "ja": {"type": "string"}},
+    "required": ["ko", "en", "ja"],
+}
+
+
 _BIBLE_PROPS = {
     "summary": {"type": "string", "description": "plot summary of the whole work so far"},
     "stories": {
@@ -49,8 +60,9 @@ _BIBLE_PROPS = {
                     "type": "string",
                     "description": "how to recognise this character's lines: appearance, bubble colour/shape, speech style",
                 },
+                "names": CHARACTER_NAMES,
             },
-            "required": ["id", "name_source", "name_target", "aliases", "description", "visual_cues"],
+            "required": ["id", "name_source", "name_target", "aliases", "description", "visual_cues", "names"],
         },
     },
     "address_relations": {
@@ -258,6 +270,7 @@ Some page images are included as a sample; magenta numbered tags on them match t
 - lines whose speaker is easy to get wrong (e.g. a line placed in one character's panel but spoken by another)
 - where each main character appears on the sample pages (a line they speak, and their face), so a reader who does
   not know the source language can tell who is who
+- each character's name in Korean, English and Japanese (names), so the app can show it in its own language
 Also give the work's title and author in {LANG[tgt]} and in English (work_names), so people can find it in their
 library without reading the original: use the official localized title when the work has one, otherwise translate it
 naturally; leave a field empty rather than guess an author.

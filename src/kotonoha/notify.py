@@ -41,7 +41,7 @@ def alert_kind(job: Job) -> str | None:
         return "done"
     if job.status == FAILED:
         return "failed"
-    if job.status == PAUSED and job.pause_reason in ("pilot", "auth", "limit"):
+    if job.status == PAUSED and job.pause_reason in ("pilot", "auth", "limit", "transient"):
         return job.pause_reason
     return None
 
@@ -65,6 +65,9 @@ def alert_text(kind: str) -> str:
                    "続けるには AI に再ログインするか、APIキーを確認してください。"),
         "limit": tr("사용 한도에 닿아 멈췄어요. 한도가 풀리면 이어서 번역할 수 있어요.",
                     "Paused at the usage limit. Continue once it resets.", "利用上限で止まりました。上限が戻ったら続けられます。"),
+        "transient": tr("오류가 이어져 멈췄어요. 잠시 뒤 '이어서 하기'를 눌러 주세요.",
+                        "Stopped after repeated errors. Press Resume in a while.",
+                        "エラーが続いたため止まりました。少し待ってから「再開」を押してください。"),
     }[kind]
 
 

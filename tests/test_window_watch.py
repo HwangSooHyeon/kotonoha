@@ -2,10 +2,11 @@
 
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
-from kotonoha.window_watch import MAX_LOG, Recorder, Settler, should_settle
+from kotonoha.window_watch import _NOTES, MAX_LOG, Recorder, Settler, _since_launch, should_settle
 
 
 def test_settler_runs_once_after_the_last_poke():
@@ -73,3 +74,20 @@ def test_the_app_window_is_watched_but_self_tests_are_not(monkeypatch, tmp_path)
     assert seen == [(win, "window.log")]
     # 앱을 띄우는 길이 실제로 이것을 부른다
     assert "attach_watch(window, self_test)" in inspect.getsource(desktop.main)
+
+
+def test_focus_changes_are_logged_without_repainting():
+    # 12-11: 켠 직후 클릭이 먹지 않는다는 보고 → 창이 앞(키 창)이 된 때와 밀려난 때를 남긴다. 다시 그리기는 걸지 않는다
+    assert _NOTES["NSWindowDidBecomeKeyNotification"] == "key" and _NOTES["NSWindowDidResignKeyNotification"] == "unkey"
+    assert not should_settle("key", True, False) and not should_settle("unkey", True, True)
+    src = (Path(__file__).parents[1] / "src" / "kotonoha" / "window_watch.py").read_text(encoding="utf-8")
+    assert "key={bool(nswin.isKeyWindow())} active={bool(AppKit.NSApp.isActive())}" in src
+    assert 'rec.write(f"start {describe()} launched={_since_launch():.2f}s")' in src
+
+
+def test_launch_time_counts_from_app_start_below_a_second(monkeypatch):
+    # 12-11 리뷰: ps etime은 1초 단위라 0.3초와 0.9초를 가르지 못했다 → 앱 코드가 시작된 때부터 잰다
+    import kotonoha
+
+    monkeypatch.setattr(kotonoha, "STARTED", time.monotonic() - 0.42)
+    assert 0.42 <= _since_launch() < 1.0

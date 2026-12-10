@@ -2,10 +2,11 @@
 // 오른쪽 속성 패널. 지우기·식자는 엔진이 다시 하고(ADR-0007), 화면은 고친 값을 보내고 다시 그린 이미지를 받는다.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from "react";
-import { api, brushUrl, originalUrl, translatedUrl, type Box, type Character, type PageDetail, type PageItem, type Region } from "./api";
-import { Button, Icon, PageImage, Segmented, useFit } from "./components";
+import { api, brushUrl, originalUrl, translatedUrl, type Box, type Character, type PageDetail, type PageItem, type Region, errText } from "./api";
+import { Button, Icon, notify, PageImage, Segmented, useFit } from "./components";
 import { FLAG_LABEL, KIND_LABEL, REGION_STATE, TREATMENT_LABEL } from "./format";
 import { msgs, useT } from "./i18n";
+import { phrase } from "./phrase";
 
 export type Tool = "select" | "add" | "brush";
 export type BrushMode = "erase" | "keep" | "clear";
@@ -191,9 +192,21 @@ export function useEdit(jobId: number, canvasId: number) {
       qc.setQueryData(["page", jobId, canvasId], data);
       qc.invalidateQueries({ queryKey: ["pages", jobId] });
     },
+    // 그리기·붓·지우기처럼 영역 창 밖에서 고친 것도 거절되면 까닭을 보인다 (너무 작은 상자 등)
+    onError: (e) => notify(errText(e), "err"),
   });
 }
 export type Edit = ReturnType<typeof useEdit>;
+
+/** 서버(editing._clean_text)와 같은 정리: 줄마다 공백을 하나로, 빈 줄은 뺀다 */
+export function cleanText(text: string): string {
+  return text
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((ln) => ln.split(/\s+/).filter(Boolean).join(" "))
+    .filter(Boolean)
+    .join("\n");
+}
 
 const pct = (v: number, of: number) => `${(v / of) * 100}%`;
 const norm = (a: Pt, b: Pt): Box => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
@@ -376,7 +389,16 @@ export function EditStage({
 
   return (
     <div className="edit-wrap">
-      <div className={`edit-scroll tool-${tool}`} ref={stage}>
+      <div
+        className={`edit-scroll tool-${tool}`}
+        ref={stage}
+        // 페이지 밖 빈 곳을 누르면 고른 것을 푼다 (페이지 안 빈 곳은 onDown이 푼다). 스크롤 막대를 끄는 것은 빼고
+        onPointerDown={(e) => {
+          const el = e.currentTarget;
+          const onBar = e.nativeEvent.offsetX >= el.clientWidth || e.nativeEvent.offsetY >= el.clientHeight;
+          if (e.target === el && e.button === 0 && tool === "select" && !onBar) setSelected([]);
+        }}
+      >
         {fit && (
           <div className={`framed edit-frame${zooming ? " zooming" : ""}`} style={{ width: frameW, height: fit.h * zoom }}>
             <PageImage src={src} parts={parts} />
@@ -572,12 +594,14 @@ export function Inspector({
   selected,
   setSelected,
   characters,
+  names,
   edit,
 }: {
   detail: PageDetail;
   selected: number[];
   setSelected: (s: number[]) => void;
   characters: Character[];
+  names: Map<string, string>; // 인물 id → 화면 언어로 고른 이름
   edit: Edit;
 }) {
   const m = useT(M);
@@ -609,9 +633,9 @@ export function Inspector({
           <div key={r.id} className="review-item">
             <div className="row gap-sm baseline">
               <span className="tagnum">{r.id}</span>
-              <span className="review-tr">{r.translation || <span className="muted">{m.noTranslation}</span>}</span>
+              <span className="review-tr">{phrase(r.translation) || <span className="muted">{m.noTranslation}</span>}</span>
             </div>
-            <div className="review-src">{r.source_text || r.ocr_text}</div>
+            <div className="review-src">{phrase(r.source_text || r.ocr_text)}</div>
           </div>
         ))}
       </aside>
@@ -625,6 +649,7 @@ export function Inspector({
       r={r}
       detail={detail}
       characters={characters}
+      names={names}
       edit={edit}
       onClose={() => setSelected([])}
     />
@@ -635,12 +660,14 @@ function RegionForm({
   r,
   detail,
   characters,
+  names,
   edit,
   onClose,
 }: {
   r: Region;
   detail: PageDetail;
   characters: Character[];
+  names: Map<string, string>;
   edit: Edit;
   onClose: () => void;
 }) {
@@ -648,7 +675,14 @@ function RegionForm({
   const [text, setText] = useState(r.translation);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [size, setSize] = useState<number>(r.edit.size ?? r.font_size);
-  useEffect(() => setText(r.translation), [r.translation]);
+  // 뒤에서 번역이 바뀌면(설정집 반영 등) 따라가되, 쓰고 있던 글은 덮지 않는다
+  const base = useRef(r.translation);
+  useEffect(() => {
+    const was = base.current;
+    base.current = r.translation;
+    // 저장하면 서버가 공백을 정리한다: 정리한 모양이 같으면 고치지 않은 글로 본다
+    setText((t) => (t === was || cleanText(t) === r.translation ? r.translation : t));
+  }, [r.translation]);
   useEffect(() => {
     const v = r.edit.size ?? r.font_size;
     if (v) setSize(v); // 다시 그리는 동안(크기 0)에는 지난 값을 둔다
@@ -667,10 +701,10 @@ function RegionForm({
   const busy = r.state !== "";
   const textChanged = text.trim() !== r.translation.trim();
   const people = useMemo(() => {
-    const list = characters.map((c) => ({ id: c.id, name: c.name_target || c.name_source || c.id }));
+    const list = characters.map((c) => ({ id: c.id, name: names.get(c.id) || c.id }));
     for (const id of [r.speaker, r.addressee]) if (id && !list.some((c) => c.id === id)) list.push({ id, name: id });
     return list;
-  }, [characters, r.speaker, r.addressee]);
+  }, [characters, names, r.speaker, r.addressee]);
   const draws = r.treatment === "replace" || r.treatment === "annotate";
   const custom = r.edit.size !== undefined || r.edit.role !== undefined || r.edit.box !== undefined;
   const treatments = [
@@ -750,9 +784,9 @@ function RegionForm({
           </Button>
         </div>
         <div className="insp-src">
-          <span className="muted small">{m.source}</span> {r.source_text || r.ocr_text || <span className="muted">{m.unread}</span>}
+          <span className="muted small">{m.source}</span> {phrase(r.source_text || r.ocr_text) || <span className="muted">{m.unread}</span>}
         </div>
-        {r.memo && <div className="review-memo">{r.memo}</div>}
+        {r.memo && <div className="review-memo">{phrase(r.memo)}</div>}
       </section>
 
       <section className="insp-sec">
@@ -851,7 +885,6 @@ function RegionForm({
           </Button>
         )}
       </section>
-      {edit.error && <div className="err small pad">{String((edit.error as Error).message)}</div>}
     </aside>
   );
 }

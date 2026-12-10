@@ -47,7 +47,7 @@ from .export import ExportOptions
 from .importing import read_bundle, strips
 from .vision import Box, DetectedRegion, GlyphMask
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 10
 FAILED_FLAGS = {FLAG_UNTRANSLATED, FLAG_STALE, FLAG_REDO}  # 번역에 실패한 대사 (작업 끝에 한 번 다시 보낸다)
 
 # 번역 작업 상태
@@ -238,6 +238,13 @@ ALTER TABLE job ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;            -- 작�
     7: """
 ALTER TABLE work ADD COLUMN names TEXT NOT NULL DEFAULT '{}';            -- 다른 언어 제목·지은이 {"ko": {"title", "author"}} (작품 분석, 서재 검색용)
 """,
+    8: """
+ALTER TABLE job ADD COLUMN finished INTEGER NOT NULL DEFAULT 0;          -- 한 번이라도 끝났다 (고치러 대기열에 돌아와도 취소하면 완료로 돌린다)
+UPDATE job SET finished=1 WHERE status='done';
+""",
+    9: """
+ALTER TABLE job_canvas ADD COLUMN edit_v INTEGER NOT NULL DEFAULT 0;     -- 다시 그리게 할 때마다 1씩: 그리는 사이에 고쳤으면 그린 결과를 버린다
+""",
 }
 
 
@@ -411,6 +418,7 @@ class Job:
     pilot: str = ""  # '' | pending | approved
     prev_output: Path | None = None  # 내보내기 설정을 바꾸기 전의 출력 (다 그린 페이지를 다시 꺼낼 곳)
     hidden: bool = False  # 작업 목록에서 지웠다 (결과는 작품에 남는다)
+    finished: bool = False  # 한 번이라도 끝났다: 지금 대기열에 있으면 결과를 고치는 중이다
 
 
 @dataclass(frozen=True)
@@ -840,11 +848,12 @@ class Library:
             return "run", waiting[0]
         blocked = set().union(*(_companies(j) for j in waiting))
         held_works = {j.work_id for j in waiting}  # 같은 작품은 권수 순서: 앞 권이 기다리면 뒤 권도 기다린다 (설정집이 이어진다)
-        # 같은 작품의 시험 번역이 확인을 기다리면, 아직 분석하지 않은 다음 권은 기다린다 (승인된 설정집으로 이어 쓰게)
+        # 같은 작품의 시험 번역이 확인을 기다리면, 아직 분석하지 않은 다음 권은 기다린다 (승인된 설정집으로 이어 쓰게).
+        # 목록에서 지운(숨긴) 시험 번역은 붙잡지 않는다: 보이지 않는 작업 때문에 까닭 없이 멈춰 있지 않게
         q = self._all(
             _JOB_SELECT + " WHERE j.status=? AND NOT (j.bible_version IS NULL AND EXISTS ("
             " SELECT 1 FROM job j3 JOIN bundle b3 ON b3.id=j3.bundle_id WHERE b3.work_id=b.work_id AND j3.id!=j.id"
-            " AND j3.target_lang=j.target_lang AND j3.pilot=? AND j3.status!=?)) ORDER BY "
+            " AND j3.target_lang=j.target_lang AND j3.pilot=? AND j3.status!=? AND j3.hidden=0)) ORDER BY "
             "(SELECT MIN(j2.id) FROM job j2 JOIN bundle b2 ON b2.id=j2.bundle_id "
             " WHERE b2.work_id=b.work_id AND j2.status=?), b.volume IS NULL, b.volume, b.id, j.id",
             (QUEUED, PILOT_PENDING, CANCELLED, QUEUED))
@@ -860,11 +869,13 @@ class Library:
             return False
         return self._one(
             "SELECT 1 FROM job j3 JOIN bundle b3 ON b3.id=j3.bundle_id WHERE b3.work_id=? AND j3.id!=? "
-            "AND j3.target_lang=? AND j3.pilot=? AND j3.status!=?",
+            "AND j3.target_lang=? AND j3.pilot=? AND j3.status!=? AND j3.hidden=0",
             (j.work_id, j.id, j.spec.target, PILOT_PENDING, CANCELLED)) is not None
 
     def _set(self, job_id: int, frm: tuple[str, ...], **fields) -> bool:
         fields["updated_at"] = time.time()
+        if fields.get("status") in (QUEUED, RUNNING):
+            fields["hidden"] = 0  # 다시 도는 작업은 목록에 보여야 한다
         cols = ", ".join(f"{k}=?" for k in fields)
         return self._update(f"UPDATE job SET {cols} WHERE id=? AND status IN ({_qs(frm)})",
                             (*fields.values(), job_id, *frm))
@@ -885,16 +896,42 @@ class Library:
             ok = db.execute("UPDATE job SET pilot=?, updated_at=? WHERE id=? AND pilot=? AND status!=?",
                             (PILOT_APPROVED, time.time(), job_id, PILOT_PENDING, CANCELLED)).rowcount > 0
             if ok:
-                db.execute("UPDATE job SET status=?, pause_reason='', updated_at=? WHERE id=? AND status=? "
+                db.execute("UPDATE job SET status=?, pause_reason='', hidden=0, updated_at=? WHERE id=? AND status=? "
                            "AND pause_reason='pilot'", (QUEUED, time.time(), job_id, PAUSED))
         return ok
 
     def cancel(self, job_id: int) -> bool:
-        running = self.job(job_id).status == RUNNING
+        """작업을 취소한다. 한 번 끝났던 작업(고치러 대기열에 돌아온 것)은 결과를 버리지 않고 고치기만 그만둔다:
+        돌고 있으면 멈추고, 아니면 완료로 돌린다 (사람이 고친 번역과 내보낸 결과가 그대로 남는다)."""
+        j = self.job(job_id)
+        running = j.status == RUNNING
+        if j.finished:
+            self.drop_revision(job_id)  # 설정집 수정에 따른 다시 번역은 그만둔다: 지금 번역을 새 설정집 것으로 친다
+            if running and self._set(job_id, (RUNNING,), status=PAUSED, pause_reason="stop", resume_at=None):
+                return True  # 실행기가 멈추면 settle_stopped가 완료로 돌린다
+            return self._set(job_id, (QUEUED, WAITING, PAUSED, FAILED, RUNNING), status=DONE, resume_at=None,
+                             pause_reason="", error="")
         ok = self._set(job_id, (*UNFINISHED,), status=CANCELLED, resume_at=None)
         if ok and not running:  # 돌고 있으면 실행기가 멈추면서 치운다
             self.clear_staging(job_id)
         return ok
+
+    def drop_revision(self, job_id: int) -> None:
+        """고치기를 그만둔 끝난 작업: 옛 설정집으로 번역한 대사를 지금 설정집 것으로 친다 (다시 대기열에 들어도 다시 번역하지 않게)."""
+        j = self.job(job_id)
+        if j.bible_version is not None:
+            with self._tx() as db:
+                db.execute("UPDATE translation SET bible_version=? WHERE job_id=? AND (bible_version IS NULL OR "
+                           "bible_version<?)", (j.bible_version, job_id, j.bible_version))
+
+    def unexported_done(self) -> list[int]:
+        """끝났는데 고친 것을 아직 내보내지 않은 작업."""
+        return [r["id"] for r in self._all("SELECT id FROM job WHERE status=? AND exported_at IS NULL", (DONE,))]
+
+    def settle_stopped(self, job_id: int) -> bool:
+        """고치기를 그만두라고 멈춘(cancel이 "stop"으로 멈춘) 끝난 작업을 실행기가 멈춘 뒤 완료로 돌린다."""
+        return self._update("UPDATE job SET status=?, pause_reason='', updated_at=? WHERE id=? AND status=? "
+                            "AND pause_reason='stop' AND finished=1", (DONE, time.time(), job_id, PAUSED))
 
     def hide_job(self, job_id: int) -> bool:
         """작업 목록에서 지운다. 끝난(완료·실패·취소) 작업만. 결과와 작품은 그대로 남는다."""
@@ -964,7 +1001,7 @@ class Library:
         return self._set(job_id, (RUNNING,), status=FAILED, error=error[:2000])
 
     def finish(self, job_id: int) -> bool:
-        ok = self._set(job_id, (RUNNING,), status=DONE)
+        ok = self._set(job_id, (RUNNING,), status=DONE, finished=1)
         if ok:
             self.release_staging(job_id)
         return ok
@@ -980,6 +1017,9 @@ class Library:
     def recover_interrupted(self) -> int:
         """실행기가 죽으면 "실행 중"이 남는다. 실행기 잠금을 잡은 쪽만 부른다."""
         with self._tx() as db:
+            # 고치기를 그만두라고 멈춘 채 꺼졌으면 완료로 (settle_stopped)
+            db.execute("UPDATE job SET status=?, pause_reason='', updated_at=? WHERE status=? AND pause_reason='stop' "
+                       "AND finished=1", (DONE, time.time(), PAUSED))
             return db.execute("UPDATE job SET status=?, updated_at=? WHERE status=?",
                               (QUEUED, time.time(), RUNNING)).rowcount
 
@@ -1111,7 +1151,8 @@ class Library:
             for j in jobs:
                 db.execute("UPDATE job SET bible_version=?, updated_at=? WHERE id=?", (v, now, j["id"]))
                 if j["id"] in revise and (j["status"] == DONE or (j["status"] == PAUSED and j["pause_reason"] == "pilot")):
-                    db.execute("UPDATE job SET status=?, pause_reason='', updated_at=? WHERE id=?", (QUEUED, now, j["id"]))
+                    db.execute("UPDATE job SET status=?, pause_reason='', hidden=0, updated_at=? WHERE id=?",
+                               (QUEUED, now, j["id"]))
                 if rids := unaffected.get(j["id"]):
                     db.executemany("UPDATE translation SET bible_version=? WHERE job_id=? AND region_id=?",
                                    [(v, j["id"], rid) for rid in rids])
@@ -1139,14 +1180,34 @@ class Library:
             db.executemany("UPDATE translation SET bible_version=? WHERE job_id=? AND region_id=?",
                            [(version, job_id, rid) for rid in region_ids])
 
+    def line_state(self, job_id: int, region_ids) -> dict[int, tuple]:
+        """AI에 보내기 전 대사의 상태 (번역문, 다시 번역할 까닭, 사람이 고친 것). 답이 오는 사이 사람이 고쳤는지 본다."""
+        ids = list(region_ids)
+        if not ids:
+            return {}
+        rows = self._all(f"SELECT region_id, text, redo, edit FROM translation WHERE job_id=? AND region_id IN "
+                         f"({','.join('?' * len(ids))})", (job_id, *ids))
+        return {r["region_id"]: (r["text"], r["redo"], r["edit"]) for r in rows}
+
+    @staticmethod
+    def _touched(db, job_id: int, rid: int, before: dict[int, tuple] | None) -> bool:
+        """AI에 보낸 뒤 사람이 그 대사를 고쳤나 (고쳤으면 AI 답으로 덮지 않는다)."""
+        if before is None:
+            return False
+        r = db.execute("SELECT text, redo, edit FROM translation WHERE job_id=? AND region_id=?", (job_id, rid)).fetchone()
+        return (tuple(r) if r else None) != before.get(rid)
+
     def save_revision(self, job_id: int, updates: dict[int, tuple[str, str, list[str]]], version: int,
-                      clear_redo: bool = False) -> int:
+                      clear_redo: bool = False, before: dict[int, tuple] | None = None) -> int:
         """다시 번역한 대사: 영역 id → (번역문, 메모, 검토 필요 표시). 번역문이 바뀐 페이지는 다시 그리고,
-        다시 내보낸다. clear_redo: 사람이 고친 것(화자) 때문에 다시 번역한 대사. 반환: 번역문이 바뀐 대사 수."""
+        다시 내보낸다. clear_redo: 사람이 고친 것(화자) 때문에 다시 번역한 대사. 반환: 번역문이 바뀐 대사 수.
+        before: 보내기 전 line_state. 그사이 사람이 고친 대사는 건너뛴다 (사람이 고친 것을 덮지 않는다)."""
         changed = 0
         with self._tx() as db:
             pages = set()
             for rid, (text, memo, flags) in updates.items():
+                if self._touched(db, job_id, rid, before):
+                    continue
                 r = db.execute("SELECT t.text, r.canvas_id FROM translation t JOIN region r ON r.id=t.region_id "
                                "WHERE t.job_id=? AND t.region_id=?", (job_id, rid)).fetchone()
                 if r is None:
@@ -1161,7 +1222,7 @@ class Library:
                            "retried=CASE WHEN ? THEN retried ELSE 0 END WHERE job_id=? AND region_id=?",
                            (text, memo, json.dumps(flags), version, fresh, clear_redo, bool(FAILED_FLAGS & set(flags)),
                             job_id, rid))
-            db.executemany("UPDATE job_canvas SET rendered_at=NULL WHERE job_id=? AND canvas_id=?",
+            db.executemany("UPDATE job_canvas SET rendered_at=NULL, edit_v=edit_v+1 WHERE job_id=? AND canvas_id=?",
                            [(job_id, cid) for cid in pages])
             if pages:
                 db.execute("UPDATE job SET exported_at=NULL, updated_at=? WHERE id=?", (time.time(), job_id))
@@ -1169,12 +1230,12 @@ class Library:
 
     def unrender(self, job_id: int, canvas_id: int) -> None:
         """다 그린 페이지 파일을 잃었을 때: 그 페이지를 다시 그리게 한다."""
-        self._update("UPDATE job_canvas SET rendered_at=NULL WHERE job_id=? AND canvas_id=?", (job_id, canvas_id))
+        self._update("UPDATE job_canvas SET rendered_at=NULL, edit_v=edit_v+1 WHERE job_id=? AND canvas_id=?", (job_id, canvas_id))
 
     def dirty(self, job_id: int, canvas_id: int) -> None:
         """결과를 고쳤다: 그 페이지를 다시 그리고 다시 내보낸다."""
         with self._tx() as db:
-            db.execute("UPDATE job_canvas SET rendered_at=NULL WHERE job_id=? AND canvas_id=?", (job_id, canvas_id))
+            db.execute("UPDATE job_canvas SET rendered_at=NULL, edit_v=edit_v+1 WHERE job_id=? AND canvas_id=?", (job_id, canvas_id))
             db.execute("UPDATE job SET exported_at=NULL, updated_at=? WHERE id=?", (time.time(), job_id))
 
     def reopen(self, job_id: int) -> bool:
@@ -1194,8 +1255,12 @@ class Library:
             raise ValueError(f"bad columns {sorted(cols)}")
         vals = [json.dumps(v, ensure_ascii=False) if k in ("flags", "edit") else
                 (json.dumps(v, ensure_ascii=False) if v else "") if k == "redo" else v for k, v in cols.items()]
-        self._update(f"UPDATE translation SET {', '.join(f'{k}=?' for k in cols)} WHERE job_id=? AND region_id=?",
-                     (*vals, job_id, region_id))
+        with self._tx() as db:
+            db.execute(f"UPDATE translation SET {', '.join(f'{k}=?' for k in cols)} WHERE job_id=? AND region_id=?",
+                       (*vals, job_id, region_id))
+            # 그리는 중이면 그 결과(옛 번역·표시)로 덮지 않게 (save_render가 버린다)
+            db.execute("UPDATE job_canvas SET edit_v=edit_v+1 WHERE job_id=? AND canvas_id="
+                       "(SELECT canvas_id FROM region WHERE id=?)", (job_id, region_id))
 
     def needs_translation(self, job_id: int) -> dict[int, list[int]]:
         """번역한 페이지 가운데 번역이 없는 영역(사람이 그려 넣거나 합친 것)이나 다시 번역하기로 한 영역.
@@ -1251,11 +1316,13 @@ class Library:
                  json.loads(r["redo"])) for r in rows]
 
     def save_region_results(self, job_id: int, canvas_id: int, results: dict[int, RegionResult],
-                            bible_version: int | None) -> None:
+                            bible_version: int | None, before: dict[int, tuple] | None = None) -> None:
         """영역 몇 개만 번역한 결과 (사람이 그려 넣은 영역, 다시 번역). 사람이 고친 처리 방식·배치는 두고,
         사람이 정한 화자도 둔다. 그 페이지를 다시 그리게 한다."""
         with self._tx() as db:
             for rid, r in results.items():
+                if self._touched(db, job_id, rid, before):  # 답을 기다리는 사이 사람이 고쳤다
+                    continue
                 old = db.execute("SELECT speaker, addressee, edit, retried FROM translation WHERE job_id=? AND region_id=?",
                                  (job_id, rid)).fetchone()
                 edit = json.loads(old["edit"]) if old else {}
@@ -1270,7 +1337,7 @@ class Library:
                      addressee, r.source_text, r.translation, r.memo, json.dumps(r.flags), bible_version,
                      _refs(r), json.dumps({k: v for k, v in edit.items() if k != "text"}, ensure_ascii=False),
                      int(bool(old and old["retried"]) and bool(FAILED_FLAGS & set(r.flags)))))
-            db.execute("UPDATE job_canvas SET rendered_at=NULL WHERE job_id=? AND canvas_id=?", (job_id, canvas_id))
+            db.execute("UPDATE job_canvas SET rendered_at=NULL, edit_v=edit_v+1 WHERE job_id=? AND canvas_id=?", (job_id, canvas_id))
             db.execute("UPDATE job SET exported_at=NULL, updated_at=? WHERE id=?", (time.time(), job_id))
 
     def resolve_missing(self, job_id: int, canvas_id: int, texts: list[str]) -> int:
@@ -1365,11 +1432,20 @@ class Library:
         last = rows[0]["idx"]
         return [f"{r['speaker'] or '?'}: {r['source_text']} → {r['text']}" for r in rows if r["idx"] == last]
 
+    def edit_version(self, job_id: int, canvas_id: int) -> int:
+        """그 페이지를 다시 그리게 한 횟수. 그리기 전에 읽어 save_render에 넘긴다."""
+        return self._one("SELECT edit_v FROM job_canvas WHERE job_id=? AND canvas_id=?", (job_id, canvas_id))["edit_v"]
+
     def save_render(self, job_id: int, canvas_id: int, staged: list[str], patch: Patch | None,
-                    updates: dict[int, dict], clean_key: str | None = None) -> None:
+                    updates: dict[int, dict], clean_key: str | None = None, edit_v: int | None = None) -> bool:
         """updates: 영역 행 id → {treatment, text, flags, clean_method, ink, stroke, font_size, text_bbox}.
-        clean_key: 지운 자리 조각을 만든 입력 (다음에 같으면 지우기를 다시 하지 않는다)."""
+        clean_key: 지운 자리 조각을 만든 입력 (다음에 같으면 지우기를 다시 하지 않는다).
+        edit_v: 그리기 전에 읽은 edit_version. 그사이 사람이 고쳤으면 아무것도 쓰지 않고 False (옛 번역으로 덮지 않게:
+        그 페이지는 그리지 않은 채로 남아 다음 단계에서 다시 그린다)."""
         with self._tx() as db:
+            if edit_v is not None and db.execute("SELECT edit_v FROM job_canvas WHERE job_id=? AND canvas_id=?",
+                                                 (job_id, canvas_id)).fetchone()["edit_v"] != edit_v:
+                return False
             for rid, u in updates.items():
                 db.execute(
                     "UPDATE translation SET treatment=?, text=?, flags=?, clean_method=?, ink=?, stroke=?, "
@@ -1381,15 +1457,33 @@ class Library:
                 "rendered_v=rendered_v+1 WHERE job_id=? AND canvas_id=?",
                 (time.time(), json.dumps(staged), *((patch.file, patch.x, patch.y) if patch else (None, None, None)),
                  clean_key, job_id, canvas_id))
+        return True
 
-    def mark_exported(self, job_id: int) -> None:
-        self._update("UPDATE job SET exported_at=?, prev_output=NULL, updated_at=? WHERE id=?",
-                     (time.time(), time.time(), job_id))
+    def edits(self, job_id: int) -> int:
+        """이 작업의 페이지를 고친 횟수의 합 (edit_v). 내보내기 전에 읽어 mark_exported에 넘긴다."""
+        return self._one("SELECT COALESCE(SUM(edit_v), 0) n FROM job_canvas WHERE job_id=?", (job_id,))["n"]
+
+    def mark_exported(self, job_id: int, edits: int | None = None) -> bool:
+        """edits: 내보내기 전에 읽은 edits(). 내보내는 사이 사람이 고쳤으면 '내보냄'으로 두지 않는다 (False):
+        고친 것은 다시 그린 뒤 또 내보낸다."""
+        return self._update(
+            "UPDATE job SET exported_at=?, prev_output=NULL, updated_at=? WHERE id=? AND (? IS NULL OR "
+            "(SELECT COALESCE(SUM(edit_v), 0) FROM job_canvas WHERE job_id=?)=?)",
+            (time.time(), time.time(), job_id, edits, job_id, edits))
 
     # ---------- 내보내기 설정 (작품마다 기억) ----------
     def work_export(self, work_id: int) -> ExportOptions:
         r = self._one("SELECT export FROM work WHERE id=?", (work_id,))
         return _export_options(json.loads(r["export"]) if r else None)
+
+    def shown_export(self, job: Job) -> ExportOptions:
+        """내보내기 시트가 보일 설정: 작품의 설정 (작품 전체에 같게 쓴다, 12-11 결정).
+        작품에 아직 저장한 설정이 없으면('{}': 시트에서 한 번도 저장하지 않은 작품) 그 작업이 쓰던 것. 읽을 수 없어도 그렇다."""
+        r = self._one("SELECT export FROM work WHERE id=?", (job.work_id,))
+        try:
+            return ExportOptions.parse(json.loads(r["export"])) if r and json.loads(r["export"]) else job.spec.export
+        except ValueError:
+            return job.spec.export
 
     def set_export(self, job_id: int, opts: ExportOptions, output: Path) -> None:
         """작업의 내보내기 설정과 출력 위치를 바꾸고 작품의 설정으로도 기억한다. 다시 내보낸다.
@@ -1399,11 +1493,11 @@ class Library:
         old = job.spec.export
         with self._tx() as db:
             db.execute("UPDATE work SET export=? WHERE id=?", (json.dumps(opts.to_dict()), job.work_id))
-            if old == opts and Path(output) == job.output:
-                return
+            if old == opts and Path(output) == job.output and job.output.exists():
+                return  # 바뀐 것이 없다. 결과를 지웠으면 같은 설정이어도 다시 내보낸다 (「이 설정으로 내보내기」가 헛돌지 않게)
             prev = job.prev_output or (job.output if job.output.exists() else None)
             if old.encoding != opts.encoding or (prev is not None and prev.suffix.lower() == ".pdf"):
-                db.execute("UPDATE job_canvas SET rendered_at=NULL WHERE job_id=?", (job_id,))
+                db.execute("UPDATE job_canvas SET rendered_at=NULL, edit_v=edit_v+1 WHERE job_id=?", (job_id,))
                 prev = None
             db.execute("UPDATE job SET spec=?, output_path=?, prev_output=?, exported_at=NULL, updated_at=? "
                        "WHERE id=?", (spec.to_json(), str(output), str(prev) if prev else None, time.time(), job_id))
@@ -1527,7 +1621,8 @@ def _canvas(r: sqlite3.Row) -> CanvasRec:
 def _job(r: sqlite3.Row) -> Job:
     return Job(r["id"], r["bundle_id"], r["work_id"], JobSpec.from_json(r["spec"]), r["status"], r["pause_reason"],
                r["resume_at"], r["error"], r["bible_version"], Path(r["output_path"]), r["exported_at"] is not None,
-               r["created_at"], r["pilot"], Path(r["prev_output"]) if r["prev_output"] else None, bool(r["hidden"]))
+               r["created_at"], r["pilot"], Path(r["prev_output"]) if r["prev_output"] else None, bool(r["hidden"]),
+               bool(r["finished"]))
 
 
 if os.name == "nt":

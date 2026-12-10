@@ -14,9 +14,10 @@ import {
 } from "./api";
 import { Button, Icon, PageImage, Segmented, useFit } from "./components";
 import { EditStage, EditTools, Inspector, useEdit, type BrushMode, type Tool } from "./Editor";
-import { FLAG_LABEL, KIND_LABEL, needsPilotReview, REGION_STATE, TREATMENT_LABEL } from "./format";
-import { msgs, useT } from "./i18n";
+import { characterName, FLAG_LABEL, KIND_LABEL, needsPilotReview, REGION_STATE, TREATMENT_LABEL } from "./format";
+import { msgs, useT, useUiLang } from "./i18n";
 import { useJobAction } from "./WorkView";
+import { phrase } from "./phrase";
 
 type Mode = "side" | "slider" | "translated";
 const MODES: { value: Mode; icon: "split" | "slider" | "single" }[] = [
@@ -216,31 +217,35 @@ function Compare({ job, page, regions, hover, mode }: { job: Job; page: PageItem
   );
 }
 
-function ReviewPanel({ regions, missing, hover, setHover, pinned, setPinned, names, editing, onDrawMissing, onDismissMissing }: {
+function ReviewPanel({ regions, missing, hover, setHover, onPick, names, editing, onDrawMissing, onDismissMissing }: {
   names: Map<string, string>;
   regions: Region[];
   missing: Missing[];
   hover: number | null;
   setHover: (id: number | null) => void;
-  pinned: number | null;
-  setPinned: (id: number | null) => void;
+  onPick?: (id: number) => void; // 편집 중에만: 누르면 그 영역을 고른다 (결과 보기에서는 누를 것이 없다)
   editing?: boolean;
   onDrawMissing?: () => void;
   onDismissMissing?: (id: number) => void;
 }) {
   const m = useT(M);
+  // 목록이 사라질 때(대사를 눌러 고치기 창으로 바뀔 때 등) 마우스가 떠난 신호가 오지 않으므로 여기서 지운다
+  useEffect(() => () => setHover(null), [setHover]);
   // 편집 중에는 무시한 영역·그려 넣는 중인 영역도 보인다 (고를 수 있게)
   const shown = regions.filter((r) => editing || r.state || (r.treatment && r.treatment !== "ignore"));
   const flagged = shown.filter((r) => r.flags.length > 0);
   const item = (r: Region) => (
     <div
       key={r.id}
-      className={`review-item${hover === r.id || pinned === r.id ? " on" : ""}${r.treatment === "ignore" ? " off" : ""}`}
+      className={`review-item${onPick ? " pick" : ""}${hover === r.id ? " on" : ""}${r.treatment === "ignore" ? " off" : ""}`}
       onMouseEnter={() => setHover(r.id)}
       onMouseLeave={() => setHover(null)}
-      onClick={() => setPinned(pinned === r.id && !editing ? null : r.id)}
-      role="button"
-      tabIndex={0}
+      {...(onPick && {
+        onClick: () => onPick(r.id),
+        onKeyDown: (e: React.KeyboardEvent) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onPick(r.id)),
+        role: "button",
+        tabIndex: 0,
+      })}
     >
       <div className="row gap-sm baseline">
         <span className="tagnum">{r.id}</span>
@@ -256,8 +261,8 @@ function ReviewPanel({ regions, missing, hover, setHover, pinned, setPinned, nam
           </span>
         )}
       </div>
-      <div className="review-tr">{r.translation || <span className="muted">{m.noTranslation}</span>}</div>
-      <div className="review-src">{r.source_text}</div>
+      <div className="review-tr">{phrase(r.translation) || <span className="muted">{m.noTranslation}</span>}</div>
+      <div className="review-src">{phrase(r.source_text)}</div>
       {r.flags.length > 0 && (
         <div className="row gap-sm wrap">
           {r.flags.map((f) => (
@@ -267,7 +272,7 @@ function ReviewPanel({ regions, missing, hover, setHover, pinned, setPinned, nam
           ))}
         </div>
       )}
-      {r.memo && <div className="review-memo">{r.memo}</div>}
+      {r.memo && <div className="review-memo">{phrase(r.memo)}</div>}
     </div>
   );
   return (
@@ -292,9 +297,9 @@ function ReviewPanel({ regions, missing, hover, setHover, pinned, setPinned, nam
                   <Button size="sm" kind="plain" icon="close" onClick={() => onDismissMissing(x.id)} title={m.dismiss} />
                 )}
               </div>
-              <div className="review-tr">{x.translation}</div>
+              <div className="review-tr">{phrase(x.translation)}</div>
               <div className="review-src">
-                {x.source_text} <span className="muted">· {x.location_hint}</span>
+                {phrase(x.source_text)} <span className="muted">· {phrase(x.location_hint)}</span>
               </div>
             </div>
           ))}
@@ -321,13 +326,11 @@ function SideSlot({ open, children }: { open: boolean; children: React.ReactNode
 export function Viewer({
   jobId,
   startCanvas,
-  onPage,
   onBible,
   paused,
 }: {
   jobId: number;
   startCanvas?: number;
-  onPage?: (canvas: number) => void; // 보고 있는 쪽 (설정에 다녀와도 그 쪽으로 돌아오게)
   onBible: (target: Lang) => void;
   paused?: boolean; // 검색 덮개 밑에 숨어 있다: 키를 받지 않는다 (덮개를 걷으면 그대로 이어진다)
 }) {
@@ -336,9 +339,12 @@ export function Viewer({
   const { data: bible } = useBible(data?.job.work_id ?? -1, data?.job.target ?? "ko");
   const act = useJobAction();
   const characters = bible?.data?.characters ?? [];
+  const lang = useUiLang();
+  const source = data?.job.source_lang;
+  const target = data?.job.target;
   const names = useMemo(
-    () => new Map((bible?.data?.characters ?? []).map((c) => [c.id, c.name_target || c.name_source])),
-    [bible],
+    () => new Map((bible?.data?.characters ?? []).map((c) => [c.id, characterName(c, lang, source, target)])),
+    [bible, lang, source, target],
   );
   const pages = data?.pages ?? [];
   const [index, setIndex] = useState(0);
@@ -346,7 +352,6 @@ export function Viewer({
   const [panel, setPanel] = useState(() => stored("viewer-panel", "on") === "on");
   const lastSide = useRef<"inspector" | "review" | null>(null);
   const [hover, setHover] = useState<number | null>(null);
-  const [pinned, setPinned] = useState<number | null>(null); // 눌러서 고정한 영역 (마우스를 떼도 상자를 보인다)
   const [onlyFlagged, setOnlyFlagged] = useState(false);
   // 편집 (M5)
   const [editing, setEditing] = useState(false);
@@ -363,10 +368,6 @@ export function Viewer({
       if (i >= 0) setIndex(i);
     }
   }, [startCanvas, pages.length]);
-  const shownCanvas = pages[index]?.canvas_id;
-  useEffect(() => {
-    if (shownCanvas !== undefined) onPage?.(shownCanvas);
-  }, [shownCanvas, onPage]);
 
   const setMode = (m: Mode) => {
     setModeState(m);
@@ -387,12 +388,14 @@ export function Viewer({
 
   const visible = useMemo(() => pages.filter((p) => !onlyFlagged || p.flags.length > 0), [pages, onlyFlagged]);
   const page = pages[index];
-  useEffect(() => {
-    setPinned(null);
-    setSelected([]);
-  }, [index]);
   const detail = usePage(jobId, page?.canvas_id);
   const edit = useEdit(jobId, page?.canvas_id ?? -1);
+  const resetEdit = edit.reset;
+  useEffect(() => {
+    setHover(null);
+    setSelected([]);
+    resetEdit(); // 지난 페이지에서 보내던 고치기 상태(저장 중 표시)를 다음 페이지에 남기지 않는다
+  }, [index, resetEdit]);
   const flaggedPages = pages.filter((p) => p.flags.length > 0).length;
   const canEdit = !!detail.data?.translated && data?.job.status !== "cancelled";
 
@@ -519,7 +522,7 @@ export function Viewer({
         ) : (
           <>
             {editing && !canEdit && <div className="glass pending-note edit-blocked">{m.editAfterTranslate}</div>}
-            <Compare key={mode} job={job} page={page} regions={regions} hover={hover ?? pinned} mode={mode} />
+            <Compare key={mode} job={job} page={page} regions={regions} hover={hover} mode={mode} />
           </>
         )}
       </div>
@@ -527,15 +530,14 @@ export function Viewer({
       {/* 오른쪽 패널: 열고 닫을 때 오른쪽에서 밀려 나오고 들어간다 (.side-slot). 닫히는 동안에는 마지막 내용을 그대로 둔다. */}
       <SideSlot open={!!side}>
         {(side ?? lastSide.current) === "inspector" && detail.data && selected.length > 0 ? (
-          <Inspector detail={detail.data} selected={selected} setSelected={setSelected} characters={characters} edit={edit} />
+          <Inspector detail={detail.data} selected={selected} setSelected={setSelected} characters={characters} names={names} edit={edit} />
         ) : (
           <ReviewPanel
             regions={regions}
             missing={detail.data?.missing ?? []}
             hover={hover}
             setHover={setHover}
-            pinned={pinned}
-            setPinned={inEdit ? (id) => id !== null && setSelected([id]) : setPinned}
+            onPick={inEdit ? (id) => setSelected([id]) : undefined}
             names={names}
             editing={!!inEdit}
             onDrawMissing={inEdit ? () => setTool("add") : undefined}
