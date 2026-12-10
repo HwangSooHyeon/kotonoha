@@ -229,6 +229,8 @@ function ReviewPanel({ regions, missing, hover, setHover, pinned, setPinned, nam
   onDismissMissing?: (id: number) => void;
 }) {
   const m = useT(M);
+  // 목록이 사라질 때(대사를 눌러 고치기 창으로 바뀔 때 등) 마우스가 떠난 신호가 오지 않으므로 여기서 지운다
+  useEffect(() => () => setHover(null), [setHover]);
   // 편집 중에는 무시한 영역·그려 넣는 중인 영역도 보인다 (고를 수 있게)
   const shown = regions.filter((r) => editing || r.state || (r.treatment && r.treatment !== "ignore"));
   const flagged = shown.filter((r) => r.flags.length > 0);
@@ -394,6 +396,7 @@ export function Viewer({
   const resetEdit = edit.reset;
   useEffect(() => {
     setPinned(null);
+    setHover(null);
     setSelected([]);
     resetEdit(); // 지난 페이지에서 보내던 고치기 상태(저장 중 표시)를 다음 페이지에 남기지 않는다
   }, [index, resetEdit]);

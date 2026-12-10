@@ -75,3 +75,15 @@ def test_character_names_follow_the_screen_language():
     js = fn + f"\nprocess.stdout.write(JSON.stringify({json.dumps(cases)}.map(([c, u, s]) => characterName(c, u, s))))"
     out = subprocess.run([node, "-e", js], capture_output=True, encoding="utf-8", timeout=30, check=True).stdout
     assert json.loads(out) == ["응급 환자", "急患", "응급 환자", "急患", "응급 환자", "patient"]
+
+
+def test_a_line_once_selected_does_not_stay_highlighted():
+    # 목록에서 대사를 누르면 목록이 고치기 창으로 바뀌어 마우스가 떠난 신호가 오지 않는다: 목록이 사라질 때 강조를 지운다
+    viewer = re.sub(r"(?<![:\"'])//[^\n]*", "", (Path(__file__).parents[1] / "ui" / "src" / "Viewer.tsx").read_text(encoding="utf-8"))
+    panel = viewer[viewer.index("function ReviewPanel"):]
+    panel = panel[: panel.index("\nfunction ")]
+    assert re.search(r"useEffect\(\(\) => \(\) => setHover\(null\), \[setHover\]\)", panel)
+    # 페이지 밖 빈 곳을 누르면 고른 것을 푼다 (스크롤 막대는 빼고)
+    stage = CODE[CODE.index('className={`edit-scroll'):]
+    stage = stage[: stage.index("ref={stage}") + 400]
+    assert "e.target === el" in stage and "setSelected([])" in stage and "!onBar" in stage

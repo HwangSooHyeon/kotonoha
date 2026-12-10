@@ -388,7 +388,16 @@ export function EditStage({
 
   return (
     <div className="edit-wrap">
-      <div className={`edit-scroll tool-${tool}`} ref={stage}>
+      <div
+        className={`edit-scroll tool-${tool}`}
+        ref={stage}
+        // 페이지 밖 빈 곳을 누르면 고른 것을 푼다 (페이지 안 빈 곳은 onDown이 푼다). 스크롤 막대를 끄는 것은 빼고
+        onPointerDown={(e) => {
+          const el = e.currentTarget;
+          const onBar = e.nativeEvent.offsetX >= el.clientWidth || e.nativeEvent.offsetY >= el.clientHeight;
+          if (e.target === el && e.button === 0 && tool === "select" && !onBar) setSelected([]);
+        }}
+      >
         {fit && (
           <div className={`framed edit-frame${zooming ? " zooming" : ""}`} style={{ width: frameW, height: fit.h * zoom }}>
             <PageImage src={src} parts={parts} />
