@@ -20,6 +20,16 @@ dist/Kotonoha.app/Contents/MacOS/Kotonoha --self-test-ui
 dist\Kotonoha\Kotonoha.exe --self-test-ui --self-test-out selftest-ui.json
 ```
 
+### 앱 아이콘
+
+- `packaging/icons/`의 파일을 spec, AppImage, 설치 프로그램이 쓴다.
+  - `icon.icns`: macOS. Apple 아이콘 틀대로 824px 몸체와 그림자를 넣었다.
+  - `icon.ico`: Windows. exe, 설치 프로그램, 창에 쓴다.
+  - `icon-512.png`: Linux. AppImage와 GTK 창에 쓴다.
+- 원본은 Figma 앱 아이콘(51:309)의 1024px 그림(`app-icon-1024.png`)이다.
+  원본을 바꾸면 `uv run python packaging/icons/make.py`로 다시 만들어 함께 커밋한다
+  (`ui/public/app-icon.png`도 함께 바뀐다. 로그인 확인 페이지의 아이콘이다).
+
 ## macOS
 
 - 이 맥에서 직접 빌드한다(CI의 macOS 러너는 무료 한도를 10배로 차감한다). 지금은 Apple Silicon(arm64) 전용이다.

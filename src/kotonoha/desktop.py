@@ -42,6 +42,16 @@ def resource_dir() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
+def window_icon() -> str | None:
+    """Linux 창 아이콘 (GTK). macOS·Windows는 앱 꾸러미·exe의 아이콘을 쓴다."""
+    if not sys.platform.startswith("linux"):
+        return None
+    for p in (resource_dir() / "icons" / "icon-512.png", resource_dir() / "packaging" / "icons" / "icon-512.png"):
+        if p.is_file():
+            return str(p)
+    return None
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -460,7 +470,7 @@ def main(argv: list[str] | None = None) -> int:
         elif a.self_test_drop is not None:
             webview.start(run_drop_probe)
         else:
-            webview.start(menu=titlebar.app_menu(window))
+            webview.start(menu=titlebar.app_menu(window), icon=window_icon())
     finally:
         if state.editor is not None:
             state.editor.stop()
