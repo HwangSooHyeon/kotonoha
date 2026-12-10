@@ -2,6 +2,7 @@
 
 import io
 import re
+import shutil
 import zipfile
 
 import numpy as np
@@ -189,9 +190,27 @@ def test_changing_the_form_reuses_the_rendered_pages_and_is_remembered_for_the_w
     lib.set_export(j2.id, zipped, output_path(lib.bundle(j2.bundle_id), "ko", zipped))
     assert lib.shown_export(lib.job(job.id)) == zipped and lib.job(job.id).spec.export == opts
     assert lib.job(job.id).output == j.output
-    with lib._tx() as db:  # 작품 설정이 없던 옛 저장소: 그 권이 쓰던 설정을 보인다 (기본값이 아니라)
+    with lib._tx() as db:  # 작품에 저장한 설정이 없으면(또는 읽을 수 없으면) 그 권이 쓰던 설정을 보인다 (기본값이 아니라)
         db.execute("UPDATE work SET export='{}' WHERE id=?", (j.work_id,))
     assert lib.shown_export(lib.job(job.id)) == opts
+    with lib._tx() as db:
+        db.execute("""UPDATE work SET export='{"form": "pdf", "image": "webp"}' WHERE id=?""", (j.work_id,))
+    assert lib.shown_export(lib.job(job.id)) == opts
+
+
+@pytest.mark.fonts
+def test_exporting_again_with_the_same_settings_after_the_output_was_deleted(done):
+    # 12-11 리뷰: 결과를 지운 뒤 「이 설정으로 내보내기」를 눌러도 설정이 같으면 아무것도 하지 않았다
+    lib, job, _ = done
+    shutil.rmtree(job.output)
+    lib.set_export(job.id, lib.shown_export(job), job.output)
+    assert not lib.job(job.id).exported
+    worker(lib).drain(job.id)
+    j = lib.job(job.id)
+    assert j.exported and j.output.is_dir() and sorted(p.name for p in j.output.iterdir())
+    # 결과가 그대로 있고 바뀐 것이 없으면 다시 내보내지 않는다
+    lib.set_export(job.id, lib.shown_export(j), j.output)
+    assert lib.job(job.id).exported
 
 
 @pytest.mark.fonts

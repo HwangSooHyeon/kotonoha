@@ -1002,7 +1002,7 @@ img {
   background: var(--glass-strong);
   animation: rise var(--dur-slow) var(--ease);
 }
-/* 선택지에 맞추는 시트: 폭은 단추 줄(묶음 형태 등)이 정하고, 설명·경로 글은 그 폭 안에서 줄을 바꾼다 (폭을 늘리지 않는다) */
+/* 선택지에 맞추는 시트: 폭은 단추 줄(내보낼 파일 형식 등)이 정하고, 설명·경로 글은 그 폭 안에서 줄을 바꾼다 (폭을 늘리지 않는다) */
 .sheet-fit {
   width: fit-content;
   min-width: min(560px, 94vw);

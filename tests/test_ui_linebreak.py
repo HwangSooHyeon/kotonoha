@@ -192,7 +192,7 @@ def test_reveal_stays_while_exporting_but_cannot_be_pressed():
     # 12-11 기기 확인: 다시 내보내는 동안 「위치 열기」가 사라졌다 → 두고 누를 수 없게만, 다 내보내면 다시 누를 수 있다
     work = (UI / "WorkView.tsx").read_text(encoding="utf-8")
     assert '{job.status === "done" && (\n        <Button size={size} icon="reveal"' in work
-    assert "disabled={!job.exported || !job.output_exists}" in work
+    assert "disabled={!job.output_exists}" in work  # 지난 결과가 그 자리에 있으면 누를 수 있다 (고치기를 그만둔 뒤 등)
     assert 'job.status === "done" && job.output_exists && (' not in work
 
 
@@ -200,5 +200,7 @@ def test_export_sheet_shows_the_works_settings_and_says_so():
     # 12-11 결정: 내보내기 설정은 작품 전체에 같다 → 어느 권에서 열어도 작품의 설정을 보인다
     sheet = (UI / "ExportSheet.tsx").read_text(encoding="utf-8")
     assert "useState<ExportOptions>(job.work_export)" in sheet and "useState<ExportOptions>(job.export)" not in sheet
+    # 다시 그린다는 안내는 이 권을 만든 설정과 견준다 (작품 설정이 아니라): 다른 권에서 바꿨으면 바로 보인다
+    assert "const redraw = o.image !== job.export.image || o.quality !== job.export.quality;" in sheet
     assert "내보내기 설정은 이 작품 전체에 동일하게 적용돼요." in sheet
     assert "Export settings apply to this whole work." in sheet and "書き出し設定はこの作品全体に同じように適用されます。" in sheet

@@ -123,9 +123,9 @@ export function JobActions({ job, onView, size = "sm", labeled = false }: { job:
           {m.continue}
         </Button>
       )}
-      {/* 끝난 작업이면 늘 둔다: 다시 내보내는 동안(새 출력이 아직 없음)은 사라지지 않고 누를 수 없게만 (12-11 기기 확인) */}
+      {/* 끝난 작업이면 늘 둔다: 결과 파일이 아직(다시 내보내는 중)·이제(지움) 없으면 사라지지 않고 누를 수 없게만 (12-11 기기 확인) */}
       {job.status === "done" && (
-        <Button size={size} icon="reveal" onClick={() => run("reveal")} title={m.reveal} disabled={!job.exported || !job.output_exists}>
+        <Button size={size} icon="reveal" onClick={() => run("reveal")} title={m.reveal} disabled={!job.output_exists}>
           {labeled && m.revealShort}
         </Button>
       )}

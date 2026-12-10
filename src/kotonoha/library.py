@@ -1478,10 +1478,12 @@ class Library:
 
     def shown_export(self, job: Job) -> ExportOptions:
         """내보내기 시트가 보일 설정: 작품의 설정 (작품 전체에 같게 쓴다, 12-11 결정).
-        작품에 아직 없으면('{}': 작품 설정을 기억하기 전의 저장소) 그 작업이 쓰던 것."""
+        작품에 아직 저장한 설정이 없으면('{}': 시트에서 한 번도 저장하지 않은 작품) 그 작업이 쓰던 것. 읽을 수 없어도 그렇다."""
         r = self._one("SELECT export FROM work WHERE id=?", (job.work_id,))
-        d = json.loads(r["export"]) if r else {}
-        return _export_options(d) if d else job.spec.export
+        try:
+            return ExportOptions.parse(json.loads(r["export"])) if r and json.loads(r["export"]) else job.spec.export
+        except ValueError:
+            return job.spec.export
 
     def set_export(self, job_id: int, opts: ExportOptions, output: Path) -> None:
         """작업의 내보내기 설정과 출력 위치를 바꾸고 작품의 설정으로도 기억한다. 다시 내보낸다.
@@ -1491,8 +1493,8 @@ class Library:
         old = job.spec.export
         with self._tx() as db:
             db.execute("UPDATE work SET export=? WHERE id=?", (json.dumps(opts.to_dict()), job.work_id))
-            if old == opts and Path(output) == job.output:
-                return
+            if old == opts and Path(output) == job.output and job.output.exists():
+                return  # 바뀐 것이 없다. 결과를 지웠으면 같은 설정이어도 다시 내보낸다 (「이 설정으로 내보내기」가 헛돌지 않게)
             prev = job.prev_output or (job.output if job.output.exists() else None)
             if old.encoding != opts.encoding or (prev is not None and prev.suffix.lower() == ".pdf"):
                 db.execute("UPDATE job_canvas SET rendered_at=NULL, edit_v=edit_v+1 WHERE job_id=?", (job_id,))
