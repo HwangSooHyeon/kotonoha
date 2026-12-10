@@ -647,3 +647,38 @@ def test_an_edit_landing_just_before_the_export_starts_is_exported(done):
     assert calls and lib.job(job.id).exported and lib.job_canvases(job.id)[0].rendered
     assert line(lib, job, c1, 1).result.translation == "둘째 고침"
     assert calls == [True]  # 옛 그림은 내보내지 않고, 다시 그린 뒤 한 번만 내보냈다
+
+
+def test_a_line_typed_while_its_speaker_fix_is_retranslated_is_kept(done):
+    """화자를 고쳐 다시 번역하는 사이 사람이 그 대사를 직접 쓰면, AI 답으로 덮지 않는다."""
+    lib, job, _ = done
+    c1 = page(lib, job, 0)
+    E.edit_region(lib, job.id, c1.id, 1, {"speaker": "ani", "addressee": "mayu"})
+
+    def user_types_meanwhile():
+        E.edit_region(lib, job.id, c1.id, 1, {"translation": "사람이 쓴 대사"})
+        return {"items": [{"id": 1, "translation": "AI 대사", "memo": ""}]}
+
+    w, fake, _ = editor(lib, user_types_meanwhile)
+    w.drain(job.id)
+    t = line(lib, job, c1, 1)
+    assert (t.result.speaker, t.result.translation, t.redo) == ("ani", "사람이 쓴 대사", {})
+    assert len(fake.requests) == 1
+
+
+def test_a_second_speaker_fix_during_the_retranslation_is_retranslated_again(done):
+    """다시 번역하는 사이 화자를 또 고치면, 옛 화자 말투의 답을 쓰고 끝내지 않고 새 화자로 한 번 더 번역한다."""
+    lib, job, _ = done
+    c1 = page(lib, job, 0)
+    E.edit_region(lib, job.id, c1.id, 1, {"speaker": "ani", "addressee": "mayu"})
+
+    def user_changes_speaker_again():
+        E.edit_region(lib, job.id, c1.id, 1, {"speaker": "mayu", "addressee": "ani"})
+        return {"items": [{"id": 1, "translation": "오빠 말투", "memo": ""}]}
+
+    second = {"items": [{"id": 1, "translation": "마유 말투", "memo": ""}]}
+    w, fake, _ = editor(lib, user_changes_speaker_again, second)
+    w.drain(job.id)
+    t = line(lib, job, c1, 1)
+    assert (t.result.speaker, t.result.translation, t.redo) == ("mayu", "마유 말투", {})
+    assert len(fake.requests) == 2 and "as if 오빠 said it" in texts(fake.requests[1])
