@@ -1,6 +1,7 @@
 """AI 단계: 가짜 제공자로 결정적으로 돌린다 (v1-plan 5. 테스트 방침)."""
 
 import json
+import sys
 
 import numpy as np
 import pytest
@@ -208,3 +209,44 @@ def test_work_analysis_must_answer_work_names():
     # 두 번째 번역 언어(작품 분석을 다시 하지 않음)도 그 언어의 이름을 반드시 답한다
     assert "work_names" in LOCALIZE_SCHEMA["required"]
     assert LOCALIZE_SCHEMA["properties"]["work_names"]["required"] == ["title_target", "author_target"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="가짜 claude를 셔뱅 스크립트로 만든다 (윈도우는 실행하지 못한다)")
+def test_cli_gets_the_system_prompt_from_a_file_not_the_command_line(tmp_path):
+    """설정집이 든 긴 시스템 프롬프트는 파일로 넘긴다 (윈도우 명령줄 한도). 인자에는 프롬프트 글이 없어야 한다."""
+    from kotonoha.ai.claude_cli import ClaudeCodeCLI
+
+    seen = tmp_path / "seen.json"
+    fake = tmp_path / "claude"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        "a = sys.argv[1:]\n"
+        "f = a[a.index('--system-prompt-file') + 1]\n"
+        f"json.dump({{'args': a, 'prompt': open(f, encoding='utf-8').read()}}, open({str(seen)!r}, 'w', encoding='utf-8'))\n"
+        "sys.stdin.read()\n"
+        "print(json.dumps({'type': 'result', 'structured_output': {'ok': 1}, 'usage': {}}))\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    system = "設定集 \" & calc & \" %PATH%\n" + "x" * 40_000
+    c = ClaudeCodeCLI(str(fake)).complete(system, [{"type": "text", "text": "hi"}], {"type": "object"}, "sonnet", "low")
+    got = json.loads(seen.read_text(encoding="utf-8"))
+    assert c.output == {"ok": 1}
+    assert got["prompt"] == system
+    assert "--system-prompt" not in got["args"] and not any("設定集" in x for x in got["args"])
+
+
+def test_windows_uses_claude_exe_not_the_npm_cmd_shim(monkeypatch, tmp_path):
+    from kotonoha.ai import claude_cli
+
+    asked = []
+    monkeypatch.delenv("KOTONOHA_CLAUDE", raising=False)
+    monkeypatch.setattr(claude_cli.sys, "platform", "win32")
+    monkeypatch.setattr(claude_cli.shutil, "which", lambda name: asked.append(name) or None)
+    monkeypatch.setattr(claude_cli.Path, "home", lambda: tmp_path)
+    npm = tmp_path / "AppData" / "Roaming" / "npm" / "claude.cmd"
+    npm.parent.mkdir(parents=True)
+    npm.write_text("@echo off")
+    assert claude_cli.find_claude() != str(npm)
+    assert asked == ["claude.exe"]

@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DEV_ONLY = {"pyinstaller", "pyinstaller-hooks-contrib", "pytest", "ruff", "pluggy", "iniconfig", "altgraph",
-            "macholib", "pefile", "pywin32-ctypes", "setuptools", "packaging", "kotonoha"}
+            "macholib", "pefile", "setuptools", "packaging", "kotonoha"}
 UI_PACKAGES = ["react", "react-dom", "scheduler", "@tanstack/react-query", "@tanstack/query-core"]
 LICENSE_NAMES = ("license", "licence", "copying", "notice")
 
@@ -78,11 +78,26 @@ def assets_section() -> list[str]:
     return lines + [""]
 
 
+# LGPL 라이브러리: opencv-python-headless가 cv2와 함께 묶어 오는 것. 수정하지 않고 동적으로 연결해 쓴다
+# (product-decisions "사용 범위와 배포", 2026-12-10). 원문은 아래 opencv-python-headless의 LICENSE-3RD-PARTY.txt에 있다.
+LGPL_NOTE = [
+    "##### LGPL libraries",
+    "",
+    "opencv-python-headless ships FFmpeg (libavcodec, libavformat, libavutil, libavfilter, libavdevice, libswscale,",
+    "libswresample) as separate shared libraries next to cv2. Kotonoha does not modify them and links to them",
+    "dynamically; you may replace them with your own builds. Their license (GNU LGPL 2.1) is included below with",
+    "opencv-python-headless (LICENSE-3RD-PARTY.txt, which also covers the other libraries that package bundles).",
+    "Source code: FFmpeg https://ffmpeg.org/download.html ; how opencv-python builds and bundles these libraries",
+    "https://github.com/opencv/opencv-python",
+    "",
+]
+
+
 def notices() -> str:
     head = ["Kotonoha — third-party notices", "",
             "Kotonoha is licensed under the Apache License 2.0 (LICENSE).",
             "This distribution includes the following third-party software.", ""]
-    return "\n".join(head + ["##### Python packages", ""] + python_section() + ["##### UI packages", ""]
+    return "\n".join(head + LGPL_NOTE + ["##### Python packages", ""] + python_section() + ["##### UI packages", ""]
                      + ui_section() + ["##### Models and fonts", ""] + assets_section())
 
 

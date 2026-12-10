@@ -32,7 +32,16 @@ from pathlib import Path, PurePosixPath
 import numpy as np
 from PIL import Image
 
-from .ai import FLAG_REDO, FLAG_REFUSED, FLAG_STALE, FLAG_UNTRANSLATED, MissingRegion, ModelChoice, RegionResult
+from .ai import (
+    FLAG_REDO,
+    FLAG_REFUSED,
+    FLAG_STALE,
+    FLAG_UNTRANSLATED,
+    MissingRegion,
+    ModelChoice,
+    RegionResult,
+    is_gpt,
+)
 from .ai.provider import Completion
 from .export import ExportOptions
 from .importing import read_bundle, strips
@@ -280,6 +289,11 @@ class JobSpec:
         return cls(d["target"], d["display"], ModelChoice.parse(d["analysis"]), ModelChoice.parse(d["translation"]),
                    int(d.get("pilot", 0)),  # M3까지 만든 작업에는 시험 번역이 없었다
                    _export_options(d.get("export")))
+
+
+def _companies(job: Job) -> set[str]:
+    """작업이 부르는 회사 (작품 분석과 번역)."""
+    return {"openai" if is_gpt(m.model) else "anthropic" for m in (job.spec.analysis, job.spec.translation)}
 
 
 def _export_options(d) -> ExportOptions:
@@ -808,26 +822,36 @@ class Library:
         return _job(r) if r else None
 
     def output_taken(self, path: Path) -> bool:
-        return self._one("SELECT 1 FROM job WHERE output_path=? AND status!=?", (str(path), CANCELLED)) is not None
+        """다른 작업이 이 출력 자리를 쓰는가. macOS·윈도우 파일 시스템은 대소문자를 가리지 않아서 가리지 않고 견준다
+        (`Vol 1 [ko].cbz`와 `vol 1 [ko].cbz`는 같은 파일이다)."""
+        return self._one("SELECT 1 FROM job WHERE lower(output_path)=lower(?) AND status!=?",
+                         (str(path), CANCELLED)) is not None
 
     def next_job(self, now: float) -> tuple[str, Job] | None:
-        """다음에 할 작업. 한도로 멈춘 작업이 있으면 그것이 먼저다(한도는 계정 전체라 다른 작업도 막힌다).
+        """다음에 할 작업. 기다리던 작업이 시각이 되면 그것이 먼저다.
 
+        한도는 회사 계정마다라, 기다리는 작업은 같은 회사를 쓰는 작업만 막는다. 다른 회사 모델만 쓰는 작업은 그동안 한다
+        (GPT 한도에 걸린 작업 때문에 Claude 작업이 멈춰 있지 않게). 다만 같은 작품의 작업은 회사와 상관없이 기다린다.
         반환: ("run", 작업) | ("wait", 작업: resume_at까지 기다림) | None (할 일 없음)
         같은 작품은 권수 순서, 작품끼리는 먼저 넣은 순서 (product-decisions "입력과 가져오기").
         """
-        w = self._one(_JOB_SELECT + " WHERE j.status=? ORDER BY j.resume_at LIMIT 1", (WAITING,))
-        if w:
-            return ("run" if (w["resume_at"] or 0) <= now else "wait"), _job(w)
+        waiting = [_job(r) for r in self._all(_JOB_SELECT + " WHERE j.status=? ORDER BY j.resume_at", (WAITING,))]
+        if waiting and (waiting[0].resume_at or 0) <= now:
+            return "run", waiting[0]
+        blocked = set().union(*(_companies(j) for j in waiting))
+        held_works = {j.work_id for j in waiting}  # 같은 작품은 권수 순서: 앞 권이 기다리면 뒤 권도 기다린다 (설정집이 이어진다)
         # 같은 작품의 시험 번역이 확인을 기다리면, 아직 분석하지 않은 다음 권은 기다린다 (승인된 설정집으로 이어 쓰게)
-        q = self._one(
+        q = self._all(
             _JOB_SELECT + " WHERE j.status=? AND NOT (j.bible_version IS NULL AND EXISTS ("
             " SELECT 1 FROM job j3 JOIN bundle b3 ON b3.id=j3.bundle_id WHERE b3.work_id=b.work_id AND j3.id!=j.id"
             " AND j3.target_lang=j.target_lang AND j3.pilot=? AND j3.status!=?)) ORDER BY "
             "(SELECT MIN(j2.id) FROM job j2 JOIN bundle b2 ON b2.id=j2.bundle_id "
-            " WHERE b2.work_id=b.work_id AND j2.status=?), b.volume IS NULL, b.volume, b.id, j.id LIMIT 1",
+            " WHERE b2.work_id=b.work_id AND j2.status=?), b.volume IS NULL, b.volume, b.id, j.id",
             (QUEUED, PILOT_PENDING, CANCELLED, QUEUED))
-        return ("run", _job(q)) if q else None
+        for j in map(_job, q):
+            if not (_companies(j) & blocked) and j.work_id not in held_works:
+                return "run", j
+        return ("wait", waiting[0]) if waiting else None
 
     def held_for_pilot(self, job_id: int) -> bool:
         """같은 작품의 시험 번역 확인을 기다리느라 대기열에서 쉬는 중인가 (화면 표시용)."""

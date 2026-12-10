@@ -7,6 +7,7 @@ import time
 import numpy as np
 import pytest
 
+from kotonoha.ai import ModelChoice
 from kotonoha.library import (
     CANCELLED,
     DONE,
@@ -33,10 +34,10 @@ def lib(tmp_path):
     lib.close()
 
 
-def job_for(lib, tmp_path, name, work=None, volume=None):
+def job_for(lib, tmp_path, name, work=None, volume=None, spec=None):
     root, _ = make_bundle(tmp_path / name)
     b = lib.add_bundle(root, work_title=work, volume=volume)
-    return lib.create_job(b.id, JobSpec(), tmp_path / f"{name} [ko]")
+    return lib.create_job(b.id, spec or JobSpec(), tmp_path / f"{name} [ko]")
 
 
 def test_schema_is_created_once_and_reopens(tmp_path):
@@ -69,9 +70,47 @@ def test_job_waiting_for_limit_blocks_the_queue_until_reset(lib, tmp_path):
     job_for(lib, tmp_path, "y")
     lib.claim(first.id)
     lib.wait(first.id, 500.0, "limit")
-    assert lib.next_job(100.0) == ("wait", lib.job(first.id))  # 한도는 계정 전체: 다른 작업도 시작하지 않는다
+    assert lib.next_job(100.0) == ("wait", lib.job(first.id))  # 같은 회사(Claude)를 쓰는 작업은 시작하지 않는다
     what, job = lib.next_job(500.0)
     assert (what, job.id) == ("run", first.id) and lib.claim(first.id)
+
+
+def test_a_limit_on_one_company_does_not_hold_up_the_other(lib, tmp_path):
+    """한도는 회사 계정마다다. GPT 작업이 한도를 기다리는 동안 Claude만 쓰는 작업은 하고, GPT를 쓰는 작업은 기다린다."""
+    gpt = JobSpec(analysis=ModelChoice("gpt-6.2-astra", "high"), translation=ModelChoice("gpt-6.2-sol", "medium"))
+    waiting = job_for(lib, tmp_path, "g", spec=gpt)
+    also_gpt = job_for(lib, tmp_path, "g2", spec=gpt)
+    mixed = job_for(lib, tmp_path, "m", spec=JobSpec(translation=ModelChoice("gpt-6.2-sol", "medium")))
+    gpt_analysis = job_for(lib, tmp_path, "a", spec=JobSpec(analysis=ModelChoice("gpt-6.2-astra", "high")))
+    claude = job_for(lib, tmp_path, "c")
+    lib.claim(waiting.id)
+    lib.wait(waiting.id, 500.0, "limit")
+    assert lib.next_job(100.0) == ("run", lib.job(claude.id))
+    lib.claim(claude.id)
+    lib.finish(claude.id)
+    assert lib.next_job(100.0) == ("wait", lib.job(waiting.id))  # 남은 셋은 분석이나 번역에 GPT를 쓴다
+    assert lib.next_job(500.0) == ("run", lib.job(waiting.id))
+    assert {also_gpt.id, mixed.id, gpt_analysis.id} == {j.id for j in lib.jobs() if j.status == "queued"}
+
+
+def test_a_later_volume_waits_for_an_earlier_one_even_on_another_company(lib, tmp_path):
+    """1권이 GPT 한도를 기다리는 동안 2권을 Claude로 먼저 하면 설정집이 거꾸로 이어진다."""
+    gpt = JobSpec(analysis=ModelChoice("gpt-6.2-astra", "high"), translation=ModelChoice("gpt-6.2-sol", "medium"))
+    v1 = job_for(lib, tmp_path, "w1", work="W", volume=1, spec=gpt)
+    job_for(lib, tmp_path, "w2", work="W", volume=2)
+    other = job_for(lib, tmp_path, "o", work="O")
+    lib.claim(v1.id)
+    lib.wait(v1.id, 500.0, "limit")
+    assert lib.next_job(100.0) == ("run", lib.job(other.id))
+    lib.claim(other.id)
+    lib.finish(other.id)
+    assert lib.next_job(100.0) == ("wait", lib.job(v1.id))
+
+
+def test_output_names_differing_only_in_case_count_as_taken(lib, tmp_path):
+    j = job_for(lib, tmp_path, "Vol 1")
+    assert lib.output_taken(j.output)
+    assert lib.output_taken(j.output.with_name(j.output.name.lower()))
 
 
 def test_status_changes_are_conditional(lib, tmp_path):

@@ -54,6 +54,11 @@ class ModelChoice:
         return cls(model, effort or "medium")
 
 
+def is_gpt(model: str) -> bool:
+    """모델 이름으로 회사를 가른다: gpt-… 는 OpenAI, 나머지(opus, sonnet, haiku)는 Claude."""
+    return model.startswith("gpt-")
+
+
 # 프리셋 (product-decisions "모델 조합"). 균형: 분석은 Opus, 번역은 Sonnet (0단계 2+3: 설정집이 있으면 Sonnet도 화자 오류 0)
 PRESETS = {
     "quality": (ModelChoice("opus", "high"), ModelChoice("opus", "medium")),

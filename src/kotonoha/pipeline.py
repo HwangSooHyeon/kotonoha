@@ -33,6 +33,7 @@ import re
 import statistics
 import zipfile
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
@@ -442,6 +443,11 @@ class JobPipeline:
                 raise SourceChanged(tr("원본을 읽을 수 없습니다: {p} ({e})", "Can't read the original: {p} ({e})",
                                        "元ファイルを読めません: {p} ({e})", p=self.rec.source, e=e)) from e
             expected = [f for c in self.lib.canvases(self.rec.id) for f in c.files]
+            if list(b.names) != expected and b.kind == "zip":
+                with suppress(ImportError_):  # 1.0.0rc2까지 가져온 zip은 그때 방식의 이름을 기억한다
+                    old = read_bundle(self.rec.source, legacy=True)
+                    if list(old.names) == expected:
+                        b = old
             if list(b.names) != expected:
                 raise SourceChanged(tr("묶음 구성이 바뀌었습니다: {p}", "The files in this volume changed: {p}",
                                        "ファイルの構成が変わりました: {p}", p=self.rec.source))

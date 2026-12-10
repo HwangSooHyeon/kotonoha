@@ -28,7 +28,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from .ai import PRESETS
+from .ai import PRESETS, is_gpt
 from .ai.claude_cli import ClaudeCodeCLI, find_claude
 from .ai.provider import Block, Completion
 from .backdrop import MODES as BACKDROP_MODES
@@ -384,11 +384,6 @@ class NoKey:
 
         raise AuthRequired(self.message or tr("API 키가 없습니다. 설정에서 키를 넣으세요.", "No API key. Add one in Settings.",
                                               "APIキーがありません。設定でキーを入力してください。"))
-
-
-def is_gpt(model: str) -> bool:
-    """모델 이름으로 회사를 가른다: gpt-… 는 OpenAI, 나머지(opus, sonnet, haiku)는 Claude."""
-    return model.startswith("gpt-")
 
 
 class Router:
