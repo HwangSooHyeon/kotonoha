@@ -368,3 +368,24 @@ def test_a_line_the_user_types_while_the_bible_revision_waits_for_the_ai_is_kept
     assert "사람이 고친 대사" in texts(fake.requests[1])  # 옛 번역이 아니라 사람이 쓴 것을 새 설정집에 맞춘다
     j = lib.job(job.id)
     assert j.status == DONE and j.exported
+
+
+def test_a_line_typed_before_and_retyped_during_the_bible_revision_keeps_the_new_text(env):
+    """이미 손으로 쓴 대사를 설정집 반영이 AI 답을 기다리는 사이 또 고치면 (사람이 고친 표시·redo는 그대로),
+    번역문이 바뀐 것만으로 알아보고 덮지 않는다."""
+    from kotonoha import editing as E
+
+    lib = env[2]
+    job = finished(env)
+    c = lib.job_canvases(job.id)[0].canvas
+    (r,) = lib.regions(c.id)
+    E.edit_region(lib, job.id, c.id, r.tag, {"translation": "하루토는 어디 있어?!"})
+    B.apply_edit(lib, rename(lib, job.work_id, "haruto", "하룬"))
+
+    def user_retypes_meanwhile():
+        E.edit_region(lib, job.id, c.id, r.tag, {"translation": "사람이 다시 고친 대사"})
+        return {"items": [{"id": 1, "translation": "AI 대사", "memo": ""}]}
+
+    again = {"items": [{"id": 1, "translation": "사람이 다시 고친 대사", "memo": ""}]}
+    assert run(lib, FakeProvider(user_retypes_meanwhile, again)) == "idle"
+    assert text_of(lib, job.id, 0).translation == "사람이 다시 고친 대사"

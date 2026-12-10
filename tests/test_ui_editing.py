@@ -4,12 +4,25 @@ import re
 from pathlib import Path
 
 EDITOR = (Path(__file__).parents[1] / "ui" / "src" / "Editor.tsx").read_text(encoding="utf-8")
+# 주석은 빼고 본다 (주석 처리한 코드를 살아 있는 것으로 읽지 않게). 문자열 속 // 은 이 파일에서 URL 정도라 상관없다
+CODE = re.sub(r"/\*.*?\*/", "", re.sub(r"(?<![:\"'])//[^\n]*", "", EDITOR), flags=re.DOTALL)
+
+
+def region_form() -> str:
+    src = CODE[CODE.index("function RegionForm"):]
+    return src[: src.index("\nfunction ") if "\nfunction " in src else len(src)]
 
 
 def test_a_background_translation_change_does_not_replace_what_the_user_is_typing():
-    # 서버 번역이 바뀌면 글상자를 따라 바꾸되, 사람이 고치기 시작한 글이면 그대로 둔다
-    assert "useEffect(() => setText(r.translation)" not in EDITOR
-    assert re.search(r"setText\(\(t\) => \(t === \w+ \|\| cleanText\(t\) === r\.translation \? r\.translation : t\)\)", EDITOR)
+    # 서버 번역이 바뀌면 글상자를 따라 바꾸되, 사람이 고치기 시작한 글이면 그대로 둔다.
+    # UI 실행 테스트 도구가 없어 소스로 본다 (v1.0 전에 renderHook 테스트로 바꿀 것)
+    form = region_form()
+    # 서버 값으로 무조건 덮는 곳은 사람이 누르는 '되돌리기'뿐이다
+    assert not re.findall(r"(?<!onClick=\{\(\) => )setText\(\s*r\.translation\s*\)", form)
+    assert re.search(r"const (\w+) = (\w+)\.current;\s*\2\.current = r\.translation;", form)  # 바뀌기 전 값을 기억하고 갱신
+    assert re.search(r"setText\(\((\w+)\) => \(\1 === \w+ \|\| cleanText\(\1\) === r\.translation \? r\.translation : \1\)\)",
+                     form)
+    assert re.search(r"\}, \[r\.translation\]\);", form)  # 서버 번역이 바뀔 때마다
 
 
 def test_the_editor_cleans_text_like_the_server_does():
@@ -37,4 +50,5 @@ def test_every_failed_page_edit_shows_why():
     # 그리기·붓·지우기는 영역 창 밖에서 고치므로, 실패 알림을 고치기 요청 하나에 둔다
     hook = EDITOR[EDITOR.index("export function useEdit"):]
     hook = hook[: hook.index("\n}\n")]
-    assert 'onError: (e) => notify(errText(e), "err")' in hook
+    hook = re.sub(r"(?<![:\"'])//[^\n]*", "", hook)
+    assert re.search(r"onError: \((\w+)\) => notify\(errText\(\1\), \"err\"\)", hook)
