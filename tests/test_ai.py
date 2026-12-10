@@ -252,7 +252,7 @@ def test_windows_uses_claude_exe_not_the_npm_cmd_shim(monkeypatch, tmp_path):
     assert asked == ["claude.exe"]
 
 
-@pytest.mark.parametrize("subtype", ["error_max_structured_output_retries", "error_max_turns"])
+@pytest.mark.parametrize("subtype", ["error_max_structured_output_retries", "error_max_turns", "error_max_budget_usd"])
 def test_claude_code_giving_up_is_bad_output_not_a_temporary_error(subtype):
     """형식을 끝내 못 맞춘 결과는 같은 입력이면 또 그렇다: 일시적 오류로 보고 되풀이하면 돈만 든다."""
     ev = RESULT_OK | {"subtype": subtype, "is_error": True, "structured_output": None, "result": ""}

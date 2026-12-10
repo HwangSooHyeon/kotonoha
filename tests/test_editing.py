@@ -463,8 +463,7 @@ def test_stopping_a_revision_over_the_limit_does_not_bounce_back_into_the_queue(
     E.add_region(lib, job.id, c1.id, DRAWN_B)  # 아직 읽지 않은 영역: 편집 일꾼의 남은 일
     lib.reopen(job.id)
     assert lib.cancel(job.id) and lib.job(job.id).status == DONE
-    w.delay = 0
-    w.start()
+    w.start()  # 앱과 같은 내보내기 지연: 첫 일은 '바쁜' 단계(다시 그리기만)에서 한다
     w.poke(job.id, requeue=False)
     deadline = time.monotonic() + 5
     while job.id in w._todo and time.monotonic() < deadline:
@@ -524,3 +523,14 @@ def test_deleting_a_work_right_after_an_edit_does_not_stop_the_editor(done, tmp_
         time.sleep(0.05)
     w.stop()
     assert lib.job(other.id).exported
+
+
+def test_a_user_edit_turns_a_pending_export_only_poke_into_a_real_one(done):
+    lib, job, _ = done
+    w, _, _ = editor(lib)
+    w.poke(job.id, requeue=False)
+    assert job.id in w._export_only
+    w.poke(job.id)  # 그사이 사람이 고쳤다: 못 하면 대기열로 넘긴다
+    assert job.id not in w._export_only
+    w.poke(job.id, requeue=False)  # 이미 사람이 고친 일이 기다리는 중이면 그대로
+    assert job.id not in w._export_only

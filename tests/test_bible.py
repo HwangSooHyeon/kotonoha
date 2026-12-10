@@ -176,7 +176,7 @@ def test_a_huge_bible_is_cut_short_quickly():
 
     t = time.monotonic()
     out = B.normalize({"characters": [{"name_source": "同じ"} for _ in range(50_000)]})
-    assert len(out["characters"]) == B.LIST_MAX and time.monotonic() - t < 5
+    assert len(out["characters"]) == B.LIST_MAX >= 20_000 and time.monotonic() - t < 5  # 긴 시리즈도 잘리지 않을 만큼
 
 
 @pytest.mark.parametrize("bad", [7, True])

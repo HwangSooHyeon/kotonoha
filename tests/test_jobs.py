@@ -280,7 +280,15 @@ def test_a_step_that_keeps_failing_stops_instead_of_retrying_all_night(env, monk
     r.run()
     j = lib.job(job.id)
     assert (j.status, j.pause_reason) == (PAUSED, "transient")
-    assert Flaky.calls <= TRANSIENT_ROUNDS * 3
+    assert TRANSIENT_ROUNDS <= 6 and Flaky.calls <= 18  # 밤새 되풀이하지 않는다: 많아야 이만큼
+
+    from kotonoha.ai.provider import Transient as T
+
+    lib.resume(job.id)  # 잠시 뒤 '이어서 하기': 다시 처음부터 센다 (한 번 실패로 바로 멈추지 않는다)
+    r2 = runner(lib, FakeProvider(T("a"), T("b"), T("c"), BIBLE, PAGE1, PAGE3), dets)  # 한 차례(세 번) 실패
+    r2._transient = r._transient
+    r2.run()
+    assert lib.job(job.id).status == DONE
 
 
 def test_temporary_errors_spread_over_a_volume_do_not_add_up_to_a_stop(env, monkeypatch):

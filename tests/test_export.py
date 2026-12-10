@@ -285,6 +285,7 @@ def test_phone_photos_saved_as_mpo_keep_their_orientation(tmp_path):
         out = encode(orig.convert("RGB"), orig)
     with Image.open(io.BytesIO(out)) as im:
         assert im.format in ("JPEG", "MPO") and im.getexif().get(0x0112) == 6
+        assert im.quantization == Image.open(io.BytesIO(buf.getvalue())).quantization  # 원본 품질 그대로
 
 
 def test_a_huge_exif_does_not_stop_a_jpeg_export(tmp_path):
