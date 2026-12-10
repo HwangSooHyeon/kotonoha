@@ -6,6 +6,7 @@ import { api, brushUrl, originalUrl, translatedUrl, type Box, type Character, ty
 import { Button, Icon, notify, PageImage, Segmented, useFit } from "./components";
 import { FLAG_LABEL, KIND_LABEL, REGION_STATE, TREATMENT_LABEL } from "./format";
 import { msgs, useT } from "./i18n";
+import { phrase } from "./phrase";
 
 export type Tool = "select" | "add" | "brush";
 export type BrushMode = "erase" | "keep" | "clear";
@@ -632,9 +633,9 @@ export function Inspector({
           <div key={r.id} className="review-item">
             <div className="row gap-sm baseline">
               <span className="tagnum">{r.id}</span>
-              <span className="review-tr">{r.translation || <span className="muted">{m.noTranslation}</span>}</span>
+              <span className="review-tr">{phrase(r.translation) || <span className="muted">{m.noTranslation}</span>}</span>
             </div>
-            <div className="review-src">{r.source_text || r.ocr_text}</div>
+            <div className="review-src">{phrase(r.source_text || r.ocr_text)}</div>
           </div>
         ))}
       </aside>
@@ -783,9 +784,9 @@ function RegionForm({
           </Button>
         </div>
         <div className="insp-src">
-          <span className="muted small">{m.source}</span> {r.source_text || r.ocr_text || <span className="muted">{m.unread}</span>}
+          <span className="muted small">{m.source}</span> {phrase(r.source_text || r.ocr_text) || <span className="muted">{m.unread}</span>}
         </div>
-        {r.memo && <div className="review-memo">{r.memo}</div>}
+        {r.memo && <div className="review-memo">{phrase(r.memo)}</div>}
       </section>
 
       <section className="insp-sec">

@@ -357,17 +357,19 @@ def test_settings_shortcut_survives_menu_rebuilds():
     assert "menu=titlebar.app_menu(window)" in inspect.getsource(desktop.main)
 
 
-# ---------- 한국어 화면의 줄바꿈 ----------
-def test_korean_ui_never_breaks_inside_an_eojeol():
-    # 기본 줄바꿈은 한글을 글자 단위로 끊는다 ("화|자", "사|용량"). 한국어 화면에서는 띄어쓰기 자리에서만 끊는다.
-    rule = block(":root:lang(ko)")
+# ---------- 줄바꿈: 낱말 가운데서 꺾지 않는다 ----------
+def test_text_never_breaks_inside_a_word_in_any_ui_language():
+    # 기본 줄바꿈은 한글을 글자 단위로 끊는다 ("화|자"). 화면 언어와 상관없이 띄어쓰기 자리에서만 끊는다
+    # (영어·일본어 화면의 한국어 메모·설명도). 일본어는 phrase.ts가 구절 사이에 넣은 줄바꿈 기회에서만 꺾는다.
+    rule = block("html")
     assert "word-break: keep-all" in rule and "overflow-wrap: break-word" in rule
-    # 일본어는 띄어쓰기가 없어 keep-all이면 줄이 넘친다 → 전체에 걸지 않는다
-    assert not re.search(r"(?m)^(:root|html|body)\s*\{[^}]*keep-all", CSS)
+    # 일본어 화면: 구절 기회가 없는 긴 일본어(원문 등)가 칸을 밀어 넓히지 않게 칸 끝에서 끊을 수 있다
+    assert "overflow-wrap: anywhere" in block("html:lang(ja)")
     i18n = (ROOT / "ui" / "src" / "i18n.ts").read_text(encoding="utf-8")
     assert i18n.count("document.documentElement.lang = ") == 2  # 처음과 바꿀 때 모두 html lang을 적는다
-    # 이 규칙을 덮어 다시 글자 단위로 끊는 곳은 주소·경로 칸뿐이다
-    assert set(re.findall(r"(?m)^([^\n{]+)\{[^}]*word-break: break-all", CSS)) == {".setup-url ", ".export-path "}
+    assert "return { ...c, ja: phraseDeep(c.ja) };" in i18n and "const c = msgs(cat);" in i18n  # 모든 화면 문구
+    # 이 규칙을 덮어 다시 글자 단위로 끊는 곳은 주소 칸뿐이다 (경로는 구분자 뒤에서 꺾는다: pathBreaks)
+    assert set(re.findall(r"(?m)^([^\n{]+)\{[^}]*word-break: break-all", CSS)) == {".setup-url "}
 
 
 # ---------- 설정집 남기기 · 설정집 파일 (화면 배선) ----------

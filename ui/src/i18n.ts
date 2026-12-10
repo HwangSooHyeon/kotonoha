@@ -5,6 +5,7 @@
 //   function Library() { const m = useT(M); return <h1>{m.title}</h1>; }
 // 세 언어의 열쇠와 모양이 다르면 타입 검사에서 걸린다. 모듈 수준의 표(상태 이름 등)는 live(), 훅을 못 쓰는 함수는 tr().
 import { useSyncExternalStore } from "react";
+import { phraseDeep } from "./phrase";
 
 export type UiLang = "ko" | "en" | "ja";
 export const UI_LANGS: UiLang[] = ["ko", "en", "ja"];
@@ -61,9 +62,10 @@ export function useUiLang(): UiLang {
 
 export type Catalog<T> = { ko: T; en: NoInfer<T>; ja: NoInfer<T> };
 
-/** 세 언어 문구 묶음. 모양(열쇠, 함수 인자)은 한국어 것을 따른다 */
+/** 세 언어 문구 묶음. 모양(열쇠, 함수 인자)은 한국어 것을 따른다.
+ *  일본어 문구에는 구절 사이에만 줄바꿈 기회를 넣는다 (phrase.ts: サイ|ズ처럼 낱말 가운데서 꺾이지 않게) */
 export function msgs<T>(c: Catalog<T>): Catalog<T> {
-  return c;
+  return { ...c, ja: phraseDeep(c.ja) };
 }
 
 /** 컴포넌트 안에서: 지금 화면 언어의 문구 (언어가 바뀌면 다시 그린다) */
@@ -77,7 +79,8 @@ export function tr<T>(c: Catalog<T>): T {
 }
 
 /** 모듈 수준의 표: 읽을 때마다 지금 언어의 값 (STATUS_LABEL[s], Object.entries(…) 모두 된다) */
-export function live<T extends object>(c: Catalog<T>): T {
+export function live<T extends object>(cat: Catalog<T>): T {
+  const c = msgs(cat);
   const now = () => c[current] as T;
   return new Proxy({} as T, {
     get: (_, k) => Reflect.get(now(), k),

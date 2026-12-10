@@ -17,6 +17,7 @@ import { EditStage, EditTools, Inspector, useEdit, type BrushMode, type Tool } f
 import { characterName, FLAG_LABEL, KIND_LABEL, needsPilotReview, REGION_STATE, TREATMENT_LABEL } from "./format";
 import { msgs, useT, useUiLang } from "./i18n";
 import { useJobAction } from "./WorkView";
+import { phrase } from "./phrase";
 
 type Mode = "side" | "slider" | "translated";
 const MODES: { value: Mode; icon: "split" | "slider" | "single" }[] = [
@@ -260,8 +261,8 @@ function ReviewPanel({ regions, missing, hover, setHover, onPick, names, editing
           </span>
         )}
       </div>
-      <div className="review-tr">{r.translation || <span className="muted">{m.noTranslation}</span>}</div>
-      <div className="review-src">{r.source_text}</div>
+      <div className="review-tr">{phrase(r.translation) || <span className="muted">{m.noTranslation}</span>}</div>
+      <div className="review-src">{phrase(r.source_text)}</div>
       {r.flags.length > 0 && (
         <div className="row gap-sm wrap">
           {r.flags.map((f) => (
@@ -271,7 +272,7 @@ function ReviewPanel({ regions, missing, hover, setHover, onPick, names, editing
           ))}
         </div>
       )}
-      {r.memo && <div className="review-memo">{r.memo}</div>}
+      {r.memo && <div className="review-memo">{phrase(r.memo)}</div>}
     </div>
   );
   return (
@@ -296,9 +297,9 @@ function ReviewPanel({ regions, missing, hover, setHover, onPick, names, editing
                   <Button size="sm" kind="plain" icon="close" onClick={() => onDismissMissing(x.id)} title={m.dismiss} />
                 )}
               </div>
-              <div className="review-tr">{x.translation}</div>
+              <div className="review-tr">{phrase(x.translation)}</div>
               <div className="review-src">
-                {x.source_text} <span className="muted">· {x.location_hint}</span>
+                {phrase(x.source_text)} <span className="muted">· {phrase(x.location_hint)}</span>
               </div>
             </div>
           ))}

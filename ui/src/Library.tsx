@@ -7,6 +7,7 @@ import { Button, Icon, notify, Progress, Sheet, StatusChip, useExit } from "./co
 import { isActive, jobLine, needsPilotReview } from "./format";
 import { msgs, useT } from "./i18n";
 import { matches } from "./searchNav";
+import { phrase } from "./phrase";
 
 export const M = msgs({
   ko: {
@@ -141,7 +142,7 @@ function WorkCard({ work, onOpen, onMenu }: { work: Work; onOpen: () => void; on
       </div>
       <div className="work-meta">
         <div className="work-title" title={work.title}>
-          {work.title}
+          {phrase(work.title)}
         </div>
         <div className="work-sub">
           {work.author && <span>{work.author}</span>}

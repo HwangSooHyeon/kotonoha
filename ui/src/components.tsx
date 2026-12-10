@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "re
 import { createPortal, flushSync } from "react-dom";
 import type { Job, JobStatus, Part } from "./api";
 import { statusLabel } from "./format";
+import { phrase } from "./phrase";
 
 // ---------- 아이콘 (선 굵기 1.8, 24 격자) ----------
 const PATHS: Record<string, ReactNode> = {
@@ -298,7 +299,7 @@ const emitNotices = () => noticeSubs.forEach((f) => f());
 /** 화면 아래에 안내를 잠깐 띄운다 (7초, 눌러서 닫기). */
 export function notify(text: string, tone: Notice["tone"] = "info") {
   const id = ++noticeSeq;
-  notices = [...notices.slice(-2), { id, text, tone }];
+  notices = [...notices.slice(-2), { id, text: phrase(text), tone }];
   emitNotices();
   window.setTimeout(() => {
     notices = notices.filter((n) => n.id !== id);

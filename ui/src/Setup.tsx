@@ -29,6 +29,7 @@ import { backdropImageUrl } from "./Backdrop";
 import { useExportBible } from "./Bible";
 import { Button, Icon, notify, Progress, Segmented, Sheet } from "./components";
 import { LOCALE, msgs, setUiLang, UI_LANG_NAME, UI_LANGS, uiLang, useT, type UiLang } from "./i18n";
+import { phrase } from "./phrase";
 
 const MB = (n: number) => `${Math.max(n > 0 ? 1 : 0, Math.round(n / 1e6)).toLocaleString()}MB`;
 const PLAN_LABEL: Record<string, string> = { max_5x: "Max (5x)", max_20x: "Max (20x)", pro: "Pro", team: "Team", enterprise: "Enterprise" };
@@ -1303,7 +1304,7 @@ function Presets({ c, act }: { c: Connect; act: Act }) {
             <div className="small muted">
               {m.analysis} {comboLabel(p.analysis)} · {m.translation} {comboLabel(p.translation)}
             </div>
-            <div className="small">{p.help}</div>
+            <div className="small">{phrase(p.help)}</div>
           </button>
         ))}
       </div>

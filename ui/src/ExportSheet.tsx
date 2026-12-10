@@ -5,6 +5,7 @@ import { useState, useSyncExternalStore } from "react";
 import { api, LANG_LABEL, useJobs, useStatus, type ExportOptions, type Job, type Lang, errText } from "./api";
 import { Button, Segmented, Sheet } from "./components";
 import { msgs, useT } from "./i18n";
+import { pathBreaks } from "./phrase";
 
 const M = msgs({
   ko: {
@@ -251,7 +252,7 @@ export function ExportSheet({ job, onClose }: { job: Job; onClose: () => void })
 
         <span className="export-label">{m.result}</span>
         <div className="setup-col">
-          <code className="export-path">{preview(job, o)}</code>
+          <code className="export-path">{pathBreaks(preview(job, o))}</code>
           <div className="small muted">
             {o.scope === "changed" ? m.copyNote : m.allNote}
             {m.noOverwrite}

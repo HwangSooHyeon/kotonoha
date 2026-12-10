@@ -29,6 +29,7 @@ import { Library } from "./Library";
 import { Setup } from "./Setup";
 import { Viewer } from "./Viewer";
 import { WorkView } from "./WorkView";
+import { phrase } from "./phrase";
 
 const M = msgs({
   ko: {
@@ -212,7 +213,7 @@ function Title({ view }: { view: View }) {
   const job = view.kind === "viewer" ? jobs?.find((j) => j.id === view.jobId) : undefined;
   return (
     <span className="crumb ellipsis">
-      {work.title}
+      {phrase(work.title)}
       {job && <span className="muted"> · {volumeLabel(job.volume, job.bundle_name)} {m.results}</span>}
       {view.kind === "bible" && <span className="muted"> · {m.bible}</span>}
     </span>

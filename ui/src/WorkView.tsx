@@ -6,6 +6,7 @@ import { openExport } from "./ExportSheet";
 import { isActive, jobLine, needsPilotReview, volumeLabel } from "./format";
 import { msgs, useT } from "./i18n";
 import { DeleteWorkSheet, M as LM } from "./Library";
+import { phrase } from "./phrase";
 
 const M = msgs({
   ko: {
@@ -248,7 +249,7 @@ export function WorkView({
       <header className="work-hero">
         <div className="hero-cover">{w.cover && <img src={imageUrl(`/canvases/${w.cover}/image`, 420)} alt="" />}</div>
         <div className="grow min0">
-          <h1>{w.title}</h1>
+          <h1>{phrase(w.title)}</h1>
           <div className="muted">
             {w.author && <span>{w.author} · </span>}
             {m.volumes(w.bundle_count)}

@@ -2,6 +2,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { live, uiLang } from "./i18n";
+import { phrase } from "./phrase";
 
 const params = new URLSearchParams(window.location.search);
 export const token = params.get("token") ?? "dev";
@@ -44,7 +45,8 @@ export class ApiError extends Error {
 }
 
 /** 화면에 보일 오류 글 (상태 코드나 "Error:" 없이) */
-export const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+// 화면에 보일 오류 문구 (엔진이 화면 언어로 보낸 것). 일본어는 구절 사이에서만 꺾이게 (phrase.ts)
+export const errText = (e: unknown): string => phrase(e instanceof Error ? e.message : String(e));
 /** 엔진이 이 상태 코드로 거절했나 */
 export const isStatus = (e: unknown, status: number): boolean => e instanceof ApiError && e.status === status;
 

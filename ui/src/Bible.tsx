@@ -24,6 +24,7 @@ import {
 import { Button, Icon, notify, Segmented, Sheet } from "./components";
 import { changeSummary, volumeLabel } from "./format";
 import { msgs, tr, useT } from "./i18n";
+import { phrase } from "./phrase";
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
@@ -254,7 +255,7 @@ function PersonCard({
           )}
         </div>
       </div>
-      {c.description && <p className="person-desc">{c.description}</p>}
+      {c.description && <p className="person-desc">{phrase(c.description)}</p>}
       {lines.length > 0 && (
         <div className="person-scenes">
           {lines.map((s, i) => (
@@ -563,7 +564,7 @@ export function BibleView({
           <div className="bible-section-head">
             <h2>{m.summary}</h2>
           </div>
-          <p className="prose">{draft.summary}</p>
+          <p className="prose">{phrase(draft.summary)}</p>
         </div>
       )}
 
@@ -655,7 +656,7 @@ export function BibleView({
                   value={t.target}
                   onChange={(e) => set({ terms: draft.terms.map((x, j) => (j === i ? { ...x, target: e.target.value } : x)) })}
                 />
-                {t.note && <span className="muted small term-note">{t.note}</span>}
+                {t.note && <span className="muted small term-note">{phrase(t.note)}</span>}
               </div>
             );
           })}
@@ -686,7 +687,7 @@ export function BibleView({
             <div key={st.id} className="story-row">
               <div className="story-title">{st.title || m.story(st.id)}</div>
               <div className="muted small">{(bible.story_pages[st.id] ?? []).map(spanLabel).join(" · ") || m.noVolumes}</div>
-              {st.summary && <p className="prose small">{st.summary}</p>}
+              {st.summary && <p className="prose small">{phrase(st.summary)}</p>}
             </div>
           ))}
         </div>

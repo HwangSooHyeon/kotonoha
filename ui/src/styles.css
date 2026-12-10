@@ -158,11 +158,17 @@ body,
     animation: none;
   }
 }
-/* 한국어 화면: 어절 가운데서 줄을 바꾸지 않는다 (띄어쓰기 자리에서만). 한 어절이 칸보다 길 때만 그 안에서 끊는다.
-   일본어는 띄어쓰기가 없어 keep-all이면 줄이 넘치므로 기본 줄바꿈을 둔다. 화면 언어는 i18n.ts가 html lang에 적는다. */
-:root:lang(ko) {
+/* 줄바꿈: 낱말 가운데서 꺾지 않는다. 어느 화면 언어에서든 그렇다 (영어 화면의 한국어 메모·설명도 어절째).
+   - 한국어·영어는 띄어쓰기 자리에서만. 한 어절이 칸보다 길 때만 그 안에서 끊는다.
+   - 일본어 문구는 phrase.ts가 구절 사이에 줄바꿈 기회를 넣어 두므로 거기서만 꺾는다. 넣지 못한 일본어(원문 등)는
+     문장부호 뒤에서 꺾고, 그래도 넘치면 칸 끝에서 끊는다 (일본어 화면은 anywhere: 긴 일본어가 칸을 밀어 넓히지 않게).
+   화면 언어는 i18n.ts가 html lang에 적는다. */
+html {
   word-break: keep-all;
   overflow-wrap: break-word;
+}
+html:lang(ja) {
+  overflow-wrap: anywhere;
 }
 body {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic",
@@ -1407,11 +1413,9 @@ textarea.field {
 }
 .rail-filter {
   width: 100%;
-  height: 26px;
-  padding: 0 4px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-height: 26px;
+  padding: 4px;
+  line-height: 1.25; /* 칸이 좁으면(스크롤 막대가 생길 때 등) 두 줄로: 말줄임이면 몇 쪽인지 안 보였다 */
   border-radius: 8px;
   border: 1px solid var(--line);
   background: transparent;
@@ -1972,8 +1976,11 @@ textarea.field.prose-field {
   flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* 좁으면 두 줄까지 (한 줄 말줄임이면 안내를 읽을 수 없었다). 그보다 길면 말줄임, 전체는 title로 */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.3;
 }
 .edit-tools-end {
   margin-left: auto;
@@ -2286,7 +2293,9 @@ textarea.field.insp-text {
   color: var(--muted);
 }
 .insp-key {
-  width: 32px;
+  flex: none;
+  min-width: 32px;
+  white-space: nowrap; /* 일본어 サイズ·フォント가 두 줄로 꺾이지 않게 (폭은 글자에 맞춘다) */
   font-size: 12.5px;
   color: var(--muted);
 }
@@ -2592,7 +2601,7 @@ textarea.field.insp-text {
 /* ---------- 내보내기 (M8) ---------- */
 .export-grid {
   display: grid;
-  grid-template-columns: 92px 1fr;
+  grid-template-columns: minmax(92px, max-content) 1fr; /* 이름 칸은 가장 긴 이름에 맞춘다 (Pages to re-save) */
   gap: 14px 16px;
   align-items: center;
 }
@@ -2613,7 +2622,8 @@ textarea.field.insp-text {
 }
 .export-path {
   display: block;
-  word-break: break-all;
+  word-break: keep-all;
+  overflow-wrap: anywhere; /* 구분자 뒤에서 꺾는다 (pathBreaks). 이름이 칸보다 길 때만 그 안에서 */
   padding: 6px 9px;
 }
 .export-err {
