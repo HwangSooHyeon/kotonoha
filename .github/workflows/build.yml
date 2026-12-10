@@ -122,7 +122,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo -E apt-get install -y -q --no-install-recommends libgirepository1.0-dev libcairo2-dev pkg-config \
-            gir1.2-glib-2.0 gir1.2-girepository-2.0 gir1.2-gtk-3.0 gir1.2-webkit2-4.1 libwebkit2gtk-4.1-0 xvfb xauth \
+            gir1.2-glib-2.0 gir1.2-freedesktop gir1.2-girepository-2.0 gir1.2-gtk-3.0 gir1.2-webkit2-4.1 libwebkit2gtk-4.1-0 xvfb xauth \
             fonts-noto-cjk
       - run: npm --prefix ui ci && npm --prefix ui run build
       - run: uv sync --frozen --extra gtk
@@ -237,10 +237,13 @@ jobs:
           # none: 가짜 화면 값만 (GTK가 없어 거기까지 가지 않는다). gtk-only: 가상 화면에서 GTK가 켜진다
           if [ "${{ matrix.name }}" = none ]; then run() { DISPLAY=:99 "$@"; }; else run() { xvfb-run -a "$@"; }; fi
           cd /tmp && { run "$app" --self-test-ui --self-test-out ui.json; r=$?; } || true
-          cat ui.json; [ "${r:-0}" -ne 0 ] && grep -q 'apt install libwebkit2gtk-4.1-0' ui.json
-          # 그냥 켰을 때(자체 시험이 아닐 때)도 터미널에 같은 안내가 보인다 (묶은 앱은 stderr를 로그 파일로 돌린다)
-          { run timeout 120 "$app" 2> err.txt; r=$?; } || true
-          cat err.txt; [ "${r:-0}" -ne 0 ] && grep -q 'apt install libwebkit2gtk-4.1-0' err.txt
+          cat ui.json; echo
+          [ "${r:-0}" -ne 0 ] && grep -q 'apt install libwebkit2gtk-4.1-0' ui.json || { echo "self-test: no install hint"; exit 1; }
+          # 그냥 켰을 때(자체 시험이 아닐 때)도 터미널에 같은 안내가 보인다 (묶은 앱은 sys.stderr를 로그 파일로 돌린다).
+          # xvfb-run은 앱의 stderr를 stdout으로 합치므로 둘 다 받는다
+          { run timeout 120 "$app" > term.txt 2>&1; r=$?; } || true
+          cat term.txt
+          [ "${r:-0}" -ne 0 ] && grep -q 'apt install libwebkit2gtk-4.1-0' term.txt || { echo "plain launch: no install hint"; exit 1; }
 
   release:
     # 태그(v1.0.0rc1 등)를 올리면 Windows 설치 파일·포터블 zip, Linux AppImage·LGPL 소스, 체크섬으로 초안 릴리스를 만든다.

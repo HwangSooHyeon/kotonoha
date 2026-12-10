@@ -56,7 +56,7 @@ dist\Kotonoha\Kotonoha.exe --self-test-ui --self-test-out selftest-ui.json
 
 - CI(`linux` 작업, Ubuntu 22.04)에서 빌드한다. 이 맥에서는 만들지 않는다. glibc 2.35 이상인 배포판에서 돈다.
 - GTK 3·WebKitGTK 4.1은 싣지 않고 사용자 시스템의 것을 쓴다([ADR-0009](../docs/adr/0009-linux-appimage-lgpl-gui-exception.md)).
-  - 싣는 것: Python·앱, PyGObject·pycairo(.py 파일 그대로), libgirepository-1.0, libffi, 그리고 GLib 계열 typelib 다섯 개
+  - 싣는 것: Python·앱, PyGObject·pycairo(.py 파일 그대로), libgirepository-1.0, libffi, 그리고 gobject-introspection이 만든 기본 typelib
     (시스템에 없을 때만 쓴다). GTK·WebKit의 typelib는 싣지 않는다.
   - spec이 시스템 라이브러리를 이 둘 말고는 빼고, 다른 것이 섞이면 빌드를 멈춘다.
 - `packaging/linux/build-appimage.sh <버전>`이 `dist/Kotonoha`를 AppImage로 싼다. appimagetool과 런타임은 고정한 판을 받아 체크섬을 확인한다.

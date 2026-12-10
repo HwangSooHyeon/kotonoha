@@ -27,14 +27,23 @@ if linux:
     excludes += [f"gi.repository.{m}" for m in ("Gtk", "Gdk", "GdkPixbuf", "Gio", "GLib", "GObject", "Pango", "PangoCairo",
                                                  "WebKit2", "JavaScriptCore", "Soup", "HarfBuzz", "Atk", "cairo")]
     excludes += ["PyQt5", "PyQt6", "PySide2", "PySide6", "qtpy", "webview.platforms.qt", "webview.platforms.cef"]
-    # 시스템에 GLib 계열 typelib가 없을 때 쓸 것. linux.py가 시스템 것 다음에 둔다. gobject-introspection 소스에서
-    # 만든 다섯 개만 (그 소스를 릴리스에 함께 싣는다). GTK·WebKit 등의 typelib는 싣지 않는다: 시스템 패키지가 준다
+    # 시스템에 기본 typelib가 없을 때 쓸 것 (Arch는 xlib·cairo 등을 따로 나눈 패키지에 둔다). linux.py가 시스템 것
+    # 다음에 둔다. gobject-introspection 소스 패키지에서 만든 것만 (그 소스를 릴리스에 함께 싣는다):
+    # GLib·GObject·Gio와 xlib·cairo·freetype2 등. GTK·WebKit 등의 typelib는 싣지 않는다: 시스템 패키지가 준다
+    import subprocess
+
     gir = Path("/usr/lib/x86_64-linux-gnu/girepository-1.0")
-    for name in ("GLib-2.0", "GObject-2.0", "Gio-2.0", "GModule-2.0", "GIRepository-2.0"):
-        f = gir / f"{name}.typelib"
-        if not f.is_file():
-            raise SystemExit(f"[kotonoha] missing {f} (install gir1.2-glib-2.0 and gir1.2-girepository-2.0)")
-        datas.append((str(f), "gi_typelibs_fallback"))
+    picked = []
+    for f in sorted(gir.glob("*.typelib")):
+        pkg = subprocess.run(["dpkg-query", "-S", str(f)], capture_output=True, text=True, check=True).stdout.split(":")[0]
+        src = subprocess.run(["dpkg-query", "-W", "-f=${source:Package}", pkg], capture_output=True, text=True,
+                             check=True).stdout
+        if src == "gobject-introspection":
+            picked.append(f.stem)
+            datas.append((str(f), "gi_typelibs_fallback"))
+    print(f"[kotonoha] fallback typelibs: {picked}")
+    if not {"GLib-2.0", "GObject-2.0", "Gio-2.0", "xlib-2.0", "cairo-1.0"} <= set(picked):
+        raise SystemExit("[kotonoha] install gir1.2-glib-2.0 gir1.2-freedesktop gir1.2-girepository-2.0")
 
 a = Analysis(
     [str(root / "packaging" / "entry.py")],

@@ -41,15 +41,15 @@ ADR-0003이 허용형만 고집한 이유 하나는 나중에 비공개·유료 
   시스템의 것을 쓴다. 보조 프로그램 경로 문제가 없고, 그래픽 드라이버·Wayland와도 시스템이 맞춘 그대로 쓴다.
 - 시스템에 없을 수 있는 두 라이브러리만 함께 싣는다: libgirepository-1.0(LGPL, PyGObject가 쓴다), libffi(MIT).
 - typelib(타입 정보)도 시스템 것을 쓴다. GTK·WebKit의 typelib는 싣지 않는다(Debian·Ubuntu는 `gir1.2-webkit2-4.1`을 따로 깐다).
-  시스템에 없을 때를 위해 GLib 계열 다섯 개(GLib·GObject·Gio·GModule·GIRepository)만 싣는다. libgirepository와 같은
-  gobject-introspection 소스에서 만든 것이다.
+  시스템에 없을 때를 위해 libgirepository와 같은 gobject-introspection 소스에서 만든 기본 typelib만 싣는다(GLib·GObject·Gio와
+  xlib·cairo·freetype2 같은 바탕 타입 정보). Arch는 이것을 따로 나눈 패키지에 두어 없을 때가 있다(CI에서 확인).
 - PyGObject·pycairo는 실행 파일 안이 아니라 `_internal/gi`·`_internal/cairo`에 .py 파일 그대로 둔다(바꿔 끼울 수 있게).
 - WebKitGTK 4.1이 없으면 창 대신 배포판에 맞는 설치 명령을 알리고 끝낸다(`kotonoha/linux.py`). typelib만 보지 않고 실제
   라이브러리 함수를 한 번 불러 확인한다. 화면(DISPLAY·WAYLAND_DISPLAY)이 없으면 그것을 알린다.
 - 빌드는 Ubuntu 22.04(glibc 2.35)에서 한다. PyGObject는 3.50까지만 쓸 수 있다(3.51부터 glib 2.80이 필요하다).
 - 묶은 앱이 켜질 때 바꾼 `LD_LIBRARY_PATH`는 자식 프로그램에게 원래 값으로 돌려준다(WebKit 보조 프로그램, xdg-open, claude).
 - LGPL 예외의 대상은 그대로 "창을 띄우는 부품"이다. 싣는 것은 PyGObject·pycairo와 gobject-introspection의
-  libgirepository-1.0·GLib 계열 typelib이고, 소스는 릴리스마다 `Kotonoha-<버전>-linux-lgpl-sources.tar.gz`로 함께 올린다.
+  libgirepository-1.0·기본 typelib이고, 소스는 릴리스마다 `Kotonoha-<버전>-linux-lgpl-sources.tar.gz`로 함께 올린다.
 - AppImage 런타임(type2-runtime, MIT)은 AppImage 프로젝트가 Alpine에서 빌드한 것이다. 그 안에 libfuse 3.15.0(LGPL 2.1, 런타임
   빌드가 패치한다), squashfuse 0.5.2(BSD), zstd(BSD), zlib, musl(MIT), mimalloc(MIT)이 정적으로 들어 있다. 파일 맨 앞에 붙는
   별도 실행부이고 우리 코드와 연결되지 않는다. 런타임·libfuse·squashfuse 소스를 같은 묶음에 넣고, 각 라이선스 원문을 고지에

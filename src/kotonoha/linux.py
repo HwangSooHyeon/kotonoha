@@ -8,8 +8,9 @@ WebKitGTK가 보조 프로그램(WebKitWebProcess)을 빌드 때 정해진 경�
     환경에는 원래 값을 돌려놓는다: 그래야 시스템 프로그램(WebKit 보조 프로그램, xdg-open, claude, 브라우저)이
     우리가 묶은 라이브러리 대신 시스템 것을 쓴다.
   - 타입 정보(typelib)도 시스템 것을 쓴다. 묶은 libgirepository는 Debian 경로만 알므로 배포판마다 다른 폴더를 알려 준다.
-    시스템에 없을 때를 위해 앱에는 GLib 계열(GLib·GObject·Gio·GModule·GIRepository) 다섯 개만 넣어 맨 끝에 둔다
-    (gobject-introspection 소스에서 만든 것: 소스를 릴리스에 함께 싣는다). GTK·WebKit의 typelib는 싣지 않는다.
+    시스템에 없을 때를 위해 앱에는 gobject-introspection 소스에서 만든 기본 typelib(GLib·GObject·Gio와 xlib·cairo·
+    freetype2 같은 바탕 타입 정보)만 넣어 맨 끝에 둔다. Arch 등은 이것을 따로 나눈 패키지에 두어 없을 때가 있다.
+    그 소스를 릴리스에 함께 싣는다. GTK·WebKit의 typelib는 싣지 않는다.
 - check(): 창을 띄울 수 없으면 사람에게 보일 안내(화면 언어), 띄울 수 있으면 None.
   - 화면(DISPLAY·WAYLAND_DISPLAY)이 없으면 그것을, GTK 3·WebKitGTK 4.1이 없으면 배포판에 맞는 설치 명령을.
 - missing(): GTK 3·WebKitGTK 4.1을 불러올 수 없으면 그 까닭. 있으면 None.
@@ -29,7 +30,7 @@ from .i18n import tr
 
 # 배포판마다 typelib 폴더 (Debian·Ubuntu는 다중 아키텍처 경로)
 SYSTEM_TYPELIBS = ("/usr/lib/x86_64-linux-gnu/girepository-1.0", "/usr/lib64/girepository-1.0", "/usr/lib/girepository-1.0")
-BUNDLED_TYPELIBS = "gi_typelibs_fallback"  # packaging/kotonoha.spec 이 넣는다 (GLib 계열 다섯 개)
+BUNDLED_TYPELIBS = "gi_typelibs_fallback"  # packaging/kotonoha.spec 이 넣는다 (gobject-introspection의 기본 typelib)
 
 # /etc/os-release 의 ID·ID_LIKE → 설치 명령. libwebkit2gtk-4.1 이 GTK 3까지 끌어온다
 COMMANDS = {
