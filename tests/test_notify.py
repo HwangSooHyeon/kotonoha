@@ -305,3 +305,17 @@ def test_windows_toast_objects_build_with_winrt():
     toast = ToastNotification(doc)
     toast.add_activated(lambda _s, _a: None)
     assert ToastNotificationManager.get_default().create_toast_notifier(notify.WIN_APP_ID) is not None
+
+
+def test_every_pause_reason_has_a_label_in_every_screen_language():
+    """멈춘 까닭마다 화면에 보일 말이 세 언어 모두 있다 (없으면 그냥 '일시정지'로만 보여 무엇을 할지 모른다)."""
+    import re
+    from pathlib import Path
+
+    src = (Path(__file__).parents[1] / "ui" / "src" / "format.ts").read_text()
+    block = src[src.index("export const PAUSE_REASON"):]
+    block = block[: block.index("});")]
+    keys = {lang: set(re.findall(r"^\s*(\w+):\s*\"", part, re.M))
+            for lang, part in re.findall(r"^  (ko|en|ja): \{(.*?)^  \}", block, re.M | re.S)}
+    assert set(keys) == {"ko", "en", "ja"}
+    assert keys["ko"] == keys["en"] == keys["ja"] >= {"user", "limit", "auth", "pilot", "transient", "stop"}

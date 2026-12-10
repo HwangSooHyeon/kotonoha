@@ -573,3 +573,45 @@ def test_a_user_edit_made_while_a_drawn_region_is_translated_is_kept(done):
     w, _, _ = editor(lib, user_types_meanwhile)
     w.drain(job.id)
     assert lib.translation(job.id, r1.id).result.translation == "사람이 먼저 쓴 번역"
+
+
+def test_an_edit_landing_while_the_page_is_drawn_discards_that_drawing(done):
+    """실제 경쟁: 그리기가 번역을 읽은 뒤(지우기·식자에 몇 초) 사람이 고친다. 읽기 전 edit_v로 그 그림을 버린다."""
+    lib, job, _ = done
+    c1 = page(lib, job, 0)
+    w, _, _ = editor(lib)
+    E.edit_region(lib, job.id, c1.id, 1, {"translation": "첫째 고침"})
+    real = lib.translations
+    armed = []
+
+    def translations(job_id, canvas_id):
+        out = real(job_id, canvas_id)
+        if not armed and canvas_id == c1.id:
+            armed.append(1)
+            E.edit_region(lib, job.id, c1.id, 1, {"translation": "둘째 고침"})
+        return out
+
+    lib.translations = translations
+    w.drain(job.id)
+    lib.translations = real
+    assert line(lib, job, c1, 1).result.translation == "둘째 고침" and lib.job_canvases(job.id)[0].rendered
+
+
+def test_a_region_removed_while_the_page_is_drawn_stays_removed_in_the_output(done):
+    lib, job, _ = done
+    c1 = page(lib, job, 0)
+    w, _, _ = editor(lib)
+    lib.dirty(job.id, c1.id)
+    real = lib.save_render
+    calls = []
+
+    def save_render(*a, **k):
+        if not calls:
+            E.remove_region(lib, job.id, c1.id, 1)  # 영역·붓은 dirty만 부른다
+        calls.append(1)
+        return real(*a, **k)
+
+    lib.save_render = save_render
+    w.drain(job.id)
+    lib.save_render = real
+    assert len(calls) >= 2 and lib.job_canvases(job.id)[0].rendered
