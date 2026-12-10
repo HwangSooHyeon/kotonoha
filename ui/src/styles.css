@@ -2621,6 +2621,8 @@ textarea.field.insp-text {
 }
 .export-path {
   display: block;
+  user-select: text; /* pywebview가 화면 글자 고르기를 꺼 둔다(body). 경로는 끌어 골라 복사할 수 있게 */
+  cursor: text;
   word-break: keep-all;
   overflow-wrap: anywhere; /* 구분자 뒤에서 꺾는다 (pathBreaks). 이름이 칸보다 길 때만 그 안에서 */
   padding: 6px 9px;

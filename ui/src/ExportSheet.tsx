@@ -27,7 +27,7 @@ const M = msgs({
     all: "전체 다시 저장",
     where: "위치",
     beside: "원본 옆",
-    chosen: "고른 폴더",
+    chosen: "사용자 지정 폴더",
     choose: "고르기",
     result: "결과",
     copyNote: "글자를 바꾸지 않은 페이지는 원본을 그대로 복사해요. ",

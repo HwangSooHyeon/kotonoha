@@ -72,6 +72,8 @@ def test_phrasing_twice_or_inside_another_message_adds_no_extra_breaks():
 
 def test_copied_text_leaves_the_invisible_breaks_behind():
     # 줄바꿈 기회는 화면에만: 복사한 경로·주소·원문에 섞이면 붙여 넣어도 맞지 않는다 (12-10 리뷰)
+    # pywebview는 화면 글자 고르기를 꺼 둔다(text_select=False → body user-select: none). 경로만 골라 복사할 수 있다 (12-10 기기 확인)
+    assert "user-select: text" in block(".export-path")
     main = (UI / "main.tsx").read_text(encoding="utf-8")
     assert 'document.addEventListener("copy"' in main
     assert 'e.clipboardData.setData("text/plain", text.split("\\u200b").join(""));' in main and "e.preventDefault();" in main
