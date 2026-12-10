@@ -615,3 +615,35 @@ def test_a_region_removed_while_the_page_is_drawn_stays_removed_in_the_output(do
     w.drain(job.id)
     lib.save_render = real
     assert len(calls) >= 2 and lib.job_canvases(job.id)[0].rendered
+
+
+def test_an_edit_landing_just_before_the_export_starts_is_exported(done):
+    """내보내기로 정한 직후·읽기 직전에 고친 것: 옛 그림을 내보내고 '내보냄'으로 두지 않는다."""
+    import kotonoha.pipeline as P
+
+    lib, job, _ = done
+    c1 = page(lib, job, 0)
+    w, _, _ = editor(lib)
+    E.edit_region(lib, job.id, c1.id, 1, {"translation": "첫째 고침"})
+    real_edits, real_export = lib.edits, P.export
+    calls, once = [], []
+
+    def edits(job_id):
+        if not once:  # 내보내기 단계가 처음 시작될 때 한 번
+            once.append(1)
+            E.edit_region(lib, job.id, c1.id, 1, {"translation": "둘째 고침"})
+        return real_edits(job_id)
+
+    def export(*a, **k):
+        calls.append(lib.job_canvases(job.id)[0].rendered)  # 내보낼 때 고친 페이지를 이미 다시 그렸나
+        return real_export(*a, **k)
+
+    lib.edits = edits
+    P.export = export
+    try:
+        w.drain(job.id)
+    finally:
+        lib.edits, P.export = real_edits, real_export
+    assert calls and lib.job(job.id).exported and lib.job_canvases(job.id)[0].rendered
+    assert line(lib, job, c1, 1).result.translation == "둘째 고침"
+    assert calls == [True]  # 옛 그림은 내보내지 않고, 다시 그린 뒤 한 번만 내보냈다

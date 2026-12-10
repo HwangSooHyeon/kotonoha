@@ -387,12 +387,14 @@ export function Viewer({
 
   const visible = useMemo(() => pages.filter((p) => !onlyFlagged || p.flags.length > 0), [pages, onlyFlagged]);
   const page = pages[index];
+  const detail = usePage(jobId, page?.canvas_id);
+  const edit = useEdit(jobId, page?.canvas_id ?? -1);
+  const resetEdit = edit.reset;
   useEffect(() => {
     setPinned(null);
     setSelected([]);
-  }, [index]);
-  const detail = usePage(jobId, page?.canvas_id);
-  const edit = useEdit(jobId, page?.canvas_id ?? -1);
+    resetEdit(); // 지난 페이지에서 보내던 고치기 상태(저장 중 표시)를 다음 페이지에 남기지 않는다
+  }, [index, resetEdit]);
   const flaggedPages = pages.filter((p) => p.flags.length > 0).length;
   const canEdit = !!detail.data?.translated && data?.job.status !== "cancelled";
 

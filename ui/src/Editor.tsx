@@ -3,7 +3,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from "react";
 import { api, brushUrl, originalUrl, translatedUrl, type Box, type Character, type PageDetail, type PageItem, type Region, errText } from "./api";
-import { Button, Icon, PageImage, Segmented, useFit } from "./components";
+import { Button, Icon, notify, PageImage, Segmented, useFit } from "./components";
 import { FLAG_LABEL, KIND_LABEL, REGION_STATE, TREATMENT_LABEL } from "./format";
 import { msgs, useT } from "./i18n";
 
@@ -191,6 +191,8 @@ export function useEdit(jobId: number, canvasId: number) {
       qc.setQueryData(["page", jobId, canvasId], data);
       qc.invalidateQueries({ queryKey: ["pages", jobId] });
     },
+    // 그리기·붓·지우기처럼 영역 창 밖에서 고친 것도 거절되면 까닭을 보인다 (너무 작은 상자 등)
+    onError: (e) => notify(errText(e), "err"),
   });
 }
 export type Edit = ReturnType<typeof useEdit>;
@@ -648,7 +650,13 @@ function RegionForm({
   const [text, setText] = useState(r.translation);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [size, setSize] = useState<number>(r.edit.size ?? r.font_size);
-  useEffect(() => setText(r.translation), [r.translation]);
+  // 뒤에서 번역이 바뀌면(설정집 반영 등) 따라가되, 쓰고 있던 글은 덮지 않는다
+  const base = useRef(r.translation);
+  useEffect(() => {
+    const was = base.current;
+    base.current = r.translation;
+    setText((t) => (t === was ? r.translation : t));
+  }, [r.translation]);
   useEffect(() => {
     const v = r.edit.size ?? r.font_size;
     if (v) setSize(v); // 다시 그리는 동안(크기 0)에는 지난 값을 둔다
@@ -851,7 +859,6 @@ function RegionForm({
           </Button>
         )}
       </section>
-      {edit.error && <div className="err small pad">{errText(edit.error)}</div>}
     </aside>
   );
 }

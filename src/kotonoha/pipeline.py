@@ -988,6 +988,8 @@ class JobPipeline:
         """다 그려 둔 페이지 + 원본으로 내보낸다. 설정집을 고쳐 일부 페이지만 다시 그렸으면, 나머지 페이지는
         지난번 출력에서 가져온다(끝난 작업은 다 그린 페이지 파일을 지워 두므로). 그것도 없으면 다시 그린다."""
         edits = self.lib.edits(self.job_id)  # 읽기 전에: 내보내는 사이 고치면 '내보냄'으로 두지 않는다
+        if any(p.translated and not p.rendered for p in self.lib.job_canvases(self.job_id)):
+            return  # 내보내기로 정한 뒤 고쳤다: 먼저 다시 그린다 (다음 단계)
         job = self.lib.job(self.job_id)
         d = self.lib.staging_dir(self.job_id)
         changed: dict[PurePosixPath, object] = {}
