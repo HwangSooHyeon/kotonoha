@@ -463,17 +463,20 @@ export function ExitDiv({ className, children }: { className: string; children: 
 }
 
 // ---------- 시트 (가운데 뜨는 창) ----------
-/** hidden: 위에 다른 시트를 띄우는 동안 상태는 두고 가린다 (Esc도 받지 않는다) */
+/** hidden: 위에 다른 시트를 띄우는 동안 상태는 두고 가린다 (Esc도 받지 않는다).
+ *  fit: 폭을 고정하지 않고 선택지(단추 줄)에 맞춘다 — 언어마다 폭이 달라도 줄이 넘치지 않게 (설명 글은 그 폭 안에서 꺾는다) */
 export function Sheet({
   children,
   onClose,
   wide,
+  fit,
   size,
   hidden,
 }: {
   children: ReactNode;
   onClose: () => void;
   wide?: boolean;
+  fit?: boolean;
   size?: "xl";
   hidden?: boolean;
 }) {
@@ -487,7 +490,7 @@ export function Sheet({
   // body에 띄운다: 유리 패널(backdrop-filter) 안에서 열면 fixed 위치가 그 패널 기준이 되어 버린다
   return createPortal(
     <div className="scrim" ref={scrim} hidden={hidden} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`glass sheet${wide ? " sheet-wide" : ""}${size ? ` sheet-${size}` : ""}`} role="dialog" aria-modal>
+      <div className={`glass sheet${wide ? " sheet-wide" : ""}${fit ? " sheet-fit" : ""}${size ? ` sheet-${size}` : ""}`} role="dialog" aria-modal>
         {children}
       </div>
     </div>,

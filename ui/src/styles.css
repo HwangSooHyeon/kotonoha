@@ -1002,6 +1002,28 @@ img {
   background: var(--glass-strong);
   animation: rise var(--dur-slow) var(--ease);
 }
+/* 선택지에 맞추는 시트: 폭은 단추 줄(묶음 형태 등)이 정하고, 설명·경로 글은 그 폭 안에서 줄을 바꾼다 (폭을 늘리지 않는다) */
+.sheet-fit {
+  width: fit-content;
+  min-width: min(560px, 94vw);
+  max-width: 94vw;
+}
+.sheet-fit .sheet-head > div {
+  flex: 1;
+  min-width: 0;
+}
+.sheet-fit .sheet-head .small,
+.sheet-fit .setup-col > .small,
+.sheet-fit .export-err {
+  width: 0;
+  min-width: 100%;
+}
+.sheet-fit .row > .small,
+.sheet-fit .export-out .export-path {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+}
 .sheet-wide {
   width: min(860px, 94vw);
 }

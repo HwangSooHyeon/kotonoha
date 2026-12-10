@@ -137,3 +137,16 @@ def test_labels_that_wrapped_or_were_cut_now_fit():
     # 설정집 줄거리·안내: 칸이 넓은데 760·720px에서 꺾여 오른쪽이 비었다 (12-10 기기 확인) → 칸을 다 쓴다
     assert "max-width" not in block(".prose") and "max-width" not in block(".bible-lede")
     assert "max-width: 1080px" in block(".bible")
+
+
+def test_export_sheet_width_follows_its_choices_not_a_fixed_width():
+    # 12-11 기기 확인: 영어 「Package」 줄이 560px 시트에서 PDF만 둘째 줄로 내려갔다. 폭을 고정하지 않고 선택지에 맞춘다
+    # (언어마다 달라도 된다). 설명·경로 글은 폭을 늘리지 않고 그 안에서 꺾는다
+    sheet = block(".sheet-fit")
+    assert "width: fit-content" in sheet and "min-width: min(560px, 94vw)" in sheet and "max-width: 94vw" in sheet
+    for sel in (".sheet-fit .sheet-head .small,\n.sheet-fit .setup-col > .small,\n.sheet-fit .export-err",
+                ".sheet-fit .row > .small,\n.sheet-fit .export-out .export-path"):
+        assert re.search(re.escape(sel) + r"\s*\{[^}]*width: 0;", CSS), sel
+    assert "<Sheet onClose={onClose} fit>" in (UI / "ExportSheet.tsx").read_text(encoding="utf-8")
+    comp = (UI / "components.tsx").read_text(encoding="utf-8")
+    assert '${fit ? " sheet-fit" : ""}' in comp

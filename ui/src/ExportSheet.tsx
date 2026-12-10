@@ -175,7 +175,7 @@ export function ExportSheet({ job, onClose }: { job: Job; onClose: () => void })
   const sameAs = job.bundle_name.match(/\.(zip|cbz)$/i) ? job.bundle_name.split(".").pop()!.toUpperCase() : m.folder;
 
   return (
-    <Sheet onClose={onClose}>
+    <Sheet onClose={onClose} fit>
       <header className="sheet-head">
         <div>
           <h2>{m.title}</h2>
