@@ -145,7 +145,8 @@ export type Job = {
   finished: boolean; // 한 번 끝났다: 대기열에 있으면 결과를 고치는 중 (취소하면 고치기만 그만둔다)
   models: { analysis: string; translation: string };
   usage: { calls: number; wall_s: number; cost_usd_equivalent: number };
-  export: ExportOptions;
+  export: ExportOptions; // 이 권을 지금 내보낸 설정
+  work_export: ExportOptions; // 작품의 설정 (내보내기 시트가 보인다: 작품 전체에 같다)
 };
 
 /** 내보내기 설정 (작품마다 기억). quality 0: 원본에 맞춤. folder "": 원본 옆 */

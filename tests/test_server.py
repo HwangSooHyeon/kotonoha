@@ -332,8 +332,14 @@ def test_export_options_api_checks_values_and_moves_the_output(api, tmp_path):
     j = put({"form": "cbz", "folder": str(tmp_path / "out")}).json()
     assert j["output"] == str(tmp_path / "out" / "vol [ko].cbz") and j["export"]["form"] == "cbz"
     assert lib.work_export(j["work_id"]).form == "cbz"  # 작품의 설정으로 기억
+    assert j["work_export"]["form"] == "cbz"  # 시트는 작품의 설정을 보인다 (작품 전체에 같다)
     (tmp_path / "out" / "vol [ko].pdf").write_text("someone else's file")
     assert put({"form": "pdf", "folder": str(tmp_path / "out")}).json()["output"].endswith("vol [ko] (2).pdf")
+    # 같은 작품의 다른 권에서 설정을 바꾼 것처럼: 이 권 시트에는 작품의 설정이, 이 권 것(export)은 그대로
+    with lib._tx() as db:
+        db.execute("UPDATE work SET export=? WHERE id=?", ('{"form": "zip"}', j["work_id"]))
+    again = client.get(f"/api/jobs/{job}", headers=H).json()
+    assert again["work_export"]["form"] == "zip" and again["export"]["form"] == "pdf"
 
 
 def test_ui_language_header_sets_engine_messages_and_new_jobs_display_language(api, tmp_path):

@@ -161,6 +161,7 @@ def worker(lib):
 def test_changing_the_form_reuses_the_rendered_pages_and_is_remembered_for_the_work(done, tmp_path):
     lib, job, root = done
     before = {p.name: p.read_bytes() for p in job.output.iterdir()}
+    assert lib.shown_export(job) == job.spec.export  # 작품에 아직 설정이 없으면 그 작업의 것
     versions = [p.version for p in lib.job_canvases(job.id)]
     opts = ExportOptions(form="cbz", folder=str(tmp_path / "exports"))
     out = output_path(lib.bundle(job.bundle_id), "ko", opts)
@@ -181,6 +182,16 @@ def test_changing_the_form_reuses_the_rendered_pages_and_is_remembered_for_the_w
     (other / "1.png").write_bytes((root / "2.png").read_bytes())
     j2, _ = enqueue(lib, other, JobSpec(pilot=0), work_id=j.work_id)
     assert j2.spec.export == opts and j2.output.suffix == ".cbz"
+
+    # 설정은 작품 전체에 같다 (12-11 결정): 다른 권에서 바꾸면 이미 마친 권의 시트에도 그 설정이 보인다.
+    # 이미 만든 파일은 그대로다 (그 권에서 내보내기를 누르면 새 설정으로 나온다)
+    zipped = ExportOptions(form="zip")
+    lib.set_export(j2.id, zipped, output_path(lib.bundle(j2.bundle_id), "ko", zipped))
+    assert lib.shown_export(lib.job(job.id)) == zipped and lib.job(job.id).spec.export == opts
+    assert lib.job(job.id).output == j.output
+    with lib._tx() as db:  # 작품 설정이 없던 옛 저장소: 그 권이 쓰던 설정을 보인다 (기본값이 아니라)
+        db.execute("UPDATE work SET export='{}' WHERE id=?", (j.work_id,))
+    assert lib.shown_export(lib.job(job.id)) == opts
 
 
 @pytest.mark.fonts

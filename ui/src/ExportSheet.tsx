@@ -10,7 +10,7 @@ import { pathBreaks } from "./phrase";
 const M = msgs({
   ko: {
     title: "내보내기",
-    intro: (name: string, lang: string) => `${name} → ${lang}. 설정은 이 작품의 다음 묶음에도 그대로 써요.`,
+    intro: (name: string, lang: string) => `${name} → ${lang}. 내보내기 설정은 이 작품 전체에 동일하게 적용돼요.`,
     close: "닫기",
     form: "내보낼 파일 형식",
     folder: "폴더",
@@ -42,7 +42,7 @@ const M = msgs({
   },
   en: {
     title: "Export",
-    intro: (name: string, lang: string) => `${name} → ${lang}. These settings are also used for this work's next volumes.`,
+    intro: (name: string, lang: string) => `${name} → ${lang}. Export settings apply to this whole work.`,
     close: "Close",
     form: "Export as",
     folder: "Folder",
@@ -74,7 +74,7 @@ const M = msgs({
   },
   ja: {
     title: "書き出し",
-    intro: (name: string, lang: string) => `${name} → ${lang}。設定はこの作品の次の巻にもそのまま使います。`,
+    intro: (name: string, lang: string) => `${name} → ${lang}。書き出し設定はこの作品全体に同じように適用されます。`,
     close: "閉じる",
     form: "書き出す形式",
     folder: "フォルダー",
@@ -151,7 +151,7 @@ export function ExportSheet({ job, onClose }: { job: Job; onClose: () => void })
   const m = useT(M);
   const qc = useQueryClient();
   const { data: status } = useStatus();
-  const [o, setO] = useState<ExportOptions>(job.export);
+  const [o, setO] = useState<ExportOptions>(job.work_export); // 작품 전체에 같은 설정 (다른 권에서 바꾼 것도 보인다)
   const set = (patch: Partial<ExportOptions>) => setO((cur) => ({ ...cur, ...patch }));
   const canPick = (status?.can_pick ?? false) && !!window.pywebview;
   const save = useMutation({

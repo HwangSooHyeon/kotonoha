@@ -197,3 +197,11 @@ def test_reveal_stays_while_exporting_but_cannot_be_pressed():
     assert '{job.status === "done" && (\n        <Button size={size} icon="reveal"' in work
     assert "disabled={!job.exported || !job.output_exists}" in work
     assert 'job.status === "done" && job.output_exists && (' not in work
+
+
+def test_export_sheet_shows_the_works_settings_and_says_so():
+    # 12-11 결정: 내보내기 설정은 작품 전체에 같다 → 어느 권에서 열어도 작품의 설정을 보인다
+    sheet = (UI / "ExportSheet.tsx").read_text(encoding="utf-8")
+    assert "useState<ExportOptions>(job.work_export)" in sheet and "useState<ExportOptions>(job.export)" not in sheet
+    assert "내보내기 설정은 이 작품 전체에 동일하게 적용돼요." in sheet
+    assert "Export settings apply to this whole work." in sheet and "書き出し設定はこの作品全体に同じように適用されます。" in sheet

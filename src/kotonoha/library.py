@@ -1476,6 +1476,13 @@ class Library:
         r = self._one("SELECT export FROM work WHERE id=?", (work_id,))
         return _export_options(json.loads(r["export"]) if r else None)
 
+    def shown_export(self, job: Job) -> ExportOptions:
+        """내보내기 시트가 보일 설정: 작품의 설정 (작품 전체에 같게 쓴다, 12-11 결정).
+        작품에 아직 없으면('{}': 작품 설정을 기억하기 전의 저장소) 그 작업이 쓰던 것."""
+        r = self._one("SELECT export FROM work WHERE id=?", (job.work_id,))
+        d = json.loads(r["export"]) if r else {}
+        return _export_options(d) if d else job.spec.export
+
     def set_export(self, job_id: int, opts: ExportOptions, output: Path) -> None:
         """작업의 내보내기 설정과 출력 위치를 바꾸고 작품의 설정으로도 기억한다. 다시 내보낸다.
         인코딩(포맷·품질)이 바뀌면 다 그린 페이지를 다시 그린다. 아니면 지난 출력에서 꺼내 쓴다."""

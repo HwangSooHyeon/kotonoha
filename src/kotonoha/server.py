@@ -260,6 +260,7 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             "models": {"analysis": f"{j.spec.analysis.model}:{j.spec.analysis.effort}",
                        "translation": f"{j.spec.translation.model}:{j.spec.translation.effort}"},
             "usage": lib.usage(j.id), "export": j.spec.export.to_dict(),
+            "work_export": lib.shown_export(j).to_dict(),  # 시트가 보일 설정: 작품 전체에 같다 (이 작업 것은 export)
         }
 
     def work_json(w, with_bundles: bool = True) -> dict:
