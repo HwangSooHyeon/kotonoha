@@ -93,11 +93,43 @@ LGPL_NOTE = [
 ]
 
 
+# Linux 판 (ADR-0009): 창을 띄우는 Python 연결 부품과, 시스템에 없을 수 있어 함께 싣는 라이브러리 둘, AppImage 런타임.
+# GTK·WebKitGTK·glib·cairo는 싣지 않는다 (사용자 시스템의 것을 쓴다). 소스는 릴리스의 *-linux-lgpl-sources.tar.gz
+LINUX_NOTE = [
+    "##### Linux (AppImage)",
+    "",
+    "The Linux AppImage uses the GTK 3 and WebKitGTK 4.1 installed on your system; it does not include them.",
+    "It includes these LGPL components unmodified, as separate files you may replace with your own builds:",
+    "- PyGObject (GNU LGPL 2.1 or later) and pycairo (GNU LGPL 2.1 or MPL 1.1): Python modules under",
+    "  usr/lib/kotonoha/_internal/gi and usr/lib/kotonoha/_internal/cairo. Their license texts are below.",
+    "- libgirepository-1.0.so.1 from Ubuntu 22.04's gobject-introspection package (GNU LGPL 2.1 or later), in",
+    "  usr/lib/kotonoha/_internal. Delete it to use your system's copy, or put your own build in its place.",
+    "- The AppImage runtime (https://github.com/AppImage/type2-runtime, tag 20251108, MIT), which is statically",
+    "  linked with libfuse 3 (GNU LGPL 2.1), squashfuse (BSD 2-clause), zstd (BSD) and zlib (zlib license).",
+    "  To run the app without the runtime, extract it with --appimage-extract and start squashfs-root/AppRun.",
+    "Source code of all of these is published with each release as Kotonoha-<version>-linux-lgpl-sources.tar.gz",
+    "(https://github.com/HwangSooHyeon/kotonoha/releases), next to the AppImage it was built into.",
+    "It also includes libffi (MIT); its license text follows.",
+    "",
+]
+
+
+def linux_section() -> list[str]:
+    lines = list(LINUX_NOTE)
+    for path in ("/usr/share/doc/libffi8/copyright", "/usr/share/doc/libgirepository-1.0-1/copyright"):
+        try:
+            lines += [f"--- {path} ---", Path(path).read_text(encoding="utf-8", errors="replace").strip(), ""]
+        except OSError:
+            continue
+    return lines + [""]
+
+
 def notices() -> str:
     head = ["Kotonoha — third-party notices", "",
             "Kotonoha is licensed under the Apache License 2.0 (LICENSE).",
             "This distribution includes the following third-party software.", ""]
-    return "\n".join(head + LGPL_NOTE + ["##### Python packages", ""] + python_section() + ["##### UI packages", ""]
+    linux = linux_section() if sys.platform.startswith("linux") else []
+    return "\n".join(head + LGPL_NOTE + linux + ["##### Python packages", ""] + python_section() + ["##### UI packages", ""]
                      + ui_section() + ["##### Models and fonts", ""] + assets_section())
 
 

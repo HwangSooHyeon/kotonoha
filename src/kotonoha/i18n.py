@@ -34,6 +34,16 @@ def tr(ko: str, en: str, ja: str, **kw) -> str:
     return s.format(**kw) if kw else s
 
 
+def no_keyring(e: BaseException) -> ValueError:
+    """운영체제 키체인에 넣지 못했을 때 (Linux에서 GNOME 키링·KWallet 같은 Secret Service가 없으면 흔하다)."""
+    return ValueError(tr("로그인 정보를 안전하게 저장할 곳(운영체제 키체인)을 쓸 수 없습니다. Linux라면 GNOME 키링이나 KWallet이 "
+                         "설치되어 켜져 있는지 확인해 주세요. ({e})",
+                         "Can't use the system keychain to store the sign-in safely. On Linux, make sure GNOME Keyring or "
+                         "KWallet is installed and running. ({e})",
+                         "サインイン情報を安全に保存する場所(OSのキーチェーン)を使えません。Linux では GNOME キーリングか "
+                         "KWallet がインストールされ、動いているか確認してください。({e})", e=type(e).__name__))
+
+
 def describe_error(e: BaseException) -> str:
     """화면에 보일 오류 글 (화면 언어). 흔한 것(디스크 가득 참, 권한, 네트워크)은 할 일을 알려 주고,
     그 밖의 것은 원래 글을 덧붙인다. 원래 글 전체는 오류 기록(PC에만)에 남긴다."""

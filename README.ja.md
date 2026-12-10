@@ -59,7 +59,7 @@ Kotonoha は、お持ちのマンガをご自身で読むために翻訳する�
 ### ログインとキー
 
 - アプリがパスワードを尋ねることはありません。ログインは各社のページでブラウザーから行います。
-- API キーと ChatGPT のログイントークンは、OS の安全な保管場所 (macOS はキーチェーン、Windows は資格情報マネージャー) にだけ保存します。
+- API キーと ChatGPT のログイントークンは、OS の安全な保管場所 (macOS はキーチェーン、Windows は資格情報マネージャー、Linux は GNOME キーリングか KWallet) にだけ保存します。
 - ChatGPT でログインするとき、この PC を表すランダムな ID (`ext_agent_host_id`) も OpenAI に送ります。
   最初のログイン時に一度だけ作り、以後は同じものを使います。メールアドレスやアカウント情報から作ることはありません。
 - ChatGPT の「接続を解除」は、OpenAI にトークンの無効化を依頼したうえで、PC に保存したトークンを削除します。
@@ -80,14 +80,25 @@ Kotonoha は、お持ちのマンガをご自身で読むために翻訳する�
 |---|---|---|
 | macOS | `Kotonoha-<バージョン>-macos-arm64.dmg` (署名・公証済み) | Apple Silicon、macOS 12 以降 |
 | Windows | `…-windows-x64-setup.exe` (インストーラー、管理者権限は不要) または `…-portable.zip` | 64 ビット版 Windows 10・11、WebView2 (Windows 11 には標準で入っています) |
+| Linux | `…-linux-x86_64.AppImage` | x86_64、glibc 2.35 以降 (Ubuntu 22.04 以降など)、WebKitGTK 4.1 |
 
 - **共通**: メモリ 8GB 以上、ディスクの空き約 1GB。GPU は不要で、CPU だけで動きます。
   - ディスク: モデルとフォントで約 820MB、翻訳データが 1 冊あたり 20〜50MB
 - **Windows**: まだコード署名がありません (SignPath Foundation に申請する予定です)。SmartScreen の警告が出たら、
   「詳細情報」→「実行」を押してください。
+- **Linux**: ダウンロードしたファイルに実行権限を付けて (`chmod +x`) 開きます。
+  - ウィンドウはシステムの WebKitGTK 4.1 で開きます。入っていなければ、ディストリビューションに合ったインストールコマンドをアプリが案内します。
+    - Ubuntu・Debian: `sudo apt install libwebkit2gtk-4.1-0`
+    - Fedora: `sudo dnf install webkit2gtk4.1`
+    - Arch: `sudo pacman -S webkit2gtk-4.1`
+  - API キーや ChatGPT のログインを保存するには、GNOME キーリングか KWallet が必要です。
+  - コード署名はありません。`SHA256SUMS.txt` で確認してください。
+  - Linux の実機では確認できていません (CI で Ubuntu・Debian・Fedora・Arch・openSUSE でウィンドウが開くことだけを確認しています)。
+    問題があれば [Issues](https://github.com/HwangSooHyeon/kotonoha/issues) で教えてください。
 - **アップデート**: 新しいバージョンが出ると起動時にお知らせします。押すとインストーラーをダウンロード (チェックサムを確認) して開きます。
   - 翻訳中のときは、終わってからインストールします。
   - ポータブル版ではリリースページを開きます。
+  - Linux では、使っている AppImage を新しいものに置き換えて再起動します。そのフォルダーに書き込めないときはリリースページを開きます。
 
 ### 速度と使用量
 

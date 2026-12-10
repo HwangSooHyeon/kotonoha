@@ -4,10 +4,13 @@
     u.check()                       # GitHub Releases의 최신 릴리스. 더 새것이면 state=available
     u.download()                    # 이 운영체제용 설치 파일을 받아 체크섬을 확인한다 (뒤에서)
     u.install(busy, quit)           # 설치 파일을 열고 앱을 닫는다. 번역 작업이 돌고 있으면 끝날 때까지 미룬다
+                                    # (Linux: 지금 쓰는 AppImage 파일을 새것으로 바꿔 끼우고 앱을 다시 켠다)
 
 - 앱을 켤 때 한 번 확인한다(설정에서 끌 수 있다). 보내는 것은 일반 웹 요청뿐이다(계정·작품 정보 없음).
-- 설치 파일: macOS `Kotonoha-<버전>-macos-arm64.dmg`, Windows `Kotonoha-<버전>-windows-x64-setup.exe`.
-  릴리스의 `SHA256SUMS.txt`로 확인한다. 포터블(설치하지 않은) Windows 판과 개발 실행은 릴리스 페이지를 연다.
+- 설치 파일: macOS `Kotonoha-<버전>-macos-arm64.dmg`, Windows `Kotonoha-<버전>-windows-x64-setup.exe`,
+  Linux `Kotonoha-<버전>-linux-x86_64.AppImage`. 릴리스의 `SHA256SUMS.txt`로 확인한다.
+  포터블(설치하지 않은) Windows 판, 폴더에 쓸 수 없는 AppImage, 개발 실행은 릴리스 페이지를 연다.
+- Linux는 같은 경로의 파일을 바꾼다(이름은 그대로): 바로가기·AppImageLauncher가 가리키는 곳이 바뀌지 않게.
 - 받는 곳은 KOTONOHA_UPDATE_URL(릴리스 API 주소)로 바꿀 수 있다 (시험용).
 """
 
@@ -17,6 +20,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -55,6 +59,8 @@ def asset_name(version: str, platform: str = sys.platform) -> str | None:
         return f"Kotonoha-{v}-macos-arm64.dmg"
     if platform == "win32":
         return f"Kotonoha-{v}-windows-x64-setup.exe"
+    if platform.startswith("linux"):
+        return f"Kotonoha-{v}-linux-x86_64.AppImage"
     return None
 
 
@@ -64,7 +70,31 @@ def installed() -> bool:
         return False
     if sys.platform == "win32":
         return (Path(sys.executable).parent / "unins000.exe").exists()  # Inno Setup이 남기는 제거 프로그램
+    if sys.platform.startswith("linux"):
+        return appimage() is not None
     return sys.platform == "darwin"
+
+
+def appimage() -> Path | None:
+    """지금 켜진 AppImage 파일 (AppImage 런타임이 APPIMAGE에 넣는다). 그 폴더에 쓸 수 있어야 바꿔 끼울 수 있다."""
+    p = os.environ.get("APPIMAGE")
+    if not p or not Path(p).is_file() or not os.access(Path(p).parent, os.W_OK):
+        return None
+    return Path(p)
+
+
+def replace_appimage(new: Path, target: Path, pid: int | None = None) -> None:
+    """받은 AppImage로 target을 바꾸고, 이 앱(pid)이 끝나면 새것을 켠다.
+    같은 폴더에 먼저 복사한 뒤 이름을 바꾼다(한 번에 바뀐다). 켜진 옛 파일은 이미 열려 있어 그대로 돈다."""
+    tmp = target.with_name(f".{target.name}.new")
+    shutil.copyfile(new, tmp)
+    os.chmod(tmp, 0o755)
+    os.replace(tmp, target)
+    pid = os.getpid() if pid is None else pid
+    # 옛 앱이 닫힌 뒤에 켠다 (서재를 두 앱이 같이 열지 않게). 앱을 닫은 뒤에도 남도록 새 세션으로
+    subprocess.Popen(["/bin/sh", "-c", 'while kill -0 "$1" 2>/dev/null; do sleep 0.5; done; exec "$2"', "kotonoha-update",
+                      str(pid), str(target)], start_new_session=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def _get(url: str, timeout: float = 15) -> bytes:
@@ -214,8 +244,8 @@ class Updater:
             self._set("failed", tr("업데이트를 설치하지 못했습니다: {e}", "Couldn't install the update: {e}",
                                    "アップデートをインストールできませんでした: {e}", e=e))
             return
-        if quit_app is not None:  # Windows 설치 프로그램이 파일을 바꾸려면 앱이 닫혀 있어야 한다. macOS는 새 앱을 끌어다 놓는다
-            quit_app()
+        if quit_app is not None:  # Windows 설치 프로그램이 파일을 바꾸려면 앱이 닫혀 있어야 한다. macOS는 새 앱을 끌어다 놓는다.
+            quit_app()            # Linux는 바꿔 끼운 새 AppImage가 이 앱이 닫히길 기다렸다 켜진다
 
 
 def _open(path: Path) -> None:
@@ -223,5 +253,7 @@ def _open(path: Path) -> None:
         os.startfile(str(path))  # 우리가 받고 체크섬을 확인한 설치 파일
     elif sys.platform == "darwin":
         subprocess.Popen(["open", str(path)])
+    elif (target := appimage()) is not None:
+        replace_appimage(path, target)
     else:
         subprocess.Popen(["xdg-open", str(path)])

@@ -25,6 +25,14 @@ dependencies = [
     "cryptography>=45",
 ]
 
+[project.optional-dependencies]
+# Linux 판의 창 (pywebview GTK): Python 연결 부품만 싣고 GTK·WebKitGTK는 시스템 것을 쓴다 (ADR-0009).
+# 3.51부터는 glib 2.80의 girepository-2.0이 필요해 Ubuntu 22.04(빌드 기준, glibc 2.35)에서 빌드할 수 없다.
+gtk = [
+    "PyGObject>=3.50,<3.51 ; sys_platform == 'linux'",
+    "pycairo>=1.26 ; sys_platform == 'linux'",
+]
+
 [project.scripts]
 kotonoha = "kotonoha.desktop:main"
 kotonoha-cli = "kotonoha.cli:main"
