@@ -65,7 +65,8 @@ def test_alerts_only_when_the_app_is_behind_and_counts_on_the_dock(lib, tmp_path
     assert f.badges == [1, 0]  # 지울 것이 없으면 다시 부르지 않는다
 
 
-@pytest.mark.parametrize(("reason", "kind"), [("pilot", "pilot"), ("auth", "auth"), ("limit", "limit"), ("user", None)])
+@pytest.mark.parametrize(("reason", "kind"), [("pilot", "pilot"), ("auth", "auth"), ("limit", "limit"), ("transient", "transient"),
+                                           ("user", None), ("stop", None)])
 def test_pauses_that_need_a_person_are_alerted_and_the_users_own_pause_is_not(lib, tmp_path, reason, kind):
     j = job_for(lib, tmp_path, "vol")
     f = Fake(lib)

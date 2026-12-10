@@ -472,3 +472,55 @@ def test_stopping_a_revision_over_the_limit_does_not_bounce_back_into_the_queue(
     time.sleep(0.2)
     w.stop()
     assert lib.job(job.id).status == DONE
+
+
+@pytest.mark.parametrize("second", [{"translation": "둘째 고침"}, {"reviewed": True}])
+def test_an_edit_made_while_the_page_is_being_redrawn_is_not_overwritten(done, second):
+    """고치고 바로 또 고치는 것은 흔하다. 첫 고침을 그리는 사이에 고친 것은 그 그림이 끝날 때 옛 것으로 덮이지 않는다."""
+    lib, job, _ = done
+    c1 = page(lib, job, 0)
+    w, _, _ = editor(lib)
+    E.edit_region(lib, job.id, c1.id, 1, {"translation": "첫째 고침"})
+    real = lib.save_render
+    calls = []
+
+    def slow_render(*a, **k):
+        if not calls:  # 첫 그림이 끝나기 직전에 사람이 또 고친다
+            E.edit_region(lib, job.id, c1.id, 1, second)
+        calls.append(1)
+        return real(*a, **k)
+
+    lib.save_render = slow_render
+    w.drain(job.id)
+    lib.save_render = real
+    r = line(lib, job, c1, 1)
+    want = second.get("translation", "첫째 고침")
+    assert r.result.translation == want and len(calls) >= 2  # 버리고 다시 그렸다
+    assert lib.job_canvases(job.id)[0].rendered and lib.job(job.id).exported
+    if "reviewed" in second:
+        assert r.edit.get("reviewed") == "첫째 고침"
+
+
+def test_deleting_a_work_right_after_an_edit_does_not_stop_the_editor(done, tmp_path):
+    """고친 직후(내보내기를 기다리는 사이) 그 작품을 지워도, 편집 일꾼은 다른 작품의 고친 것을 계속 그린다."""
+    lib, job, _ = done
+    other, _ = enqueue(lib, make_edit_bundle(tmp_path / "other")[0], JobSpec(pilot=0))
+    vision = EditVision(make_edit_bundle(tmp_path / "other2")[1])
+    Runner(lib, FakeProvider(BIBLE, P1, P3), vision=lambda _: vision, fonts=FontBook.for_target, inpaint=no_inpaint,
+           sleep=lambda s: None).run()
+    w, _, _ = editor(lib)
+    w.delay = 0.3
+    w.start()
+    E.edit_region(lib, job.id, page(lib, job, 0).id, 1, {"translation": "고침"})
+    w.poke(job.id)
+    lib.delete_work(job.work_id, keep_bible=False)
+    time.sleep(0.6)
+    assert w._thread.is_alive()
+    c = page(lib, other, 0)
+    E.edit_region(lib, other.id, c.id, 1, {"translation": "다른 작품 고침"})
+    w.poke(other.id)
+    deadline = time.monotonic() + 5
+    while not lib.job(other.id).exported and time.monotonic() < deadline:
+        time.sleep(0.05)
+    w.stop()
+    assert lib.job(other.id).exported

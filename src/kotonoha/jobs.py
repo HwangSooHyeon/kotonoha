@@ -290,7 +290,7 @@ class Runner:
             if rounds >= TRANSIENT_ROUNDS:
                 self._transient.pop(job_id, None)
                 self.lib.pause(job_id, "transient")
-                note(tr("같은 단계에서 오류가 계속 나서 멈췄습니다. 잠시 뒤 '재개'를 눌러 주세요: {e}",
+                note(tr("같은 단계에서 오류가 계속 나서 멈췄습니다. 잠시 뒤 '이어서 하기'를 눌러 주세요: {e}",
                         "Stopped after the same step kept failing. Press Resume later to try again: {e}",
                         "同じ段階でエラーが続いたので止めました。しばらくしてから「再開」を押してください: {e}", e=e))
             else:
@@ -306,11 +306,15 @@ class Runner:
             note(traceback.format_exc())
         finally:
             self.lib.settle_stopped(job_id)  # 고치기를 그만둔 끝난 작업: 멈추면 완료로 (결과는 그대로)
-            j = self.lib.job(job_id)
-            if j.status == CANCELLED:
-                self.lib.clear_staging(job_id)
-            self._announced = (job_id, j.resume_at) if j.status == WAITING else None
-            self._emit_status(job_id)
+            try:
+                j = self.lib.job(job_id)
+            except KeyError:  # 마지막 단계와 이 사이에 작품을 지웠다
+                j = None
+            if j is not None:
+                if j.status == CANCELLED:
+                    self.lib.clear_staging(job_id)
+                self._announced = (job_id, j.resume_at) if j.status == WAITING else None
+                self._emit_status(job_id)
         return result
 
     def _limit_until(self, reset_at: float | None) -> float:
@@ -392,7 +396,7 @@ class EditWorker:
                 ready = {j: t for j, t in self._todo.items() if now - t >= self.delay}
                 busy = {j for j in self._todo if j not in ready}
             for job_id in busy:  # 고친 지 얼마 안 됨: 다시 그리기까지만 하고 내보내기는 미룬다
-                self._work(job_id, export=False, requeue=job_id not in self._export_only)
+                self._safe(job_id, export=False, requeue=job_id not in self._export_only)
             for job_id, t in ready.items():
                 with self._cv:
                     if self._todo.get(job_id) != t:  # 그새 또 고침
@@ -400,11 +404,18 @@ class EditWorker:
                     del self._todo[job_id]
                     requeue = job_id not in self._export_only
                     self._export_only.discard(job_id)
-                self._work(job_id, export=True, requeue=requeue)
+                self._safe(job_id, export=True, requeue=requeue)
             with self._cv:
                 if self._todo and not self._stopping:
                     wait = min(self.delay - (time.monotonic() - t) for t in self._todo.values())
                     self._cv.wait(max(0.05, wait))
+
+    def _safe(self, job_id: int, export: bool, requeue: bool) -> None:
+        """한 작업의 오류로 편집 일꾼 스레드가 죽지 않게 (죽으면 이번 실행 내내 고친 것이 그려지지 않는다)."""
+        try:
+            self._work(job_id, export=export, requeue=requeue)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
 
     def _emit(self, ev: JobEvent) -> None:
         self.runner.events.publish(ev)
@@ -413,7 +424,10 @@ class EditWorker:
         def note(msg: str) -> None:
             self._emit(JobEvent(job_id, "note", message=msg))
 
-        pipe = self.runner.pipeline(job_id, note)
+        try:
+            pipe = self.runner.pipeline(job_id, note)
+        except KeyError:  # 그새 작품을 지웠다: 할 일이 없다
+            return
         try:
             while True:
                 with self.runner.locks(job_id):

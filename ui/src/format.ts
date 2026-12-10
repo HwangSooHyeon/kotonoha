@@ -9,9 +9,30 @@ export const STATUS_LABEL = live<Record<JobStatus, string>>({
 });
 
 export const PAUSE_REASON = live<Record<string, string>>({
-  ko: { user: "직접 멈춤", limit: "사용 한도", auth: "로그인 필요", pilot: "시험 번역 확인" },
-  en: { user: "Paused by you", limit: "Usage limit", auth: "Sign-in needed", pilot: "Review the pilot" },
-  ja: { user: "手動で停止", limit: "使用上限", auth: "ログインが必要", pilot: "試し翻訳の確認" },
+  ko: {
+    user: "직접 멈춤",
+    limit: "사용 한도",
+    auth: "로그인 필요",
+    pilot: "시험 번역 확인",
+    transient: "오류가 이어져 멈춤 · 잠시 뒤 이어서 하기",
+    stop: "고치기를 그만두는 중",
+  },
+  en: {
+    user: "Paused by you",
+    limit: "Usage limit",
+    auth: "Sign-in needed",
+    pilot: "Review the pilot",
+    transient: "Stopped after repeated errors · Resume later",
+    stop: "Stopping the revision",
+  },
+  ja: {
+    user: "手動で停止",
+    limit: "使用上限",
+    auth: "ログインが必要",
+    pilot: "試し翻訳の確認",
+    transient: "エラーが続いたため停止 · 少し待って再開",
+    stop: "修正を止めています",
+  },
 });
 
 const M = msgs({

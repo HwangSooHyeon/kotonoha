@@ -888,6 +888,7 @@ class JobPipeline:
 
     # ---------- 그리기 ----------
     def _render(self, c: CanvasRec) -> None:
+        edit_v = self.lib.edit_version(self.job_id, c.id)  # 읽기 전에: 그리는 사이에 고치면 이 결과는 버린다
         job = self.lib.job(self.job_id)
         canvas, img, _ = self._load(c)
         trs = self.lib.translations(self.job_id, c.id)
@@ -935,7 +936,7 @@ class JobPipeline:
             }
             for rep in reports
         }
-        self.lib.save_render(self.job_id, c.id, staged, self._patch(outcome), updates, key)
+        self.lib.save_render(self.job_id, c.id, staged, self._patch(outcome), updates, key, edit_v)
 
     def vertical(self, target: str) -> bool:
         """일본어로 옮기는 페이지 만화는 세로쓰기, 웹툰은 가로쓰기 (product-decisions "식자")."""

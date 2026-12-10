@@ -514,8 +514,10 @@ def test_old_libraries_mark_done_jobs_as_finished(tmp_path):
 
     raw = sqlite3.connect(tmp_path / "lib" / "library.sqlite3")
     raw.execute("ALTER TABLE job DROP COLUMN finished")
+    raw.execute("ALTER TABLE job_canvas DROP COLUMN edit_v")  # 스키마 9에서 더한 것
     raw.commit()
     raw.close()
     lib = Library(tmp_path / "lib")
-    assert lib.job(j.id).finished and SCHEMA_VERSION == 9
+    assert lib.job(j.id).finished and SCHEMA_VERSION == 10
+    assert lib.edit_version(j.id, lib.job_canvases(j.id)[0].canvas.id) == 0  # 9→10: 편집 횟수 칸
     lib.close()
