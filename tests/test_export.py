@@ -202,12 +202,14 @@ def test_changing_the_form_reuses_the_rendered_pages_and_is_remembered_for_the_w
 def test_exporting_again_with_the_same_settings_after_the_output_was_deleted(done):
     # 12-11 리뷰: 결과를 지운 뒤 「이 설정으로 내보내기」를 눌러도 설정이 같으면 아무것도 하지 않았다
     lib, job, _ = done
+    before = {p.name: p.read_bytes() for p in job.output.iterdir()}
     shutil.rmtree(job.output)
     lib.set_export(job.id, lib.shown_export(job), job.output)
     assert not lib.job(job.id).exported
     worker(lib).drain(job.id)
     j = lib.job(job.id)
-    assert j.exported and j.output.is_dir() and sorted(p.name for p in j.output.iterdir())
+    # 빠진 페이지는 저장해 둔 번역으로 다시 그린다: 원문 페이지가 섞여 나오지 않는다 (지우기 전과 같다)
+    assert j.exported and {p.name: p.read_bytes() for p in j.output.iterdir()} == before
     # 결과가 그대로 있고 바뀐 것이 없으면 다시 내보내지 않는다
     lib.set_export(job.id, lib.shown_export(j), j.output)
     assert lib.job(job.id).exported

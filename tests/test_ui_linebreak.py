@@ -188,8 +188,8 @@ def test_pdf_note_is_always_there_so_the_sheet_does_not_jump():
     assert all(f'form: "{x}",' in sheet for x in ("내보낼 파일 형식", "Export as", "書き出す形式"))
 
 
-def test_reveal_stays_while_exporting_but_cannot_be_pressed():
-    # 12-11 기기 확인: 다시 내보내는 동안 「위치 열기」가 사라졌다 → 두고 누를 수 없게만, 다 내보내면 다시 누를 수 있다
+def test_reveal_stays_but_cannot_be_pressed_while_the_output_file_is_missing():
+    # 12-11 기기 확인: 다시 내보내는 동안 「위치 열기」가 사라졌다 → 두고, 결과 파일이 아직·이제 없을 때만 누를 수 없게
     work = (UI / "WorkView.tsx").read_text(encoding="utf-8")
     assert '{job.status === "done" && (\n        <Button size={size} icon="reveal"' in work
     assert "disabled={!job.output_exists}" in work  # 지난 결과가 그 자리에 있으면 누를 수 있다 (고치기를 그만둔 뒤 등)
