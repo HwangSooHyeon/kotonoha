@@ -1180,14 +1180,34 @@ class Library:
             db.executemany("UPDATE translation SET bible_version=? WHERE job_id=? AND region_id=?",
                            [(version, job_id, rid) for rid in region_ids])
 
+    def line_state(self, job_id: int, region_ids) -> dict[int, tuple]:
+        """AI에 보내기 전 대사의 상태 (번역문, 다시 번역할 까닭, 사람이 고친 것). 답이 오는 사이 사람이 고쳤는지 본다."""
+        ids = list(region_ids)
+        if not ids:
+            return {}
+        rows = self._all(f"SELECT region_id, text, redo, edit FROM translation WHERE job_id=? AND region_id IN "
+                         f"({','.join('?' * len(ids))})", (job_id, *ids))
+        return {r["region_id"]: (r["text"], r["redo"], r["edit"]) for r in rows}
+
+    @staticmethod
+    def _touched(db, job_id: int, rid: int, before: dict[int, tuple] | None) -> bool:
+        """AI에 보낸 뒤 사람이 그 대사를 고쳤나 (고쳤으면 AI 답으로 덮지 않는다)."""
+        if before is None:
+            return False
+        r = db.execute("SELECT text, redo, edit FROM translation WHERE job_id=? AND region_id=?", (job_id, rid)).fetchone()
+        return (tuple(r) if r else None) != before.get(rid)
+
     def save_revision(self, job_id: int, updates: dict[int, tuple[str, str, list[str]]], version: int,
-                      clear_redo: bool = False) -> int:
+                      clear_redo: bool = False, before: dict[int, tuple] | None = None) -> int:
         """다시 번역한 대사: 영역 id → (번역문, 메모, 검토 필요 표시). 번역문이 바뀐 페이지는 다시 그리고,
-        다시 내보낸다. clear_redo: 사람이 고친 것(화자) 때문에 다시 번역한 대사. 반환: 번역문이 바뀐 대사 수."""
+        다시 내보낸다. clear_redo: 사람이 고친 것(화자) 때문에 다시 번역한 대사. 반환: 번역문이 바뀐 대사 수.
+        before: 보내기 전 line_state. 그사이 사람이 고친 대사는 건너뛴다 (사람이 고친 것을 덮지 않는다)."""
         changed = 0
         with self._tx() as db:
             pages = set()
             for rid, (text, memo, flags) in updates.items():
+                if self._touched(db, job_id, rid, before):
+                    continue
                 r = db.execute("SELECT t.text, r.canvas_id FROM translation t JOIN region r ON r.id=t.region_id "
                                "WHERE t.job_id=? AND t.region_id=?", (job_id, rid)).fetchone()
                 if r is None:
@@ -1296,11 +1316,13 @@ class Library:
                  json.loads(r["redo"])) for r in rows]
 
     def save_region_results(self, job_id: int, canvas_id: int, results: dict[int, RegionResult],
-                            bible_version: int | None) -> None:
+                            bible_version: int | None, before: dict[int, tuple] | None = None) -> None:
         """영역 몇 개만 번역한 결과 (사람이 그려 넣은 영역, 다시 번역). 사람이 고친 처리 방식·배치는 두고,
         사람이 정한 화자도 둔다. 그 페이지를 다시 그리게 한다."""
         with self._tx() as db:
             for rid, r in results.items():
+                if self._touched(db, job_id, rid, before):  # 답을 기다리는 사이 사람이 고쳤다
+                    continue
                 old = db.execute("SELECT speaker, addressee, edit, retried FROM translation WHERE job_id=? AND region_id=?",
                                  (job_id, rid)).fetchone()
                 edit = json.loads(old["edit"]) if old else {}
@@ -1437,9 +1459,17 @@ class Library:
                  clean_key, job_id, canvas_id))
         return True
 
-    def mark_exported(self, job_id: int) -> None:
-        self._update("UPDATE job SET exported_at=?, prev_output=NULL, updated_at=? WHERE id=?",
-                     (time.time(), time.time(), job_id))
+    def edits(self, job_id: int) -> int:
+        """이 작업의 페이지를 고친 횟수의 합 (edit_v). 내보내기 전에 읽어 mark_exported에 넘긴다."""
+        return self._one("SELECT COALESCE(SUM(edit_v), 0) n FROM job_canvas WHERE job_id=?", (job_id,))["n"]
+
+    def mark_exported(self, job_id: int, edits: int | None = None) -> bool:
+        """edits: 내보내기 전에 읽은 edits(). 내보내는 사이 사람이 고쳤으면 '내보냄'으로 두지 않는다 (False):
+        고친 것은 다시 그린 뒤 또 내보낸다."""
+        return self._update(
+            "UPDATE job SET exported_at=?, prev_output=NULL, updated_at=? WHERE id=? AND (? IS NULL OR "
+            "(SELECT COALESCE(SUM(edit_v), 0) FROM job_canvas WHERE job_id=?)=?)",
+            (time.time(), time.time(), job_id, edits, job_id, edits))
 
     # ---------- 내보내기 설정 (작품마다 기억) ----------
     def work_export(self, work_id: int) -> ExportOptions:

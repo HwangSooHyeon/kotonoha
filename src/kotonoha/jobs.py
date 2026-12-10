@@ -263,7 +263,10 @@ class Runner:
             pipe = self.pipeline(job_id, note)
             while True:
                 with self.locks(job_id):  # 단계마다 (그 사이에 편집 일꾼이 고친 페이지를 다시 그릴 수 있다)
-                    if self.lib.job(job_id).status != RUNNING:  # 다른 곳에서 일시정지·취소
+                    try:
+                        if self.lib.job(job_id).status != RUNNING:  # 다른 곳에서 일시정지·취소
+                            break
+                    except KeyError:  # 멈춘 사이 작품을 지웠다
                         break
                     if self._stop.is_set():
                         self.lib.requeue(job_id)

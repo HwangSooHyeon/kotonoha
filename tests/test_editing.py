@@ -534,3 +534,42 @@ def test_a_user_edit_turns_a_pending_export_only_poke_into_a_real_one(done):
     assert job.id not in w._export_only
     w.poke(job.id, requeue=False)  # 이미 사람이 고친 일이 기다리는 중이면 그대로
     assert job.id not in w._export_only
+
+
+def test_an_edit_made_while_exporting_is_exported_too(done, monkeypatch):
+    """내보내는 사이(큰 PDF·zip은 몇 초) 고친 것도 결국 내보낸다: '내보냄'으로 표시해 놓고 빠뜨리지 않는다."""
+    import kotonoha.pipeline as P
+
+    lib, job, _ = done
+    c1 = page(lib, job, 0)
+    w, _, _ = editor(lib)
+    E.edit_region(lib, job.id, c1.id, 1, {"translation": "첫째 고침"})
+    real = P.export
+    calls = []
+
+    def slow_export(*a, **k):
+        if not calls:
+            E.edit_region(lib, job.id, c1.id, 1, {"translation": "내보내는 중에 고침"})
+        calls.append(1)
+        return real(*a, **k)
+
+    monkeypatch.setattr(P, "export", slow_export)
+    w.drain(job.id)
+    assert len(calls) == 2 and lib.job(job.id).exported  # 다시 그리고 또 내보냈다
+    assert line(lib, job, c1, 1).result.translation == "내보내는 중에 고침"
+
+
+def test_a_user_edit_made_while_a_drawn_region_is_translated_is_kept(done):
+    lib, job, _ = done
+    c1 = page(lib, job, 0)
+    lib.update_line(job.id, next(r for r in lib.regions(c1.id) if r.tag == 1).id, redo={"kind": "translate"})
+    r1 = next(r for r in lib.regions(c1.id) if r.tag == 1)
+    lib.dirty(job.id, c1.id)
+
+    def user_types_meanwhile():  # '다시 번역'을 기다리는 사이 사람이 직접 쓴다
+        E.edit_region(lib, job.id, c1.id, 1, {"translation": "사람이 먼저 쓴 번역"})
+        return {"regions": [region(1, translation="AI 번역")], "missing_regions": []}
+
+    w, _, _ = editor(lib, user_types_meanwhile)
+    w.drain(job.id)
+    assert lib.translation(job.id, r1.id).result.translation == "사람이 먼저 쓴 번역"

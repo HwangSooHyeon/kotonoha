@@ -767,6 +767,7 @@ class JobPipeline:
             unit = next(u for u in self.units(c, regs) if any(r.id in region_ids for r in self.in_unit(regs, u)))
             regs = self.in_unit(regs, unit)
             y0, y1 = self.span(regs, unit, img.shape[0])
+        before = self.lib.line_state(self.job_id, region_ids)
         trs = self.lib.translations(self.job_id, c.id)
         only = {r.tag for r in regs if r.id in region_ids}
         context = [f"#{r.tag} {t.result.speaker or '?'}: {t.result.source_text} → {' '.join(t.result.translation.split())}"
@@ -780,7 +781,7 @@ class JobPipeline:
         self._check_particles(job, bible, result.regions.values())
         by_tag = {r.tag: r.id for r in regs}
         got = {by_tag[t]: r for t, r in result.regions.items() if t in only}
-        self.lib.save_region_results(self.job_id, c.id, got, job.bible_version)
+        self.lib.save_region_results(self.job_id, c.id, got, job.bible_version, before)
         read = [r.ocr_text for r in regs if r.tag in only] + [r.source_text for r in got.values() if r.is_text]
         self.lib.resolve_missing(self.job_id, c.id, read)
 
@@ -806,6 +807,7 @@ class JobPipeline:
         edits = list(dict.fromkeys(B.describe(ch, cur) for _, hs in batch for ch in hs))
         items = [ReviseItem(k, line.page, line.result.speaker, line.result.addressee, line.result.source_text,
                             line.result.translation) for k, (line, _) in enumerate(batch, 1)]
+        before = self._sent(batch)
         got = self.tr.revise(items, B.for_story(cur, story), [e for e in edits if e])
         names = B.names(cur)
         updates = {}
@@ -825,7 +827,7 @@ class JobPipeline:
             if job.spec.target == "ko" and particle_errors(text, names):
                 flags.append(FLAG_PARTICLE)
             updates[line.region_id] = (text, memo, flags)
-        changed = self.lib.save_revision(job.id, updates, job.bible_version)
+        changed = self.lib.save_revision(job.id, updates, job.bible_version, before=before)
         self.note(tr("설정집 반영: 대사 {n}개 가운데 {c}개가 바뀌었습니다.", "Series bible applied: {c} of {n} lines changed.",
                      "設定集を反映: セリフ{n}個のうち{c}個が変わりました。", n=len(batch), c=changed))
 
@@ -839,6 +841,12 @@ class JobPipeline:
         batch = [x for x in lines if x[0].story == story][:REVISE_BATCH]
         return self._step("revise", len(batch), len(lines), None, lambda: self._redo_lines(job, batch, story),
                           label=f"{len(lines)}")
+
+    def _sent(self, batch) -> dict[int, tuple]:
+        """AI에 보내는 대사의 지금 상태. 보낸 번역문과 다르면(그새 사람이 고쳤으면) 답으로 덮지 않게 그 대사는 뺀다."""
+        state = self.lib.line_state(self.job_id, [line.region_id for line, _ in batch])
+        sent = {line.region_id: line.result.translation for line, _ in batch}
+        return {rid: s for rid, s in state.items() if s[0] == sent[rid]}
 
     def _redo_lines(self, job: Job, batch: list[tuple[StaleLine, dict]], story: str) -> None:
         cur = B.normalize(self.lib.bible(job))
@@ -859,6 +867,7 @@ class JobPipeline:
             edits.append(f"#{k}: the speaker was corrected to {name(r.speaker)} (the current translation was written as "
                          f"if {name(why.get('was', ''))} said it). Re-translate it in {name(r.speaker)}'s voice, with "
                          f"{name(r.speaker)}'s speech level and form of address toward {name(r.addressee)}.")
+        before = self._sent(batch)
         got = self.tr.revise(items, B.for_story(cur, story), edits)
         names = B.names(cur)
         updates = {}
@@ -877,7 +886,7 @@ class JobPipeline:
             if job.spec.target == "ko" and particle_errors(text, names):
                 flags.append(FLAG_PARTICLE)
             updates[line.region_id] = (text, memo, flags)
-        changed = self.lib.save_revision(job.id, updates, job.bible_version, clear_redo=True)
+        changed = self.lib.save_revision(job.id, updates, job.bible_version, clear_redo=True, before=before)
         if any(why.get("kind") == "bible" for _, why in batch):
             self.note(tr("실패한 대사 다시 번역: {n}개 가운데 {c}개가 바뀌었습니다.",
                          "Failed lines retried: {c} of {n} changed.", "失敗したセリフを再翻訳: {n}個のうち{c}個が変わりました。",
@@ -978,6 +987,7 @@ class JobPipeline:
     def _export(self) -> None:
         """다 그려 둔 페이지 + 원본으로 내보낸다. 설정집을 고쳐 일부 페이지만 다시 그렸으면, 나머지 페이지는
         지난번 출력에서 가져온다(끝난 작업은 다 그린 페이지 파일을 지워 두므로). 그것도 없으면 다시 그린다."""
+        edits = self.lib.edits(self.job_id)  # 읽기 전에: 내보내는 사이 고치면 '내보냄'으로 두지 않는다
         job = self.lib.job(self.job_id)
         d = self.lib.staging_dir(self.job_id)
         changed: dict[PurePosixPath, object] = {}
@@ -998,7 +1008,7 @@ class JobPipeline:
             return
         export(self.bundle, changed, job.output, job.spec.export, lang=job.spec.target,
                title=self.lib.work(job.work_id).title)
-        self.lib.mark_exported(self.job_id)
+        self.lib.mark_exported(self.job_id, edits)
 
 
 def _restore(out: Path, rel: PurePosixPath, dest: Path) -> bool:
