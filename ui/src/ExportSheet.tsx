@@ -5,7 +5,7 @@ import { useState, useSyncExternalStore } from "react";
 import { api, LANG_LABEL, useJobs, useStatus, type ExportOptions, type Job, type Lang, errText, isStatus } from "./api";
 import { Button, Segmented, Sheet, notify } from "./components";
 import { msgs, useT } from "./i18n";
-import { pathBreaks } from "./phrase";
+import { pathBreaks, sameOutput } from "./phrase";
 
 const M = msgs({
   ko: {
@@ -36,6 +36,7 @@ const M = msgs({
     allNote: "모든 페이지를 고른 포맷으로 다시 저장해요. ",
     noOverwrite: "원본은 덮어쓰지 않아요.",
     redrawNote: " 포맷이나 품질이 바뀌어 번역한 페이지를 다시 그려요(AI는 다시 부르지 않아요).",
+    nowAt: ["지금 파일은 「", "」에 있어요. 이 설정으로 내보내면 위 경로에 새로 만들어요."],
     cancel: "취소",
     exportNow: "이 설정으로 내보내기",
     save: "저장",
@@ -68,6 +69,7 @@ const M = msgs({
     allNote: "Every page is saved again in the chosen format. ",
     noOverwrite: "The original is never overwritten.",
     redrawNote: " The format or quality changed, so translated pages will be redrawn (no AI calls).",
+    nowAt: ["The current file is at “", "”. Exporting with these settings makes a new one at the path above."],
     cancel: "Cancel",
     exportNow: "Export with these settings",
     save: "Save",
@@ -100,6 +102,7 @@ const M = msgs({
     allNote: "すべてのページを選んだ形式で保存し直します。",
     noOverwrite: "元ファイルは上書きしません。",
     redrawNote: "形式や品質が変わったため、翻訳したページを描き直します(AIは呼び出しません)。",
+    nowAt: ["今のファイルは「", "」にあります。この設定で書き出すと、上のパスに新しく作ります。"],
     cancel: "キャンセル",
     exportNow: "この設定で書き出し",
     save: "保存",
@@ -270,6 +273,14 @@ export function ExportSheet({ job, onClose }: { job: Job; onClose: () => void })
               {m.openFolder}
             </Button>
           </div>
+          {/* 지금 파일이 다른 곳에 있으면 알린다: 「위치 열기」는 그곳을 연다 (설정이 작품 전체에 같아 다른 권에서 바뀌었을 때 등, 12-11 기기 확인) */}
+          {job.output_exists && !sameOutput(job.output, preview(job, o)) && (
+            <div className="small muted export-now-at">
+              {m.nowAt[0]}
+              {pathBreaks(job.output)}
+              {m.nowAt[1]}
+            </div>
+          )}
           <div className="small muted">
             {o.scope === "changed" ? m.copyNote : m.allNote}
             {m.noOverwrite}

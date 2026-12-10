@@ -204,3 +204,26 @@ def test_export_sheet_shows_the_works_settings_and_says_so():
     assert "const redraw = o.image !== job.export.image || o.quality !== job.export.quality;" in sheet
     assert "내보내기 설정은 이 작품 전체에 동일하게 적용돼요." in sheet
     assert "Export settings apply to this whole work." in sheet and "書き出し設定はこの作品全体に同じように適用されます。" in sheet
+
+
+def test_same_output_ignores_the_engines_numbering_and_trailing_slash():
+    got = json.loads(_node("process.stdout.write(JSON.stringify(["
+                           "m.sameOutput('/a/번역/2권 [ko]', '/a/번역/2권 [ko]'),"
+                           "m.sameOutput('/a/번역/2권 [ko] (2).pdf', '/a/번역/2권 [ko].pdf'),"
+                           "m.sameOutput('/a/번역/2권 [ko] (2)', '/a/번역/2권 [ko]/'),"
+                           "m.sameOutput('C:\\\\x\\\\2권 [ko] (3).zip', 'C:\\\\x\\\\2권 [ko].zip'),"
+                           "m.sameOutput('/a/번역/2권 [ko]', '/a/원본/2권 [ko]'),"
+                           "m.sameOutput('/a/번역/2권 [ko].zip', '/a/번역/2권 [ko].pdf'),"
+                           "m.sameOutput('/a/(2)/2권 [ko]', '/a/(3)/2권 [ko]')]));"))
+    assert got == [True, True, True, True, False, False, False]
+
+
+def test_export_sheet_says_where_the_current_file_is_when_it_differs():
+    # 12-11 기기 확인: 시트의 결과 경로(다음에 내보낼 곳)는 원본 옆인데 「위치 열기」는 번역 폴더를 열었다 → 다르면 한 줄로 알린다
+    sheet = (UI / "ExportSheet.tsx").read_text(encoding="utf-8")
+    assert "{job.output_exists && !sameOutput(job.output, preview(job, o)) && (" in sheet
+    assert "{m.nowAt[0]}\n              {pathBreaks(job.output)}\n              {m.nowAt[1]}" in sheet
+    for a, b in (("지금 파일은 「", "」에 있어요. 이 설정으로 내보내면 위 경로에 새로 만들어요."),
+                 ("The current file is at “", "”. Exporting with these settings makes a new one at the path above."),
+                 ("今のファイルは「", "」にあります。この設定で書き出すと、上のパスに新しく作ります。")):
+        assert f'nowAt: ["{a}", "{b}"],' in sheet
