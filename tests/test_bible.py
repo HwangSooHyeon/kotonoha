@@ -185,3 +185,29 @@ def test_odd_values_in_an_ai_localization_are_ignored(bad):
 
     b = B.normalize({"characters": [{"id": "a", "name_source": "あ"}], "terms": [{"source": "x"}]})
     assert B.localize(b, {"characters": bad, "address_relations": bad, "terms": bad}) == b
+
+
+def test_character_names_in_each_app_language_only_show_and_never_retranslate():
+    from kotonoha.ai import prompts
+
+    schema = prompts.ANALYSIS_SCHEMA["properties"]["characters"]["items"]
+    assert "names" in schema["required"] and schema["properties"]["names"]["required"] == ["ko", "en", "ja"]
+    assert "names" in prompts.analysis_system("ja", "ko", "en")
+
+    # 예전 설정집에는 없다: 빈 값으로 채워 읽는다. 모르는 언어는 버린다
+    old = B.normalize({"characters": [{"id": "saito", "name_source": "斉藤", "name_target": "사이토"}]})
+    assert old["characters"][0]["names"] == {"ko": "", "en": "", "ja": ""}
+    got = B.normalize({"characters": [{"id": "saito", "name_source": "斉藤", "name_target": "사이토",
+                                       "names": {"en": "Saito", "fr": "x", "ko": 3}}]})
+    assert got["characters"][0]["names"] == {"ko": "", "en": "Saito", "ja": ""}
+
+    # 다음 권 분석은 빈 이름만 채운다 (이미 있는 것은 그대로)
+    new = B.normalize({"characters": [{"id": "saito", "name_source": "斉藤", "name_target": "사이토",
+                                       "names": {"ko": "사이토", "en": "Saito Eijiro", "ja": "斉藤"}}]})
+    kept = B.merge(got, new)["characters"][0]["names"]
+    assert kept == {"ko": "사이토", "en": "Saito", "ja": "斉藤"}
+
+    # 화면용 이름만 바뀐 것은 바뀐 항목이 아니다 (다시 번역하지 않는다)
+    assert B.diff(old, B.merge(old, new)) == []
+    # 번역 호출에는 넣지 않는다
+    assert all("names" not in c for c in B.for_story(new, "")["characters"])

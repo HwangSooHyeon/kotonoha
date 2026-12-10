@@ -300,6 +300,7 @@ export type Character = {
   aliases: string[];
   description: string;
   visual_cues: string;
+  names?: { ko: string; en: string; ja: string }; // 화면 언어별 이름 (보이기만 한다). 예전 설정집에는 빈 값
 };
 export type Relation = {
   story: string;

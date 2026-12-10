@@ -86,6 +86,15 @@ def _slug(name: str, taken: set[str], last: dict[str, int] | None = None) -> str
     return out
 
 
+NAME_LANGS = ("ko", "en", "ja")
+
+
+def _names(v) -> dict[str, str]:
+    """화면 언어별 인물 이름 (화면에 보이기만 한다). 예전 설정집에는 없다: 빈 값."""
+    v = v if isinstance(v, dict) else {}
+    return {lang: _s(v.get(lang)) for lang in NAME_LANGS}
+
+
 def normalize(raw: dict | None) -> dict:
     """AI 응답이나 화면에서 온 설정집을 정해진 모양으로. 모르는 칸은 버리고, 빠진 칸은 빈 값으로."""
     raw = raw if isinstance(raw, dict) else {}
@@ -104,6 +113,7 @@ def normalize(raw: dict | None) -> dict:
             "aliases": _strs(c.get("aliases")),
             "description": _s(c.get("description")),
             "visual_cues": _s(c.get("visual_cues")),
+            "names": _names(c.get("names")),
         })
     stories, sids = [], set()
     for s in _list(raw.get("stories")):
@@ -214,6 +224,7 @@ def merge(old: dict, new: dict) -> dict:
             o[k] = c[k] or o[k]
         o["name_target"] = o["name_target"] or c["name_target"]
         o["name_source"] = o["name_source"] or c["name_source"]
+        o["names"] = {lang: o["names"][lang] or c["names"][lang] for lang in NAME_LANGS}
         o["aliases"] = list(dict.fromkeys(o["aliases"] + c["aliases"]))
     old_stories = {s["id"]: s for s in out["stories"]}
     for s in new["stories"]:
@@ -260,7 +271,8 @@ def diff(old: dict, new: dict) -> list[Change]:
         if a and b and a["name_target"] != b["name_target"]:
             out.append(Change(NAME, cid, a["name_target"], b["name_target"]))
             names.append((a["name_target"], b["name_target"]))
-        if a != b and (a is None or b is None or {**a, "name_target": ""} != {**b, "name_target": ""}):
+        # 화면에 보이는 이름(names)만 바뀐 것은 번역에 영향이 없다
+        if a != b and (a is None or b is None or {**a, "name_target": "", "names": {}} != {**b, "name_target": "", "names": {}}):
             out.append(Change(INFO, cid, what="character"))
 
     def same(before: str, after: str) -> bool:
@@ -373,7 +385,8 @@ def describe(ch: Change, b: dict) -> str:
 
 def for_story(b: dict, story: str) -> dict:
     """번역 호출에 넣는 설정집: 그 이야기(또는 모든 이야기)의 호칭 관계만, 이야기 목록 대신 현재 이야기."""
-    out = {k: v for k, v in b.items() if k not in ("stories", "address_relations")}
+    out = {k: v for k, v in b.items() if k not in ("stories", "address_relations", "characters")}
+    out["characters"] = [{k: v for k, v in c.items() if k != "names"} for c in b["characters"]]  # 화면용 이름은 빼고
     out["address_relations"] = [r for r in b["address_relations"] if not r["story"] or not story or r["story"] == story]
     if cur := next((s for s in b["stories"] if s["id"] == story), None):
         out["current_story"] = cur

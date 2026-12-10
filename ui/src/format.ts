@@ -136,10 +136,12 @@ export function statusLabel(j: Pick<Job, "status" | "pause_reason" | "held">): s
   return STATUS_LABEL[j.status];
 }
 
-/** 화면에 보일 인물 이름: 화면 언어가 원문 언어면 원문 이름, 아니면 번역 이름 (없으면 다른 쪽, 그것도 없으면 id) */
-export function characterName(c: Pick<Character, "id" | "name_source" | "name_target">, ui: string, source?: string): string {
-  const [first, second] = ui === source ? [c.name_source, c.name_target] : [c.name_target, c.name_source];
-  return first || second || c.id;
+/** 화면에 보일 인물 이름: 화면 언어가 원문 언어면 원문 이름, 번역 언어면 번역 이름(사람이 고친 것),
+ *  둘 다 아니면 설정집이 받아 둔 그 언어 이름(names). 없으면 번역 이름 → 원문 이름 → id */
+export function characterName(c: Pick<Character, "id" | "name_source" | "name_target" | "names">, ui: string, source?: string, target?: string): string {
+  if (ui === source) return c.name_source || c.name_target || c.id;
+  const own = ui === target ? "" : c.names?.[ui as keyof typeof c.names];
+  return own || c.name_target || c.name_source || c.id;
 }
 
 export const needsPilotReview = (j: Job) => j.status === "paused" && j.pause_reason === "pilot";

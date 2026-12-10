@@ -68,13 +68,18 @@ def test_character_names_follow_the_screen_language():
     fmt = (Path(__file__).parents[1] / "ui" / "src" / "format.ts").read_text(encoding="utf-8")
     fn = fmt[fmt.index("export function characterName"):]
     fn = fn[: fn.index("\n}\n") + 2].replace("export function", "function")
-    fn = re.sub(r"\(c: Pick<[^>]*>, ui: string, source\?: string\): string", "(c, ui, source)", fn)
-    c = {"id": "patient", "name_source": "急患", "name_target": "응급 환자"}
+    fn = re.sub(r"\(c: Pick<[^>]*>, ui: string, source\?: string, target\?: string\): string", "(c, ui, source, target)", fn)
+    fn = fn.replace(" as keyof typeof c.names", "")
+    c = {"id": "patient", "name_source": "急患", "name_target": "응급 환자"}  # 예전 설정집: names 없음
+    n = {**c, "name_target": "구급 환자", "names": {"ko": "응급 환자", "en": "Emergency patient", "ja": "急患"}}
     cases = [(c, "ko", "ja"), (c, "ja", "ja"), (c, "en", "ja"), ({**c, "name_target": ""}, "ko", "ja"),
-             ({**c, "name_source": ""}, "ja", "ja"), ({**c, "name_source": "", "name_target": ""}, "ko", "ja")]
-    js = fn + f"\nprocess.stdout.write(JSON.stringify({json.dumps(cases)}.map(([c, u, s]) => characterName(c, u, s))))"
+             ({**c, "name_source": ""}, "ja", "ja"), ({**c, "name_source": "", "name_target": ""}, "ko", "ja"),
+             (n, "en", "ja"), (n, "ko", "ja"), (n, "ja", "ja"), ({**n, "names": {**n["names"], "en": ""}}, "en", "ja")]
+    js = fn + f"\nprocess.stdout.write(JSON.stringify({json.dumps(cases)}.map(([c, u, s]) => characterName(c, u, s, \"ko\"))))"
     out = subprocess.run([node, "-e", js], capture_output=True, encoding="utf-8", timeout=30, check=True).stdout
-    assert json.loads(out) == ["응급 환자", "急患", "응급 환자", "急患", "응급 환자", "patient"]
+    assert json.loads(out) == ["응급 환자", "急患", "응급 환자", "急患", "응급 환자", "patient",
+                               # 영어 화면은 받아 둔 영어 이름, 번역 언어 화면은 사람이 고친 번역 이름이 먼저
+                               "Emergency patient", "구급 환자", "急患", "구급 환자"]
 
 
 def test_a_line_once_selected_does_not_stay_highlighted():

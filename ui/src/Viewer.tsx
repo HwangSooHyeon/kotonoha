@@ -340,9 +340,10 @@ export function Viewer({
   const characters = bible?.data?.characters ?? [];
   const lang = useUiLang();
   const source = data?.job.source_lang;
+  const target = data?.job.target;
   const names = useMemo(
-    () => new Map((bible?.data?.characters ?? []).map((c) => [c.id, characterName(c, lang, source)])),
-    [bible, lang, source],
+    () => new Map((bible?.data?.characters ?? []).map((c) => [c.id, characterName(c, lang, source, target)])),
+    [bible, lang, source, target],
   );
   const pages = data?.pages ?? [];
   const [index, setIndex] = useState(0);
