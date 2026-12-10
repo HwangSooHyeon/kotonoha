@@ -371,6 +371,21 @@ export default function App() {
     if (view.kind !== "setup") opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setView({ kind: "setup", first: false, from: view.kind === "setup" ? view.from : view });
   };
+  // Esc로 설정을 닫는다 (창 안에 겹쳐 뜨는 설정: Slack·Discord처럼). ⌘,는 열기만 한다 (macOS 관례: 다시 눌러도 그대로).
+  // 시트·작업 목록·메뉴가 열려 있으면 Esc는 그것만 닫는다. 입력기 조합 중(한·일 입력 취소)과 검색 칸(검색어 지우기)은 건드리지 않는다
+  const closeSettings = useRef<() => void>(() => {});
+  closeSettings.current = goBack;
+  useEffect(() => {
+    if (!settingsOver || over) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
+      if (e.target instanceof HTMLInputElement && e.target.type === "search") return;
+      if (document.querySelector(".scrim:not([hidden]), .popover, .menu")) return;
+      closeSettings.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [settingsOver, over]);
   useEffect(() => {
     if (settingsOver || !opener.current) return;
     if (opener.current.isConnected) opener.current.focus({ preventScroll: true });

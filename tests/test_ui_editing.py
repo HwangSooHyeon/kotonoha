@@ -141,6 +141,14 @@ def test_settings_stack_on_top_of_the_screen_below():
     # 닫으면 열었던 단추로 초점이 돌아간다 (밑 화면이 살아 있으므로)
     assert "opener.current = document.activeElement" in opener
     assert "if (opener.current.isConnected) opener.current.focus({ preventScroll: true });" in app
+    # Esc로 닫는다 (창 안에 겹친 설정). 시트·작업 목록·메뉴가 먼저, 입력기 조합·검색 칸은 건드리지 않는다 (12-10 기기 확인)
+    esc = app[app.index("const closeSettings = useRef"):]
+    esc = esc[: esc.index("}, [settingsOver, over]);")]
+    assert "closeSettings.current = goBack;" in esc and "if (!settingsOver || over) return;" in esc
+    for guard in ('e.key !== "Escape" || e.isComposing || e.keyCode === 229 || e.defaultPrevented',
+                  'e.target instanceof HTMLInputElement && e.target.type === "search"',
+                  'document.querySelector(".scrim:not([hidden]), .popover, .menu")'):
+        assert guard in esc, guard
 
 
 def test_round_boxes_keep_the_scrollbar_off_their_corners():
