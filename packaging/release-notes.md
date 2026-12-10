@@ -31,10 +31,10 @@ sign-in or OpenAI API key), read the data and copyright notice, and choose a def
 画面の言語、モデル・フォントのダウンロード、AI の接続 (Claude: Claude Code のサブスクリプションまたは API キー / GPT:
 ChatGPT ログインまたは OpenAI API キー)、データと著作権の案内、既定のモデル構成を順に設定します。
 
-## 보내는 데이터 / What gets sent / 送信するデータ
+## 전송하는 데이터 / What gets sent / 送信するデータ
 
 번역할 때 줄인 페이지 이미지, 인식한 글자, 작품 제목과 작가 이름(파일 이름이나 ComicInfo.xml에서 읽은 것), 설정집 내용,
-지금까지의 번역(둘 다 직접 고친 것 포함)을 고른 모델의 회사로 보냅니다.
+지금까지의 번역(둘 다 직접 고친 것 포함)을 고른 모델의 회사로 전송합니다.
 앱은 그 밖에 아무것도 수집하지 않습니다.
 
 When translating, downscaled page images, the recognized text, the work's title and author (from the file names or

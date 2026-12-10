@@ -584,12 +584,14 @@ export function Inspector({
   selected,
   setSelected,
   characters,
+  names,
   edit,
 }: {
   detail: PageDetail;
   selected: number[];
   setSelected: (s: number[]) => void;
   characters: Character[];
+  names: Map<string, string>; // 인물 id → 화면 언어로 고른 이름
   edit: Edit;
 }) {
   const m = useT(M);
@@ -637,6 +639,7 @@ export function Inspector({
       r={r}
       detail={detail}
       characters={characters}
+      names={names}
       edit={edit}
       onClose={() => setSelected([])}
     />
@@ -647,12 +650,14 @@ function RegionForm({
   r,
   detail,
   characters,
+  names,
   edit,
   onClose,
 }: {
   r: Region;
   detail: PageDetail;
   characters: Character[];
+  names: Map<string, string>;
   edit: Edit;
   onClose: () => void;
 }) {
@@ -686,10 +691,10 @@ function RegionForm({
   const busy = r.state !== "";
   const textChanged = text.trim() !== r.translation.trim();
   const people = useMemo(() => {
-    const list = characters.map((c) => ({ id: c.id, name: c.name_target || c.name_source || c.id }));
+    const list = characters.map((c) => ({ id: c.id, name: names.get(c.id) || c.id }));
     for (const id of [r.speaker, r.addressee]) if (id && !list.some((c) => c.id === id)) list.push({ id, name: id });
     return list;
-  }, [characters, r.speaker, r.addressee]);
+  }, [characters, names, r.speaker, r.addressee]);
   const draws = r.treatment === "replace" || r.treatment === "annotate";
   const custom = r.edit.size !== undefined || r.edit.role !== undefined || r.edit.box !== undefined;
   const treatments = [

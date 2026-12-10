@@ -1,5 +1,5 @@
 // 여러 화면이 함께 쓰는 문구 (화면 언어 3개: i18n.ts)
-import type { BibleChange, Job, JobStatus } from "./api";
+import type { BibleChange, Character, Job, JobStatus } from "./api";
 import { live, LOCALE, msgs, tr, uiLang } from "./i18n";
 
 export const STATUS_LABEL = live<Record<JobStatus, string>>({
@@ -134,6 +134,12 @@ export function statusLabel(j: Pick<Job, "status" | "pause_reason" | "held">): s
   if (j.status === "paused" && j.pause_reason === "pilot") return m.awaitingReview;
   if (j.held) return m.waiting;
   return STATUS_LABEL[j.status];
+}
+
+/** 화면에 보일 인물 이름: 화면 언어가 원문 언어면 원문 이름, 아니면 번역 이름 (없으면 다른 쪽, 그것도 없으면 id) */
+export function characterName(c: Pick<Character, "id" | "name_source" | "name_target">, ui: string, source?: string): string {
+  const [first, second] = ui === source ? [c.name_source, c.name_target] : [c.name_target, c.name_source];
+  return first || second || c.id;
 }
 
 export const needsPilotReview = (j: Job) => j.status === "paused" && j.pause_reason === "pilot";

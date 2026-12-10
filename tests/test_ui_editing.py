@@ -52,3 +52,26 @@ def test_every_failed_page_edit_shows_why():
     hook = hook[: hook.index("\n}\n")]
     hook = re.sub(r"(?<![:\"'])//[^\n]*", "", hook)
     assert re.search(r"onError: \((\w+)\) => notify\(errText\(\1\), \"err\"\)", hook)
+
+
+def test_character_names_follow_the_screen_language():
+    # 화면이 원문 언어(일본어)면 원문 이름, 아니면 번역 이름. 없으면 다른 쪽, 둘 다 없으면 id
+    import json
+    import shutil
+    import subprocess
+
+    import pytest
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node 없음")
+    fmt = (Path(__file__).parents[1] / "ui" / "src" / "format.ts").read_text(encoding="utf-8")
+    fn = fmt[fmt.index("export function characterName"):]
+    fn = fn[: fn.index("\n}\n") + 2].replace("export function", "function")
+    fn = re.sub(r"\(c: Pick<[^>]*>, ui: string, source\?: string\): string", "(c, ui, source)", fn)
+    c = {"id": "patient", "name_source": "急患", "name_target": "응급 환자"}
+    cases = [(c, "ko", "ja"), (c, "ja", "ja"), (c, "en", "ja"), ({**c, "name_target": ""}, "ko", "ja"),
+             ({**c, "name_source": ""}, "ja", "ja"), ({**c, "name_source": "", "name_target": ""}, "ko", "ja")]
+    js = fn + f"\nprocess.stdout.write(JSON.stringify({json.dumps(cases)}.map(([c, u, s]) => characterName(c, u, s))))"
+    out = subprocess.run([node, "-e", js], capture_output=True, encoding="utf-8", timeout=30, check=True).stdout
+    assert json.loads(out) == ["응급 환자", "急患", "응급 환자", "急患", "응급 환자", "patient"]

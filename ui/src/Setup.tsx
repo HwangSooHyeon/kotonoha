@@ -100,7 +100,7 @@ const M = msgs({
     reconnect: "다시 연결",
     gptKeyLead: "OpenAI API 키로 연결해요(platform.openai.com에서 발급). 사용한 만큼 키에 청구돼요. 키는 이 PC의 키체인에만 저장해요.",
     // 3. 안내
-    noticeTitle: "보내는 데이터와 저작권",
+    noticeTitle: "전송하는 데이터와 저작권",
     dataNotice:
       "번역할 때 페이지 이미지(줄인 것), 인식한 글자, 작품 제목과 작가 이름(파일 이름이나 ComicInfo.xml에서 읽은 것), 설정집 내용, 지금까지의 번역(둘 다 직접 고친 것 포함)이 고른 모델의 회사(Claude는 Anthropic, GPT는 OpenAI)로 전송돼요. 앱은 그 밖에 아무것도 수집하지 않고, 오류 기록도 이 PC에만 남겨요. 전송된 데이터를 모델 학습에 쓸지는 각 계정의 데이터 설정이나 API 조직 설정을 따르니, 필요하면 먼저 확인하세요.",
     privacyChatGPT: "ChatGPT 데이터 설정",

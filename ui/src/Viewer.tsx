@@ -14,8 +14,8 @@ import {
 } from "./api";
 import { Button, Icon, PageImage, Segmented, useFit } from "./components";
 import { EditStage, EditTools, Inspector, useEdit, type BrushMode, type Tool } from "./Editor";
-import { FLAG_LABEL, KIND_LABEL, needsPilotReview, REGION_STATE, TREATMENT_LABEL } from "./format";
-import { msgs, useT } from "./i18n";
+import { characterName, FLAG_LABEL, KIND_LABEL, needsPilotReview, REGION_STATE, TREATMENT_LABEL } from "./format";
+import { msgs, useT, useUiLang } from "./i18n";
 import { useJobAction } from "./WorkView";
 
 type Mode = "side" | "slider" | "translated";
@@ -336,9 +336,11 @@ export function Viewer({
   const { data: bible } = useBible(data?.job.work_id ?? -1, data?.job.target ?? "ko");
   const act = useJobAction();
   const characters = bible?.data?.characters ?? [];
+  const lang = useUiLang();
+  const source = data?.job.source_lang;
   const names = useMemo(
-    () => new Map((bible?.data?.characters ?? []).map((c) => [c.id, c.name_target || c.name_source])),
-    [bible],
+    () => new Map((bible?.data?.characters ?? []).map((c) => [c.id, characterName(c, lang, source)])),
+    [bible, lang, source],
   );
   const pages = data?.pages ?? [];
   const [index, setIndex] = useState(0);
@@ -529,7 +531,7 @@ export function Viewer({
       {/* 오른쪽 패널: 열고 닫을 때 오른쪽에서 밀려 나오고 들어간다 (.side-slot). 닫히는 동안에는 마지막 내용을 그대로 둔다. */}
       <SideSlot open={!!side}>
         {(side ?? lastSide.current) === "inspector" && detail.data && selected.length > 0 ? (
-          <Inspector detail={detail.data} selected={selected} setSelected={setSelected} characters={characters} edit={edit} />
+          <Inspector detail={detail.data} selected={selected} setSelected={setSelected} characters={characters} names={names} edit={edit} />
         ) : (
           <ReviewPanel
             regions={regions}
