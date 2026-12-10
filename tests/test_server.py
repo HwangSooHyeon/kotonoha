@@ -704,3 +704,37 @@ def test_open_folder_never_launches_an_app_bundle(monkeypatch):
         monkeypatch.setattr(server.sys, "platform", plat)
         server.open_folder(app)
         assert calls[-1] == cmd
+
+
+def test_errors_a_person_can_see_follow_the_screen_language(api, tmp_path):
+    # 12-11 기기 확인: 결과 폴더를 지운 뒤 「위치 열기」를 누르니 "output not found"가 영어로 나왔다
+    client, _, lib = api
+    root, _ = make_bundle(tmp_path / "vol")
+    job = client.post("/api/import/commit", json={"plan": client.post(
+        "/api/import/plan", json={"paths": [str(root)]}, headers=H).json(), "pilot": False}, headers=H).json()["jobs"][0]
+    import shutil
+    out = lib.job(job).output
+    if out.exists():
+        shutil.rmtree(out) if out.is_dir() else out.unlink()
+    ja, en = {**H, "X-Kotonoha-Lang": "ja"}, {**H, "X-Kotonoha-Lang": "en"}
+    r = client.post(f"/api/jobs/{job}/reveal", headers=ja)
+    assert r.status_code == 404 and r.json()["detail"].startswith("翻訳結果が見つかりません")
+    r = client.put(f"/api/jobs/{job}/export", json={"options": {"folder": "relative"}}, headers=en)
+    assert r.status_code == 400 and r.json()["detail"].startswith("Enter the full path")
+    r = client.post("/api/jobs/9999/reveal", headers={**H, "X-Kotonoha-Lang": "ko"})  # 그새 지운 것
+    assert r.status_code == 404 and r.json()["detail"].startswith("이미 지웠거나")
+
+
+def test_every_engine_error_shown_on_screen_is_translated():
+    # 화면에 보이는 오류는 모두 tr(…) (세 언어). 남은 영어는 화면에 오지 않는 것뿐: 그림 주소(<img>), 개발용 연결, 토큰, 잘못 부른 주소.
+    # str(e)는 그 자리에서 이미 tr로 만든 글을 넘긴다 (AI 연결·조합 비교·연결 설정·내보내기 설정. 12-11에 하나씩 확인)
+    import re
+    src = (Path(__file__).parents[1] / "src" / "kotonoha" / "server.py").read_text(encoding="utf-8")
+    raw = re.findall(r"HTTPException\((?:status_code=)?\d+, (?:detail=)?(?!tr\()([^\n]+)", src)
+    internal = {'"invalid token")', '"not rendered")', '"no window")', '"no connection manager")', '"no backdrop image")',
+                '"no comparison service")', '"notices")', '"no updater")', "action)", "pack)", '"no brush")', "str(e))"}
+    assert {r.removesuffix(" from e") for r in raw} <= internal, sorted(set(raw) - internal)
+    assert "raise HTTPException(404, str(e))" not in src
+    export = (Path(__file__).parents[1] / "src" / "kotonoha" / "export.py").read_text(encoding="utf-8")
+    for msg in ("PDF cannot hold WebP", "must be an absolute path", "refusing to overwrite"):
+        assert msg not in export

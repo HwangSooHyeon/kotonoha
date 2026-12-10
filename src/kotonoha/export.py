@@ -29,6 +29,7 @@ from xml.sax.saxutils import escape
 from PIL import Image, ImageOps
 
 from .canvas import OutputImage, eight_bit, encode
+from .i18n import tr
 from .importing import Bundle
 
 FORMS = ("same", "folder", "zip", "cbz", "pdf")  # 묶음 형태
@@ -59,9 +60,12 @@ class ExportOptions:
         if o.form not in FORMS or o.image not in IMAGES or o.scope not in SCOPES or not 0 <= o.quality <= 100:
             raise ValueError(f"bad export options: {dict(d)}")
         if o.form == "pdf" and o.image == "webp":
-            raise ValueError("PDF cannot hold WebP images")
+            raise ValueError(tr("PDF에는 WebP 이미지를 넣을 수 없습니다.", "A PDF can't hold WebP images.",
+                                 "PDFにはWebP画像を入れられません。"))
         if o.folder and not Path(o.folder).is_absolute():
-            raise ValueError("export folder must be an absolute path")
+            raise ValueError(tr("저장할 폴더는 전체 경로로 적어 주세요 (예: /Users/…).",
+                                 "Enter the full path of the folder to save to (e.g. /Users/…).",
+                                 "保存先フォルダーはフルパスで入力してください(例: /Users/…)。"))
         return o
 
     def to_dict(self) -> dict:
@@ -111,7 +115,9 @@ def export(bundle: Bundle, changed: Mapping[PurePosixPath, bytes | Path], out: P
     opts = opts or ExportOptions()
     out = Path(out)
     if out.resolve() == bundle.source.resolve():
-        raise ValueError("refusing to overwrite the source")
+        raise ValueError(tr("원본을 덮어쓸 수 없습니다. 다른 위치를 골라 주세요.",
+                             "Can't overwrite the original. Choose another location.",
+                             "元ファイルは上書きできません。別の場所を選んでください。"))
     out.parent.mkdir(parents=True, exist_ok=True)
     kind = container(bundle, opts)
     files = _files(bundle, changed, opts, lang, title, pages_only=kind == "pdf")
