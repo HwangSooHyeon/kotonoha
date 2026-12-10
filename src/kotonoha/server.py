@@ -900,8 +900,11 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
             ok = all(resumed)  # 목록으로 받아 하나도 빠짐없이 재개한다
         else:
             ok = ops[action](job_id)
-        if ok and action == "cancel" and not lib.job(job_id).exported and lib.job(job_id).status == DONE:
-            st.edited(job_id)  # 고치기를 그만둔 끝난 작업: 저장소에 남은 고친 것까지 마저 내보낸다 (결과를 버리지 않는다)
+        done = lib.job(job_id)
+        if ok and action == "cancel" and done.status == DONE and not done.exported and st.editor is not None:
+            # 고치기를 그만둔 끝난 작업: 저장소에 남은 고친 것까지 마저 내보낸다 (결과를 버리지 않는다).
+            # 지금 여기서 할 수 없으면 대기열로 돌리지 않는다 (그만둔 일을 다시 하지 않게): 다음에 켤 때 내보낸다
+            st.editor.poke(job_id, requeue=False)
         if not ok:
             raise HTTPException(409, tr("그사이 작업 상태가 바뀌어 할 수 없습니다. 목록을 다시 확인해 주세요.",
                                         "The job's state changed in the meantime, so this can't be done. Check the list again.",

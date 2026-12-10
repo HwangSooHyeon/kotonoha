@@ -592,3 +592,24 @@ def test_more_engine_errors_follow_the_screen_language(api, tmp_path):
     lib.cancel(j.id)
     r = client.put(f"/api/jobs/{j.id}/export", headers=ja, json={"options": {}})
     assert r.status_code == 409 and r.json()["detail"] == "キャンセルしたジョブです。"
+
+
+def test_stopping_a_revision_exports_what_is_left_without_queueing_it_again(api, tmp_path):
+    client, st, lib = api
+    from kotonoha.library import DONE, JobSpec
+
+    pokes = []
+
+    class Editor:
+        def poke(self, job_id, requeue=True):
+            pokes.append((job_id, requeue))
+
+    st.editor = Editor()
+    b = lib.add_bundle(make_bundle(tmp_path / "vol")[0])
+    j = lib.create_job(b.id, JobSpec(), tmp_path / "vol [ko]")
+    lib.claim(j.id)
+    lib.finish(j.id)
+    lib.reopen(j.id)  # 설정집을 고쳐 다시 대기열에 든 끝난 작업
+    assert client.post(f"/api/jobs/{j.id}/cancel", headers=H).status_code == 200
+    assert lib.job(j.id).status == DONE
+    assert pokes == [(j.id, False)]  # 밀린 내보내기만 맡기고, 지금 못 하면 대기열로 돌리지 않는다

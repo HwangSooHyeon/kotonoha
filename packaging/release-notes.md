@@ -33,15 +33,16 @@ ChatGPT ログインまたは OpenAI API キー)、データと著作権の案�
 
 ## 보내는 데이터 / What gets sent / 送信するデータ
 
-번역할 때 줄인 페이지 이미지, 인식한 글자, 작품 제목과 작가 이름(파일 이름이나 ComicInfo.xml에서 읽은 것), 설정집 내용을
-고른 모델의 회사로 보냅니다.
+번역할 때 줄인 페이지 이미지, 인식한 글자, 작품 제목과 작가 이름(파일 이름이나 ComicInfo.xml에서 읽은 것), 설정집 내용,
+앞뒤 대사의 번역(둘 다 직접 고친 것 포함)을 고른 모델의 회사로 보냅니다.
 앱은 그 밖에 아무것도 수집하지 않습니다.
 
 When translating, downscaled page images, the recognized text, the work's title and author (from the file names or
-ComicInfo.xml), and the series bible go to the company behind the model you picked. The app collects nothing else.
+ComicInfo.xml), the series bible, and translations of the surrounding lines (both including your edits) go to the
+company behind the model you picked. The app collects nothing else.
 
 翻訳のとき、縮小したページ画像、認識した文字、作品のタイトルと作者名 (ファイル名や ComicInfo.xml から読み取ったもの)、
-設定集の内容を、選んだモデルの会社に送ります。アプリはそれ以外を何も集めません。
+設定集の内容、前後のセリフの翻訳 (どちらも自分で直したものを含む) を、選んだモデルの会社に送ります。アプリはそれ以外を何も集めません。
 
 ## 저작권 / Copyright / 著作権
 

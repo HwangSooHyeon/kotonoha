@@ -159,3 +159,21 @@ def test_bible_files_carry_text_only_and_refuse_what_they_cannot_read():
     assert B.for_target(rf, "en")["characters"][0]["name_target"] == ""  # 다른 언어: 원작 정보만
     with pytest.raises(ValueError):
         B.combine(None, {}, "append")
+
+
+@pytest.mark.parametrize("bad", [7, True, "x", {"a": 1}])
+def test_odd_values_in_list_fields_are_dropped_not_crashed(bad):
+    from kotonoha import bible as B
+
+    out = B.normalize({"characters": bad, "stories": bad, "address_relations": bad, "terms": bad})
+    assert out["characters"] == out["stories"] == out["address_relations"] == out["terms"] == []
+
+
+def test_a_huge_bible_is_cut_short_quickly():
+    import time
+
+    from kotonoha import bible as B
+
+    t = time.monotonic()
+    out = B.normalize({"characters": [{"name_source": "同じ"} for _ in range(50_000)]})
+    assert len(out["characters"]) == B.LIST_MAX and time.monotonic() - t < 5

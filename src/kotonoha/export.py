@@ -26,15 +26,17 @@ from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 from xml.sax.saxutils import escape
 
-from PIL import Image
+from PIL import Image, ImageOps
 
-from .canvas import OutputImage, encode
+from .canvas import OutputImage, eight_bit, encode
 from .importing import Bundle
 
 FORMS = ("same", "folder", "zip", "cbz", "pdf")  # 묶음 형태
 IMAGES = ("same", "png", "jpeg", "webp")  # 이미지 포맷
 SCOPES = ("changed", "all")  # 바뀐 페이지만 다시 저장 / 전체 다시 저장
 EXT = {"png": ".png", "jpeg": ".jpg", "webp": ".webp"}
+
+ORIENTATION = 0x0112  # EXIF 회전 정보
 
 
 @dataclass(frozen=True)
@@ -157,13 +159,18 @@ def _is_image(n: PurePosixPath) -> bool:
 def _files(bundle: Bundle, changed: Mapping[PurePosixPath, bytes | Path], opts: ExportOptions, lang: str,
            title: str, pages_only: bool) -> Iterator[tuple[PurePosixPath, bytes]]:
     """출력할 (이름, 바이트)를 읽는 순서대로. 하나씩 읽어 메모리에 한꺼번에 올리지 않는다."""
-    used: set[PurePosixPath] = set()
+    used: set[str] = set()
 
     def unique(n: PurePosixPath) -> PurePosixPath:
-        # 포맷을 바꾸면 a.png와 a.jpg가 둘 다 a.webp가 될 수 있다: 뒤의 것은 원래 확장자를 이름에 남긴다
-        if n in used:
+        # 포맷을 바꾸면 a.png와 a.jpg가 둘 다 a.webp가 될 수 있다: 뒤의 것은 원래 확장자를 이름에 남긴다.
+        # 대소문자만 다른 이름(P1.png, p1.png)도 macOS·Windows에서는 같은 파일이다
+        if str(n).casefold() in used:
             n = n.with_name(f"{n.stem}_{n.suffix.lstrip('.')}{n.suffix}")
-        used.add(n)
+        k = 2
+        while str(n).casefold() in used:
+            n = n.with_name(f"{n.stem}_{k}{n.suffix}")
+            k += 1
+        used.add(str(n).casefold())
         return n
 
     for n in bundle.names:
@@ -249,10 +256,13 @@ class _Pdf:
 
     def page(self, data: bytes) -> None:
         with Image.open(io.BytesIO(data)) as im:
-            w, h = im.size
             dpi = im.info.get("dpi", (0, 0))[0] or 0
             fmt, mode = im.format, im.mode
-            if fmt == "JPEG" and mode in ("L", "RGB"):
+            turned = im.getexif().get(ORIENTATION, 1) not in (0, 1)  # PDF 보기는 EXIF 회전을 모른다: 세워서 넣는다
+            if turned:
+                im = ImageOps.exif_transpose(im)
+            w, h = im.size
+            if fmt == "JPEG" and mode in ("L", "RGB") and not turned:
                 stream, filt, colors = data, b"/DCTDecode", (1 if mode == "L" else 3)
                 parms = b""
             else:  # 무손실: PNG로 인코딩해 그 IDAT(필터를 거친 줄 + zlib)를 그대로 FlateDecode로 넣는다
@@ -289,6 +299,7 @@ class _Pdf:
 
 def _flatten(im: Image.Image) -> Image.Image:
     """투명한 부분은 흰 바탕에 얹는다 (PDF 페이지는 종이)."""
+    im = eight_bit(im)
     if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
         rgba = im.convert("RGBA")
         bg = Image.new("RGB", im.size, (255, 255, 255))

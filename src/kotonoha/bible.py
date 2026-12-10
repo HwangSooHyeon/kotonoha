@@ -66,6 +66,14 @@ def _strs(v) -> list[str]:
     return [x.strip() for x in v if isinstance(x, str) and x.strip()] if isinstance(v, list) else []
 
 
+LIST_MAX = 2000  # 한 칸에 이보다 많은 인물·용어는 없다: 손으로 고치거나 깨진 파일이 끝없이 길어도 버틴다
+
+
+def _list(v) -> list:
+    """설정집 칸의 목록. 목록이 아니면(숫자·글자 등) 빈 목록, 너무 길면 앞부분만."""
+    return v[:LIST_MAX] if isinstance(v, list) else []
+
+
 def _slug(name: str, taken: set[str]) -> str:
     base = re.sub(r"[^0-9a-z]+", "_", name.lower()).strip("_") or "c"
     out, n = base, 1
@@ -79,7 +87,7 @@ def normalize(raw: dict | None) -> dict:
     """AI 응답이나 화면에서 온 설정집을 정해진 모양으로. 모르는 칸은 버리고, 빠진 칸은 빈 값으로."""
     raw = raw if isinstance(raw, dict) else {}
     chars, ids = [], set()
-    for c in raw.get("characters") or []:
+    for c in _list(raw.get("characters")):
         if not isinstance(c, dict):
             continue
         cid = _s(c.get("id"))
@@ -95,12 +103,12 @@ def normalize(raw: dict | None) -> dict:
             "visual_cues": _s(c.get("visual_cues")),
         })
     stories, sids = [], set()
-    for s in raw.get("stories") or []:
+    for s in _list(raw.get("stories")):
         if isinstance(s, dict) and (sid := _s(s.get("id"))) and sid not in sids:
             sids.add(sid)
             stories.append({"id": sid, "title": _s(s.get("title")), "summary": _s(s.get("summary"))})
     rels, rkeys = [], set()
-    for r in raw.get("address_relations") or []:
+    for r in _list(raw.get("address_relations")):
         if not isinstance(r, dict) or not _s(r.get("from")) or not _s(r.get("to")):
             continue
         rel = {
@@ -115,7 +123,7 @@ def normalize(raw: dict | None) -> dict:
             rkeys.add(k)
             rels.append(rel)
     terms, tkeys = [], set()
-    for t in raw.get("terms") or []:
+    for t in _list(raw.get("terms")):
         if isinstance(t, dict) and (src := _s(t.get("source"))) and src not in tkeys:
             tkeys.add(src)
             terms.append({"source": src, "target": _s(t.get("target")), "note": _s(t.get("note"))})
@@ -163,14 +171,14 @@ def localize(b: dict, loc: dict) -> dict:
     out = copy.deepcopy(b)
     if not isinstance(loc, dict):
         return out
-    names = {_s(c.get("id")): _s(c.get("name_target")) for c in loc.get("characters") or [] if isinstance(c, dict)}
+    names = {_s(c.get("id")): _s(c.get("name_target")) for c in _list(loc.get("characters")) if isinstance(c, dict)}
     for c in out["characters"]:
         c["name_target"] = c["name_target"] or names.get(c["id"], "")
     rels = {rel_key({"story": _s(r.get("story")), "from": _s(r.get("from")), "to": _s(r.get("to"))}):
-            _s(r.get("target_rendering")) for r in loc.get("address_relations") or [] if isinstance(r, dict)}
+            _s(r.get("target_rendering")) for r in _list(loc.get("address_relations")) if isinstance(r, dict)}
     for r in out["address_relations"]:
         r["target_rendering"] = r["target_rendering"] or rels.get(rel_key(r), "")
-    terms = {_s(t.get("source")): _s(t.get("target")) for t in loc.get("terms") or [] if isinstance(t, dict)}
+    terms = {_s(t.get("source")): _s(t.get("target")) for t in _list(loc.get("terms")) if isinstance(t, dict)}
     for t in out["terms"]:
         t["target"] = t["target"] or terms.get(t["source"], "")
     out["style_notes"] = out["style_notes"] or _s(loc.get("style_notes"))

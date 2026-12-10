@@ -903,14 +903,23 @@ class Library:
         j = self.job(job_id)
         running = j.status == RUNNING
         if j.finished:
-            if running:
-                return self.pause(job_id, "stop")  # 실행기가 멈추면 settle_stopped가 완료로 돌린다
-            return self._set(job_id, (QUEUED, WAITING, PAUSED, FAILED), status=DONE, resume_at=None, pause_reason="",
-                             error="")
+            self.drop_revision(job_id)  # 설정집 수정에 따른 다시 번역은 그만둔다: 지금 번역을 새 설정집 것으로 친다
+            if running and self._set(job_id, (RUNNING,), status=PAUSED, pause_reason="stop", resume_at=None):
+                return True  # 실행기가 멈추면 settle_stopped가 완료로 돌린다
+            return self._set(job_id, (QUEUED, WAITING, PAUSED, FAILED, RUNNING), status=DONE, resume_at=None,
+                             pause_reason="", error="")
         ok = self._set(job_id, (*UNFINISHED,), status=CANCELLED, resume_at=None)
         if ok and not running:  # 돌고 있으면 실행기가 멈추면서 치운다
             self.clear_staging(job_id)
         return ok
+
+    def drop_revision(self, job_id: int) -> None:
+        """고치기를 그만둔 끝난 작업: 옛 설정집으로 번역한 대사를 지금 설정집 것으로 친다 (다시 대기열에 들어도 다시 번역하지 않게)."""
+        j = self.job(job_id)
+        if j.bible_version is not None:
+            with self._tx() as db:
+                db.execute("UPDATE translation SET bible_version=? WHERE job_id=? AND (bible_version IS NULL OR "
+                           "bible_version<?)", (j.bible_version, job_id, j.bible_version))
 
     def unexported_done(self) -> list[int]:
         """끝났는데 고친 것을 아직 내보내지 않은 작업."""

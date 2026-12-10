@@ -209,3 +209,64 @@ def test_pdf_jobs_keep_their_rendered_pages_for_later_edits(done):
     assert j.output.suffix == ".pdf" and len(pdf_pages(j.output.read_bytes())) == 3
     staged = lib.staging_dir(job.id)
     assert "1.png" in {p.name for p in staged.rglob("*")}  # PDF에서는 페이지를 다시 꺼낼 수 없어서 남겨 둔다
+
+
+def _odd_pages(root):
+    """스캔·사진에서 흔한 형식: CMYK JPEG, 16비트 흑백 PNG, 세로로 찍어 EXIF 회전 정보가 있는 JPEG."""
+    root.mkdir(parents=True)
+    buf = io.BytesIO()
+    Image.new("CMYK", (40, 60), (0, 0, 0, 255)).save(buf, "JPEG")
+    (root / "1.jpg").write_bytes(buf.getvalue())
+    ramp = (np.arange(50 * 40, dtype=np.uint32) * 65535 // (50 * 40 - 1)).astype(np.uint16).reshape(50, 40)
+    buf = io.BytesIO()
+    Image.fromarray(ramp).save(buf, "PNG")
+    (root / "2.png").write_bytes(buf.getvalue())
+    photo = Image.new("RGB", (80, 40), (90, 90, 90))
+    photo.paste((255, 0, 0), (0, 0, 10, 40))  # 왼쪽 끝이 빨강: 6(시계 방향 90도)으로 세우면 위가 빨강
+    ex = Image.Exif()
+    ex[0x0112] = 6
+    buf = io.BytesIO()
+    photo.save(buf, "JPEG", exif=ex.tobytes(), quality=95)
+    (root / "3.jpg").write_bytes(buf.getvalue())
+    return read_bundle(root)
+
+
+def test_sixteen_bit_gray_pages_are_not_washed_out(tmp_path):
+    b = _odd_pages(tmp_path / "v")
+    img = canvases(b)[1].image()
+    assert 100 < img.mean() < 155  # 0~65535 그러데이션: 거의 흰색(254)이 아니라 가운데쯤
+
+
+@pytest.mark.parametrize("image", ["png", "webp", "jpeg"])
+def test_saving_all_pages_in_another_format_handles_cmyk_and_16_bit(tmp_path, image):
+    b = _odd_pages(tmp_path / "v")
+    out = export(b, {}, tmp_path / "out", ExportOptions(form="folder", image=image, scope="all"))
+    ext = {"png": ".png", "webp": ".webp", "jpeg": ".jpg"}[image]
+    with Image.open(out / f"2{ext}") as im:
+        assert 100 < np.asarray(im.convert("L")).mean() < 155
+    with Image.open(out / f"1{ext}") as im:
+        assert np.asarray(im.convert("RGB")).mean() < 60  # CMYK 검정이 검정으로
+
+
+def test_redrawn_photo_pages_keep_their_orientation_and_pdf_pages_stand_up(tmp_path):
+    b = _odd_pages(tmp_path / "v")
+    c = canvases(b)[2]
+    img = c.image()
+    img[20:24, 40:44] = 0
+    (piece,) = c.write_back(img)
+    with Image.open(io.BytesIO(piece.data)) as im:
+        assert im.getexif().get(0x0112) == 6  # 고친 페이지만 눕지 않게
+    out = export(b, {piece.rel_path: piece.data}, tmp_path / "o.pdf", ExportOptions(form="pdf"))
+    boxes = re.findall(rb"/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]", out.read_bytes())
+    w, h = (float(v) for v in boxes[2])
+    assert h > w  # 가로로 찍힌 80x40을 세워서 40x80 페이지로
+
+
+def test_names_differing_only_in_case_do_not_overwrite_each_other(tmp_path):
+    root = tmp_path / "v"
+    root.mkdir()
+    (root / "P1.JPG").write_bytes(jpeg())
+    (root / "p1.png").write_bytes(png())
+    out = export(read_bundle(root), {}, tmp_path / "o.cbz", ExportOptions(form="cbz", image="png", scope="all"))
+    names = [n.casefold() for n in zipfile.ZipFile(out).namelist()]
+    assert len(names) == len(set(names)) == 2

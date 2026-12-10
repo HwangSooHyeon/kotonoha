@@ -332,10 +332,10 @@ def test_edits_left_unexported_when_the_app_quit_are_exported_at_the_next_start(
     lib._update("UPDATE job SET exported_at=NULL WHERE id=?", (job.id,))
     w, _, _ = editor(lib)
     poked = []
-    w.poke = poked.append
+    w.poke = lambda job_id, requeue=True: poked.append((job_id, requeue))
     w.start()
     w.stop()
-    assert poked == [job.id]
+    assert poked == [(job.id, False)]  # 밀린 내보내기만: 지금 못 하면 대기열로 돌리지 않는다
 
 
 def test_a_finished_job_settled_by_the_runner_is_exported(done):
@@ -345,9 +345,23 @@ def test_a_finished_job_settled_by_the_runner_is_exported(done):
     lib, job, _ = done
     w, _, _ = editor(lib)
     poked = []
-    w.poke = poked.append
+    w.poke = lambda job_id, requeue=True: poked.append((job_id, requeue))
     w.start()
     lib._update("UPDATE job SET exported_at=NULL WHERE id=?", (job.id,))
     w.runner.events.publish(JobEvent(job.id, "status", DONE))
     w.stop()
-    assert poked[-1:] == [job.id]
+    assert poked[-1:] == [(job.id, False)]
+
+
+def test_stopping_a_revision_does_not_come_back_when_the_app_cannot_run_it_now(done):
+    """로그인이 풀려 실행기가 멈춘 동안 '고치기 그만두기'를 눌러도, 그만둔 다시 번역이 대기열로 돌아오지 않는다."""
+    lib, job, _ = done
+    lib.reopen(job.id)
+    lib._update("UPDATE translation SET bible_version=0 WHERE job_id=?", (job.id,))  # 옛 설정집으로 번역한 대사
+    lib._update("UPDATE job SET exported_at=NULL WHERE id=?", (job.id,))
+    assert lib.stale_count(job.id, lib.job(job.id).bible_version) > 0
+    assert lib.cancel(job.id) and lib.job(job.id).status == DONE
+    assert lib.stale_count(job.id, lib.job(job.id).bible_version) == 0  # 지금 번역을 새 설정집 것으로 친다
+    w, _, _ = editor(lib, can_run=False)
+    w.poke(job.id, requeue=False)
+    assert lib.job(job.id).status == DONE

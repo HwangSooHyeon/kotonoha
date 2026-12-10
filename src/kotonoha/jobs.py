@@ -333,13 +333,13 @@ class EditWorker:
     def _on_runner_event(self, ev: JobEvent) -> None:
         """실행기가 끝난 작업을 '완료'로 돌렸는데 고친 것을 아직 내보내지 않았으면(고치기를 그만둔 작업) 마저 내보낸다."""
         if ev.kind == "status" and ev.status == DONE and self._thread.is_alive() and not self.lib.job(ev.job_id).exported:
-            self.poke(ev.job_id)
+            self.poke(ev.job_id, requeue=False)
 
     def start(self) -> None:
         self._thread.start()
         # 지난번에 고친 뒤 내보내기 전에 꺼졌거나(조용히 기다리는 2초 안), 고치기를 그만둔 끝난 작업: 지금 마저 내보낸다
         for job_id in self.lib.unexported_done():
-            self.poke(job_id)
+            self.poke(job_id, requeue=False)
 
     def stop(self, timeout: float = 3.0) -> None:
         with self._cv:
@@ -348,9 +348,11 @@ class EditWorker:
         if self._thread.is_alive():
             self._thread.join(timeout)
 
-    def poke(self, job_id: int) -> None:
+    def poke(self, job_id: int, requeue: bool = True) -> None:
+        """requeue=False: 여기서 지금 할 수 없으면 대기열로 넘기지 않고 그냥 둔다 (밀린 내보내기만 — 다음에 켤 때 다시 본다).
+        고치기를 그만둔 작업이 대기열로 돌아가 그만둔 일을 다시 하지 않게."""
         if not self.can_run():
-            if self.lib.reopen(job_id):
+            if requeue and self.lib.reopen(job_id):
                 self.on_requeue()
             return
         with self._cv:
