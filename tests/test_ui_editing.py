@@ -87,3 +87,38 @@ def test_a_line_once_selected_does_not_stay_highlighted():
     stage = CODE[CODE.index('className={`edit-scroll'):]
     stage = stage[: stage.index("ref={stage}") + 400]
     assert "e.target === el" in stage and "setSelected([])" in stage and "!onBar" in stage
+
+
+def _ui(name: str) -> str:
+    text = (Path(__file__).parents[1] / "ui" / "src" / name).read_text(encoding="utf-8")
+    return re.sub(r"/\*.*?\*/", "", re.sub(r"(?<![:\"'])//[^\n]*", "", text), flags=re.DOTALL)
+
+
+def test_result_view_lines_are_not_clickable():
+    # 결과 보기에서 대사를 눌러 고정하던 것은 뜻이 없고, 편집으로 넘어가도 강조가 남았다: 누르기는 편집 중에만
+    viewer = _ui("Viewer.tsx")
+    assert "pinned" not in viewer and "setPinned" not in viewer
+    assert "onPick={inEdit ? (id) => setSelected([id]) : undefined}" in viewer
+    css = _ui("styles.css")
+    item = css[css.index(".review-item {"):]
+    assert "cursor: pointer" not in item[: item.index("}")]  # 누를 수 없는 줄은 손가락 모양이 아니다
+
+
+def test_settings_stack_on_top_of_the_screen_below():
+    # 설정은 보던 화면 위에 쌓인다: 밑 화면을 그대로 두고(편집 중·쪽·스크롤) 닫으면 그 상태로 돌아간다
+    app = _ui("App.tsx")
+    assert 'const base: View = view.kind === "setup" && view.from ? view.from : view;' in app
+    body = app[app.index("ref={scroller}"): app.index('{view.kind === "setup" && view.from && (')]
+    assert "view.kind ===" not in body  # 밑 화면은 base로만 그린다 (설정을 열어도 바뀌지 않는다)
+    assert "paused={over || settingsOver}" in body
+    assert "<Setup first={false} onDone={() => setView(view.from!)} />" in app
+
+
+def test_round_boxes_keep_the_scrollbar_off_their_corners():
+    css = _ui("styles.css")
+    for sel in (".rail::-webkit-scrollbar-track", ".review::-webkit-scrollbar-track", ".popover::-webkit-scrollbar-track"):
+        assert sel in css
+    # 패널 칸이 패널 그림자를 사각형으로 자르지 않는다
+    slot = css[css.index(".side-slot {"):]
+    slot = slot[: slot.index("}")]
+    assert "overflow: hidden" not in slot and "clip-path: inset(" in slot

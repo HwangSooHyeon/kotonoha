@@ -460,8 +460,8 @@ def test_the_screen_under_the_search_stays_alive_and_comes_back_as_it_was():
     assert re.search(r'\{over && \(\n\s*<div ref=\{searchLayer\} className="content search-layer">', APP)
     assert "setOverNow(false);\n        setViewNow(v);" in APP  # 다른 화면으로 옮기면 덮개를 걷는다
     assert 'onClick={() => (over ? search("") : goBack())}' in APP  # 덮개에서 뒤로 = 지우기
-    assert "const under = useScrolledUnder(over ? searchLayer : scroller" in APP
-    assert "paused={over}" in APP
+    assert "const under = useScrolledUnder(over ? searchLayer : settingsOver ? settingsLayer : scroller" in APP
+    assert "paused={over || settingsOver}" in APP
     viewer = (ROOT / "ui" / "src" / "Viewer.tsx").read_text(encoding="utf-8")
     assert 'if (paused || t.tagName === "INPUT"' in viewer and "}, [pages.length, editing, paused]);" in viewer
     assert re.search(r"(?m)^\.content\.under-search \{\n  visibility: hidden;\n\}", CSS)
@@ -494,7 +494,7 @@ def test_presets_follow_one_rule_for_both_companies_and_empty_library_does_not_s
     assert "const allDone = baseReady && c.ready && c.notice_seen;" in setup
     assert "const anyAi = c.claude_ready || c.openai.ready;" in setup and "done={anyAi}" in setup
     assert "anyAi && !c.ready && m.presetTitle" in setup and "done={anyAi && c.ready}" in setup
-    assert "if (view.first) setFinished(true);" in APP
+    assert "if (base.first) setFinished(true);" in APP
     assert "{!s.ai_ready\n            ? m.noAnyAi" in APP
     css = (ROOT / "ui" / "src" / "styles.css").read_text(encoding="utf-8")
     assert ".content:has(> .empty) {\n  display: flex;\n  flex-direction: column;" in css and ".content > .empty {\n  flex: 1;\n  height: auto;" in css

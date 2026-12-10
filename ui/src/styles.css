@@ -223,6 +223,25 @@ img {
 }
 .content::-webkit-scrollbar-track {
   margin-top: var(--band);
+  margin-bottom: 16px; /* 창 아래 모서리의 굴곡 */
+}
+/* 둥근 상자의 스크롤 막대는 모서리 굴곡이 끝난 곳에서 시작해 굴곡이 시작하는 곳에서 멈춘다: 막대가 상자보다 짧다 */
+.rail::-webkit-scrollbar-track,
+.review::-webkit-scrollbar-track {
+  margin: 16px;
+}
+.popover::-webkit-scrollbar-track {
+  margin: var(--radius);
+}
+.sheet-body:last-child::-webkit-scrollbar-track {
+  margin-bottom: var(--radius);
+}
+.stage.strip::-webkit-scrollbar-track,
+.edit-scroll::-webkit-scrollbar-track {
+  margin: 6px;
+}
+.setup-log pre::-webkit-scrollbar-track {
+  margin: 10px;
 }
 
 /* ---------- 공용 ---------- */
@@ -1357,7 +1376,9 @@ textarea.field {
 .side-slot {
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  /* 열고 닫는 동안 왼쪽만 자른다. 다 열리면 패널 그림자가 잘리지 않게 바깥까지 보인다
+     (overflow: hidden이면 그림자가 칸 모양 사각형으로 잘려 패널 뒤에 네모가 보였다) */
+  clip-path: inset(-64px -64px -64px calc((var(--panel) - 1) * 64px));
   display: flex;
   justify-content: flex-end; /* 오른쪽 끝에 붙여 두어 밀려 나오는 것처럼 보인다 */
 }
@@ -1589,13 +1610,15 @@ textarea.field {
   letter-spacing: 0.02em;
 }
 .review-item {
-  cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: 4px;
   padding: 9px 10px;
   border-radius: 11px;
   transition: background var(--dur-fast) var(--ease);
+}
+.review-item.pick {
+  cursor: pointer;
 }
 .review-item.on,
 .review-item:hover {

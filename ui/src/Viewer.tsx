@@ -216,14 +216,13 @@ function Compare({ job, page, regions, hover, mode }: { job: Job; page: PageItem
   );
 }
 
-function ReviewPanel({ regions, missing, hover, setHover, pinned, setPinned, names, editing, onDrawMissing, onDismissMissing }: {
+function ReviewPanel({ regions, missing, hover, setHover, onPick, names, editing, onDrawMissing, onDismissMissing }: {
   names: Map<string, string>;
   regions: Region[];
   missing: Missing[];
   hover: number | null;
   setHover: (id: number | null) => void;
-  pinned: number | null;
-  setPinned: (id: number | null) => void;
+  onPick?: (id: number) => void; // 편집 중에만: 누르면 그 영역을 고른다 (결과 보기에서는 누를 것이 없다)
   editing?: boolean;
   onDrawMissing?: () => void;
   onDismissMissing?: (id: number) => void;
@@ -237,12 +236,15 @@ function ReviewPanel({ regions, missing, hover, setHover, pinned, setPinned, nam
   const item = (r: Region) => (
     <div
       key={r.id}
-      className={`review-item${hover === r.id || pinned === r.id ? " on" : ""}${r.treatment === "ignore" ? " off" : ""}`}
+      className={`review-item${onPick ? " pick" : ""}${hover === r.id ? " on" : ""}${r.treatment === "ignore" ? " off" : ""}`}
       onMouseEnter={() => setHover(r.id)}
       onMouseLeave={() => setHover(null)}
-      onClick={() => setPinned(pinned === r.id && !editing ? null : r.id)}
-      role="button"
-      tabIndex={0}
+      {...(onPick && {
+        onClick: () => onPick(r.id),
+        onKeyDown: (e: React.KeyboardEvent) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onPick(r.id)),
+        role: "button",
+        tabIndex: 0,
+      })}
     >
       <div className="row gap-sm baseline">
         <span className="tagnum">{r.id}</span>
@@ -323,13 +325,11 @@ function SideSlot({ open, children }: { open: boolean; children: React.ReactNode
 export function Viewer({
   jobId,
   startCanvas,
-  onPage,
   onBible,
   paused,
 }: {
   jobId: number;
   startCanvas?: number;
-  onPage?: (canvas: number) => void; // 보고 있는 쪽 (설정에 다녀와도 그 쪽으로 돌아오게)
   onBible: (target: Lang) => void;
   paused?: boolean; // 검색 덮개 밑에 숨어 있다: 키를 받지 않는다 (덮개를 걷으면 그대로 이어진다)
 }) {
@@ -350,7 +350,6 @@ export function Viewer({
   const [panel, setPanel] = useState(() => stored("viewer-panel", "on") === "on");
   const lastSide = useRef<"inspector" | "review" | null>(null);
   const [hover, setHover] = useState<number | null>(null);
-  const [pinned, setPinned] = useState<number | null>(null); // 눌러서 고정한 영역 (마우스를 떼도 상자를 보인다)
   const [onlyFlagged, setOnlyFlagged] = useState(false);
   // 편집 (M5)
   const [editing, setEditing] = useState(false);
@@ -367,10 +366,6 @@ export function Viewer({
       if (i >= 0) setIndex(i);
     }
   }, [startCanvas, pages.length]);
-  const shownCanvas = pages[index]?.canvas_id;
-  useEffect(() => {
-    if (shownCanvas !== undefined) onPage?.(shownCanvas);
-  }, [shownCanvas, onPage]);
 
   const setMode = (m: Mode) => {
     setModeState(m);
@@ -395,7 +390,6 @@ export function Viewer({
   const edit = useEdit(jobId, page?.canvas_id ?? -1);
   const resetEdit = edit.reset;
   useEffect(() => {
-    setPinned(null);
     setHover(null);
     setSelected([]);
     resetEdit(); // 지난 페이지에서 보내던 고치기 상태(저장 중 표시)를 다음 페이지에 남기지 않는다
@@ -526,7 +520,7 @@ export function Viewer({
         ) : (
           <>
             {editing && !canEdit && <div className="glass pending-note edit-blocked">{m.editAfterTranslate}</div>}
-            <Compare key={mode} job={job} page={page} regions={regions} hover={hover ?? pinned} mode={mode} />
+            <Compare key={mode} job={job} page={page} regions={regions} hover={hover} mode={mode} />
           </>
         )}
       </div>
@@ -541,8 +535,7 @@ export function Viewer({
             missing={detail.data?.missing ?? []}
             hover={hover}
             setHover={setHover}
-            pinned={pinned}
-            setPinned={inEdit ? (id) => id !== null && setSelected([id]) : setPinned}
+            onPick={inEdit ? (id) => setSelected([id]) : undefined}
             names={names}
             editing={!!inEdit}
             onDrawMissing={inEdit ? () => setTool("add") : undefined}

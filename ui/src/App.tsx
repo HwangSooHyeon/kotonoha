@@ -350,12 +350,13 @@ export default function App() {
     openImport(r.paths);
   };
   const viewJob = (job: Job) => setView({ kind: "viewer", jobId: job.id, workId: job.work_id });
-  // 설정은 어느 화면에서든 열 수 있다. 닫으면(뒤로·완료) 열기 직전 화면으로 돌아간다. 결과 보기는 보던 쪽으로.
-  const lastCanvas = useRef<Record<number, number>>({});
-  const resume = (v: View): View => (v.kind === "viewer" ? { ...v, canvas: lastCanvas.current[v.jobId] ?? v.canvas } : v);
+  // 설정은 어느 화면에서든 열 수 있다. 닫으면(뒤로·완료) 열기 직전 화면으로 그 상태 그대로 돌아간다.
+  // 설정은 보던 화면 위에 덮어 연다(쌓기): 밑 화면은 숨겨 둔 채 그대로 살아 있고, 닫으면 그 상태로 돌아간다(꺼내기)
+  const settingsOver = view.kind === "setup" && !!view.from;
+  const base: View = view.kind === "setup" && view.from ? view.from : view;
   const back = (): View =>
     view.kind === "setup" && view.from
-      ? resume(view.from)
+      ? view.from
       : view.kind === "viewer" || view.kind === "bible"
         ? { kind: "work", id: view.workId }
         : { kind: "library" };
@@ -418,8 +419,9 @@ export default function App() {
   const band = useRef<HTMLElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const searchLayer = useRef<HTMLDivElement>(null);
+  const settingsLayer = useRef<HTMLDivElement>(null);
   useDragZone(band);
-  const under = useScrolledUnder(over ? searchLayer : scroller, over ? "search" : view);
+  const under = useScrolledUnder(over ? searchLayer : settingsOver ? settingsLayer : scroller, over ? "search" : view);
 
   return (
     <main className="app" data-engine={health.data ? "ok" : health.error ? "error" : "pending"}>
@@ -464,21 +466,21 @@ export default function App() {
       {/* 검색 덮개가 있는 동안 밑 화면은 보이지 않고 누를 수 없지만 그대로 살아 있다 (걷으면 그 상태로 돌아온다) */}
       <div
         ref={scroller}
-        className={`${view.kind === "viewer" ? "content content-full" : "content"}${over ? " under-search" : ""}`}
-        inert={over}
-        aria-hidden={over || undefined}
+        className={`${base.kind === "viewer" ? "content content-full" : "content"}${over || settingsOver ? " under-search" : ""}`}
+        inert={over || settingsOver}
+        aria-hidden={over || settingsOver || undefined}
       >
-        {view.kind !== "viewer" && view.kind !== "setup" && <StatusBanners onSetup={openSetup} />}
-        {view.kind === "setup" && (
+        {base.kind !== "viewer" && base.kind !== "setup" && <StatusBanners onSetup={openSetup} />}
+        {base.kind === "setup" && (
           <Setup
-            first={view.first}
+            first={base.first}
             onDone={() => {
-              if (view.first) setFinished(true);
-              setView(view.first || !view.from ? { kind: "library" } : resume(view.from));
+              if (base.first) setFinished(true);
+              setView({ kind: "library" });
             }}
           />
         )}
-        {view.kind === "library" && (
+        {base.kind === "library" && (
           <Library
             onOpen={(id) => setView({ kind: "work", id })}
             onPick={pick}
@@ -487,33 +489,43 @@ export default function App() {
             query={query}
           />
         )}
-        {view.kind === "work" && (
+        {base.kind === "work" && (
           <WorkView
-            workId={view.id}
+            workId={base.id}
             onView={viewJob}
-            onBible={() => setView({ kind: "bible", workId: view.id })}
+            onBible={() => setView({ kind: "bible", workId: base.id })}
             onDeleted={() => setView({ kind: "library" })}
           />
         )}
-        {view.kind === "bible" && (
+        {base.kind === "bible" && (
           <BibleScreen
-            workId={view.workId}
-            target={view.target}
-            file={view.file}
-            onOpenPage={(jobId, canvas) => setView({ kind: "viewer", jobId, workId: view.workId, canvas })}
+            workId={base.workId}
+            target={base.target}
+            file={base.file}
+            onOpenPage={(jobId, canvas) => setView({ kind: "viewer", jobId, workId: base.workId, canvas })}
           />
         )}
-        {view.kind === "viewer" && (
+        {base.kind === "viewer" && (
           <Viewer
-            key={`${view.jobId}:${view.canvas ?? ""}`}
-            jobId={view.jobId}
-            startCanvas={view.canvas}
-            onPage={(canvas) => (lastCanvas.current[view.jobId] = canvas)}
-            paused={over}
-            onBible={(target) => setView({ kind: "bible", workId: view.workId, target })}
+            key={`${base.jobId}:${base.canvas ?? ""}`}
+            jobId={base.jobId}
+            startCanvas={base.canvas}
+            paused={over || settingsOver}
+            onBible={(target) => setView({ kind: "bible", workId: base.workId, target })}
           />
         )}
       </div>
+
+      {view.kind === "setup" && view.from && (
+        <div
+          ref={settingsLayer}
+          className={`content search-layer${over ? " under-search" : ""}`}
+          inert={over}
+          aria-hidden={over || undefined}
+        >
+          <Setup first={false} onDone={() => setView(view.from!)} />
+        </div>
+      )}
 
       {over && (
         <div ref={searchLayer} className="content search-layer">
