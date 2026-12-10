@@ -134,7 +134,7 @@ jobs:
         run: |
           NO_AT_BRIDGE=1 xvfb-run -a dist/Kotonoha/Kotonoha --self-test-ui --self-test-out selftest-ui.json
           cat selftest-ui.json
-          grep -q '"renderer": "gtk"' selftest-ui.json
+          grep -q '"renderer": "gtkwebkit2"' selftest-ui.json
       - name: AppImage
         run: |
           v=$(uv run python -c "import kotonoha; print(kotonoha.__version__)")
@@ -142,7 +142,7 @@ jobs:
           packaging/linux/build-appimage.sh "$v"
           NO_AT_BRIDGE=1 APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a "dist/Kotonoha-$v-linux-x86_64.AppImage" --self-test-ui --self-test-out appimage-ui.json
           cat appimage-ui.json
-          grep -q '"renderer": "gtk"' appimage-ui.json
+          grep -q '"renderer": "gtkwebkit2"' appimage-ui.json
       - name: LGPL sources (PyGObject, pycairo, libgirepository-1.0, AppImage runtime)
         run: |
           # 싣는 LGPL 부품의 소스를 릴리스에 함께 올린다 (ADR-0009). 판은 uv.lock과 빌드에 쓴 Ubuntu 패키지 그대로
@@ -201,7 +201,7 @@ jobs:
         run: |
           app=$(ls rel/Kotonoha-*-linux-x86_64.AppImage) && chmod +x "$app"
           cd /tmp && xvfb-run -a "$OLDPWD/$app" --self-test-ui --self-test-out ui.json; r=$?
-          cat ui.json; [ $r -eq 0 ] && grep -q '"renderer": "gtk"' ui.json
+          cat ui.json; [ $r -eq 0 ] && grep -q '"renderer": "gtkwebkit2"' ui.json
       - name: without WebKitGTK it says what to install
         if: matrix.name == 'none'
         env: { APPIMAGE_EXTRACT_AND_RUN: "1" }
