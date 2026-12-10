@@ -22,6 +22,7 @@ def test_icon_files_cover_every_size_each_os_asks_for():
     win = Image.open(ICONS / "icon.ico")
     assert {(16, 16), (32, 32), (48, 48), (256, 256)} <= set(win.info["sizes"])
     assert Image.open(ICONS / "icon-512.png").size == (512, 512)
+    assert Image.open(ROOT / "ui" / "public" / "app-icon.png").size == (168, 168)  # 로그인 확인 페이지
 
 
 def test_macos_icon_keeps_apples_margin_and_windows_icon_fills_the_canvas():

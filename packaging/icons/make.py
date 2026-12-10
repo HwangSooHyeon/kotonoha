@@ -5,8 +5,10 @@
 - icon.icns (macOS): Apple 앱 아이콘 틀. 1024 캔버스 가운데 824px 둥근 사각형 + 옅은 그림자 (다른 앱과 같은 크기로 보이게).
 - icon.ico (Windows): 둥근 사각형을 캔버스에 가득. 16~256px.
 - icon-512.png (Linux): AppImage·창 아이콘. Windows와 같은 모양.
+- ui/public/app-icon.png: 로그인 확인 페이지(브라우저)의 168px 아이콘. 모서리 반지름 40 (Figma 화면과 같다).
 
 원본을 바꾸면(Figma 51:309, kotonoha-figma/scripts/37-export-app-icon-1024.js) 이것을 다시 돌려 결과를 함께 커밋한다.
+2026-12-11: 마스코트가 작다는 의견에 따라 원본을 마스코트 가운데 기준 1.4배 판으로 바꿨다 (Figma에도 반영, kotonoha-figma/scripts/39).
 """
 
 from __future__ import annotations
@@ -65,7 +67,8 @@ def main() -> None:
     flat = rounded(src, 1024, 0.225)  # Windows·Linux: 캔버스에 가득 찬 둥근 사각형 (Figma 아이콘과 같은 비율 30/132)
     flat.save(HERE / "icon.ico", sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)])
     flat.resize((512, 512), Image.LANCZOS).save(HERE / "icon-512.png", optimize=True)
-    print("icon.icns, icon.ico, icon-512.png")
+    rounded(src, 168, 40 / 168).save(HERE.parents[1] / "ui" / "public" / "app-icon.png", optimize=True)
+    print("icon.icns, icon.ico, icon-512.png, ui/public/app-icon.png")
 
 
 if __name__ == "__main__":
