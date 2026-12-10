@@ -1716,7 +1716,6 @@ textarea.field {
 }
 .bible-lede {
   margin: 0;
-  max-width: 720px;
 }
 .bible-section {
   padding: 16px 18px 18px;
@@ -1734,8 +1733,7 @@ textarea.field {
 }
 .prose {
   margin: 0;
-  line-height: 1.6;
-  max-width: 760px;
+  line-height: 1.6; /* 폭은 칸을 다 쓴다: 설정집 전체가 1080px까지라 줄이 지나치게 길어지지 않는다 */
 }
 textarea.field.prose-field {
   width: 100%;

@@ -97,3 +97,6 @@ def test_labels_that_wrapped_or_were_cut_now_fit():
     # 경로: 글자 단위가 아니라 구분자 뒤에서
     path = block(".export-path")
     assert "break-all" not in path and "keep-all" in path
+    # 설정집 줄거리·안내: 칸이 넓은데 760·720px에서 꺾여 오른쪽이 비었다 (12-10 기기 확인) → 칸을 다 쓴다
+    assert "max-width" not in block(".prose") and "max-width" not in block(".bible-lede")
+    assert "max-width: 1080px" in block(".bible")
