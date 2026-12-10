@@ -303,3 +303,68 @@ def test_a_dark_16_bit_page_stays_dark():
 
     im = Image.fromarray(np.full((4, 4), 200, np.uint16)).convert("I;16")
     assert np.asarray(eight_bit(im)).max() <= 1  # 200/65535은 거의 검정
+
+
+def test_rotated_photo_pages_are_redrawn_upright_in_pdf_not_passed_through(tmp_path):
+    b = _odd_pages(tmp_path / "v")
+    pdf = export(b, {}, tmp_path / "o.pdf", ExportOptions(form="pdf")).read_bytes()
+    assert b"/DCTDecode" not in pdf  # 눕힌 JPEG 바이트를 그대로 넣지 않는다 (CMYK도 다시 그린다)
+
+
+@pytest.mark.parametrize(("image", "quality"), [("png", 0), ("webp", 80), ("jpeg", 80)])
+def test_photo_orientation_survives_every_output_format(tmp_path, image, quality):
+    b = _odd_pages(tmp_path / "v")
+    out = export(b, {}, tmp_path / "o", ExportOptions(form="folder", image=image, quality=quality, scope="all"))
+    ext = {"png": ".png", "webp": ".webp", "jpeg": ".jpg"}[image]
+    with Image.open(out / f"3{ext}") as im:
+        assert im.getexif().get(0x0112) == 6
+
+
+def test_sixteen_bit_pages_are_not_washed_out_in_pdf(tmp_path):
+    from kotonoha.export import _flatten
+
+    b = _odd_pages(tmp_path / "v")
+    with Image.open(io.BytesIO(b.read(b.names[1]))) as im:
+        assert im.mode.startswith("I")
+        assert 100 < np.asarray(_flatten(im)).mean() < 155
+
+
+@pytest.mark.parametrize("mode", ["P", "LA", "1"])
+def test_re_encoding_keeps_transparency_and_bit_depth(mode):
+    from kotonoha.canvas import encode
+
+    if mode == "P":
+        im = Image.new("P", (8, 8), 0)
+        im.info["transparency"] = 0
+    else:
+        im = Image.new(mode, (8, 8))
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    with Image.open(io.BytesIO(buf.getvalue())) as orig, Image.open(io.BytesIO(encode(orig, orig, "png"))) as out:
+        assert out.mode == mode and ("transparency" in out.info) == (mode == "P")
+
+
+def test_sixteen_bit_strip_pieces_are_read_and_left_alone(tmp_path):
+    from kotonoha.canvas import Canvas
+    from kotonoha.importing import SourceImage
+
+    root = tmp_path / "w"
+    root.mkdir()
+    ramp = (np.arange(30 * 20, dtype=np.uint32) * 65535 // (30 * 20 - 1)).astype(np.uint16).reshape(30, 20)
+    for n in ("1.png", "2.png"):
+        Image.fromarray(ramp).save(root / n)
+    b = read_bundle(root)
+    c = Canvas([SourceImage(b, n) for n in b.names])
+    img = c.image()
+    assert 100 < img.mean() < 155
+    assert c.write_back(img) == []  # 고치지 않은 조각은 다시 쓰지 않는다
+
+
+def test_four_names_that_collide_all_survive(tmp_path):
+    root = tmp_path / "v"
+    root.mkdir()
+    for n in ("a.png", "a.jpg", "a.jpeg", "a.webp"):  # 모두 a.webp가 된다
+        (root / n).write_bytes(png() if n.endswith((".png", ".webp")) else jpeg())
+    out = export(read_bundle(root), {}, tmp_path / "o.cbz", ExportOptions(form="cbz", image="webp", scope="all"))
+    names = [n.casefold() for n in zipfile.ZipFile(out).namelist() if n.endswith(".webp")]
+    assert len(names) == len(set(names)) == 4

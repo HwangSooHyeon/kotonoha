@@ -454,6 +454,7 @@ def test_cancelling_a_finished_job_that_came_back_to_fix_keeps_its_results(lib, 
     lib.cancel(j.id)  # 그만두라고 멈춘 채 앱이 꺼졌다
     lib.recover_interrupted()
     assert lib.job(j.id).status == DONE and lib.job(other.id).status == PAUSED
+    assert lib.cancel(other.id) and lib.job(other.id).status == DONE  # 한도로 멈춘 다시 번역도 그만둘 수 있다
     fresh = job_for(lib, tmp_path, "w")
     assert lib.cancel(fresh.id) and lib.job(fresh.id).status == CANCELLED  # 끝난 적 없는 작업은 그대로 취소
 

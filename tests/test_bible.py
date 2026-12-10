@@ -177,3 +177,11 @@ def test_a_huge_bible_is_cut_short_quickly():
     t = time.monotonic()
     out = B.normalize({"characters": [{"name_source": "同じ"} for _ in range(50_000)]})
     assert len(out["characters"]) == B.LIST_MAX and time.monotonic() - t < 5
+
+
+@pytest.mark.parametrize("bad", [7, True])
+def test_odd_values_in_an_ai_localization_are_ignored(bad):
+    from kotonoha import bible as B
+
+    b = B.normalize({"characters": [{"id": "a", "name_source": "あ"}], "terms": [{"source": "x"}]})
+    assert B.localize(b, {"characters": bad, "address_relations": bad, "terms": bad}) == b

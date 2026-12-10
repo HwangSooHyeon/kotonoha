@@ -372,12 +372,19 @@ def test_a_finished_job_settled_by_the_runner_is_exported(done):
 def test_stopping_a_revision_does_not_come_back_when_the_app_cannot_run_it_now(done):
     """로그인이 풀려 실행기가 멈춘 동안 '고치기 그만두기'를 눌러도, 그만둔 다시 번역이 대기열로 돌아오지 않는다."""
     lib, job, _ = done
+    other, _ = enqueue(lib, make_edit_bundle(lib.root.parent / "other")[0], JobSpec(pilot=0))
+    vision = EditVision(make_edit_bundle(lib.root.parent / "other2")[1])
+    Runner(lib, FakeProvider(BIBLE, P1, P3), vision=lambda _: vision, fonts=FontBook.for_target, inpaint=no_inpaint,
+           sleep=lambda s: None).run()
+    lib._update("UPDATE translation SET bible_version=0")  # 두 작업 다 옛 설정집으로 번역한 대사
+    stale_other = lib.stale_count(other.id, lib.job(other.id).bible_version)
+    assert stale_other > 0
     lib.reopen(job.id)
-    lib._update("UPDATE translation SET bible_version=0 WHERE job_id=?", (job.id,))  # 옛 설정집으로 번역한 대사
     lib._update("UPDATE job SET exported_at=NULL WHERE id=?", (job.id,))
     assert lib.stale_count(job.id, lib.job(job.id).bible_version) > 0
     assert lib.cancel(job.id) and lib.job(job.id).status == DONE
     assert lib.stale_count(job.id, lib.job(job.id).bible_version) == 0  # 지금 번역을 새 설정집 것으로 친다
+    assert lib.stale_count(other.id, lib.job(other.id).bible_version) == stale_other  # 다른 작업은 그대로
     w, _, _ = editor(lib, can_run=False)
     w.poke(job.id, requeue=False)
     assert lib.job(job.id).status == DONE
