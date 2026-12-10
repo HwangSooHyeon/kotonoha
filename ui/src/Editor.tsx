@@ -197,6 +197,16 @@ export function useEdit(jobId: number, canvasId: number) {
 }
 export type Edit = ReturnType<typeof useEdit>;
 
+/** 서버(editing._clean_text)와 같은 정리: 줄마다 공백을 하나로, 빈 줄은 뺀다 */
+export function cleanText(text: string): string {
+  return text
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((ln) => ln.split(/\s+/).filter(Boolean).join(" "))
+    .filter(Boolean)
+    .join("\n");
+}
+
 const pct = (v: number, of: number) => `${(v / of) * 100}%`;
 const norm = (a: Pt, b: Pt): Box => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
 const inBox = (p: Pt, b: Box) => p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3];
@@ -655,7 +665,8 @@ function RegionForm({
   useEffect(() => {
     const was = base.current;
     base.current = r.translation;
-    setText((t) => (t === was ? r.translation : t));
+    // 저장하면 서버가 공백을 정리한다: 정리한 모양이 같으면 고치지 않은 글로 본다
+    setText((t) => (t === was || cleanText(t) === r.translation ? r.translation : t));
   }, [r.translation]);
   useEffect(() => {
     const v = r.edit.size ?? r.font_size;

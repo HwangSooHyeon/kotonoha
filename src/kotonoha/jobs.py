@@ -440,7 +440,9 @@ class EditWorker:
                     j = self.lib.job(job_id)
                     self._emit(JobEvent(job_id, "progress", j.status, step.stage, step.index, step.total, step.label))
                     step.run()
-                    if step.stage == "export" and self.lib.job(job_id).status == DONE:
+                    done = self.lib.job(job_id)
+                    if step.stage == "export" and done.status == DONE and done.exported:
+                        # 실제로 내보냈을 때만 (내보내기를 미뤘으면 먼저 그려 둔 페이지가 아직 여기에만 있다)
                         self.lib.release_staging(job_id)
                 self._emit(JobEvent(job_id, "edited", self.lib.job(job_id).status, step.stage))  # 화면이 새로 그린다
         except (LimitReached, AuthRequired, Transient) as e:

@@ -9,7 +9,28 @@ EDITOR = (Path(__file__).parents[1] / "ui" / "src" / "Editor.tsx").read_text(enc
 def test_a_background_translation_change_does_not_replace_what_the_user_is_typing():
     # 서버 번역이 바뀌면 글상자를 따라 바꾸되, 사람이 고치기 시작한 글이면 그대로 둔다
     assert "useEffect(() => setText(r.translation)" not in EDITOR
-    assert re.search(r"setText\(\(t\) => \(t === \w+ \? r\.translation : t\)\)", EDITOR)
+    assert re.search(r"setText\(\(t\) => \(t === \w+ \|\| cleanText\(t\) === r\.translation \? r\.translation : t\)\)", EDITOR)
+
+
+def test_the_editor_cleans_text_like_the_server_does():
+    # 저장하면 서버가 공백을 정리한다. 화면이 같은 규칙으로 견줘야 저장한 뒤에도 글상자가 서버를 따라간다
+    import json
+    import shutil
+    import subprocess
+
+    import pytest
+
+    from kotonoha.editing import _clean_text
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node 없음")
+    fn = EDITOR[EDITOR.index("export function cleanText"):]
+    fn = fn[: fn.index("\n}\n") + 2].replace("export function", "function").replace("(text: string): string", "(text)")
+    samples = ["abc\n", " abc ", "안녕  하세요", "a\n\nb", "a\r\nb", "\u3000가\u3000나 ", "\t줄\n  \n끝  "]
+    out = subprocess.run([node, "-e", fn + f"\nprocess.stdout.write(JSON.stringify({json.dumps(samples)}.map(cleanText)))"],
+                         capture_output=True, text=True, timeout=30, check=True).stdout
+    assert json.loads(out) == [_clean_text(x) for x in samples]
 
 
 def test_every_failed_page_edit_shows_why():

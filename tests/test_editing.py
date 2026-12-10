@@ -682,3 +682,28 @@ def test_a_second_speaker_fix_during_the_retranslation_is_retranslated_again(don
     t = line(lib, job, c1, 1)
     assert (t.result.speaker, t.result.translation, t.redo) == ("mayu", "마유 말투", {})
     assert len(fake.requests) == 2 and "as if 오빠 said it" in texts(fake.requests[1])
+
+
+def test_a_page_redrawn_earlier_survives_an_export_that_is_put_off(done):
+    """고친 페이지를 먼저 그려 둔 뒤, 내보내기 직전에 다른 페이지를 고쳐 내보내기를 미뤄도 먼저 그린 것을 버리지 않는다."""
+    lib, job, _ = done
+    c1, c3 = page(lib, job, 0), page(lib, job, 2)
+    before = output(lib.job(job.id))["1.png"]
+    w, _, _ = editor(lib)
+    E.edit_region(lib, job.id, c1.id, 1, {"translation": "첫 페이지 고침"})
+    w._work(job.id, export=False)  # 편집하는 동안: 다시 그리기만
+    real, once = lib.edits, []
+
+    def edits(job_id):
+        if not once:  # 내보내기로 정한 직후 다른 페이지를 고친다
+            once.append(1)
+            E.edit_region(lib, job.id, c3.id, 1, {"translation": "셋째 페이지 고침"})
+        return real(job_id)
+
+    lib.edits = edits
+    try:
+        w.drain(job.id)
+    finally:
+        lib.edits = real
+    j = lib.job(job.id)
+    assert j.exported and not np.array_equal(output(j)["1.png"], before)  # 첫 페이지 고친 것이 파일에 있다
