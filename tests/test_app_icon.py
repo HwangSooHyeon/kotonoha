@@ -27,7 +27,7 @@ def test_icon_files_cover_every_size_each_os_asks_for():
 
 def test_macos_icon_keeps_apples_margin_and_windows_icon_fills_the_canvas():
     mac = Image.open(ICONS / "icon.icns").convert("RGBA")
-    assert mac.getpixel((40, 512))[3] == 0 and mac.getpixel((512, 512))[3] >= 250  # 가장자리 100px는 비어 있다
+    assert mac.getpixel((40, 512))[3] == 0 and mac.getpixel((512, 512))[3] >= 250  # 몸체는 가장자리 100px 안쪽에 있다 (바깥에는 옅은 그림자뿐)
     win = Image.open(ICONS / "icon-512.png").convert("RGBA")
     assert win.getpixel((4, 256))[3] >= 250 and win.getpixel((0, 0))[3] == 0  # 가득 차되 모서리는 둥글다
 
@@ -46,5 +46,27 @@ def test_linux_window_gets_the_icon(monkeypatch):
 
     monkeypatch.setattr(sys, "platform", "linux")
     assert desktop.window_icon() == str(ROOT / "packaging" / "icons" / "icon-512.png")  # 개발 실행: 저장소의 파일
-    monkeypatch.setattr(sys, "platform", "darwin")
-    assert desktop.window_icon() is None  # macOS·Windows는 앱 꾸러미·exe의 아이콘
+    for other in ("darwin", "win32"):  # macOS·Windows는 앱 꾸러미·exe의 아이콘 (Windows 창은 exe에서 가져온다)
+        monkeypatch.setattr(sys, "platform", other)
+        assert desktop.window_icon() is None
+
+
+def test_linux_window_icon_in_the_shipped_app(monkeypatch, tmp_path):
+    # AppImage(PyInstaller 한 폴더 빌드): spec의 datas가 아이콘을 _MEIPASS 아래 이 폴더에 둔다
+    import re
+
+    from kotonoha import desktop
+
+    spec = (ROOT / "packaging" / "kotonoha.spec").read_text(encoding="utf-8")
+    folder = re.search(r'\(str\(icons / "icon-512\.png"\), "([^"]+)"\)', spec).group(1)
+    (tmp_path / folder).mkdir()
+    (tmp_path / folder / "icon-512.png").write_bytes((ICONS / "icon-512.png").read_bytes())
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    assert desktop.window_icon() == str(tmp_path / folder / "icon-512.png")
+
+
+def test_window_icon_reaches_the_window():
+    src = (ROOT / "src" / "kotonoha" / "desktop.py").read_text(encoding="utf-8")
+    assert "webview.start(menu=titlebar.app_menu(window), icon=window_icon())" in src

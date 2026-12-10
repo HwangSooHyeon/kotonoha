@@ -27,7 +27,8 @@ dist\Kotonoha\Kotonoha.exe --self-test-ui --self-test-out selftest-ui.json
   - `icon.ico`: Windows. exe, 설치 프로그램, 창에 쓴다.
   - `icon-512.png`: Linux. AppImage와 GTK 창에 쓴다.
 - 원본은 Figma 앱 아이콘(51:309)의 1024px 그림(`app-icon-1024.png`)이다.
-  원본을 바꾸면 `uv run python packaging/icons/make.py`로 다시 만들어 함께 커밋한다.
+  원본을 바꾸면 `uv run python packaging/icons/make.py`로 다시 만들어 함께 커밋한다
+  (`ui/public/app-icon.png`도 함께 바뀐다. 로그인 확인 페이지의 아이콘이다).
 
 ## macOS
 

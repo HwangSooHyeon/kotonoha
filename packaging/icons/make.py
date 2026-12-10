@@ -64,7 +64,7 @@ def main() -> None:
             subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(HERE / "icon.icns")], check=True)
     else:
         mac.save(HERE / "icon.icns")
-    flat = rounded(src, 1024, 0.225)  # Windows·Linux: 캔버스에 가득 찬 둥근 사각형 (Figma 아이콘과 같은 비율 30/132)
+    flat = rounded(src, 1024, 30 / 132)  # Windows·Linux: 캔버스에 가득 찬 둥근 사각형 (Figma 아이콘과 같은 비율 30/132)
     flat.save(HERE / "icon.ico", sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)])
     flat.resize((512, 512), Image.LANCZOS).save(HERE / "icon-512.png", optimize=True)
     rounded(src, 168, 40 / 168).save(HERE.parents[1] / "ui" / "public" / "app-icon.png", optimize=True)
