@@ -272,5 +272,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          python3 packaging/release_notes.py "$GITHUB_REF_NAME" > notes.md  # 본문 맨 위 표에 파일별 다운로드 링크
           gh release create "$GITHUB_REF_NAME" release/* --draft --verify-tag --title "Kotonoha $GITHUB_REF_NAME" \
-            --notes-file packaging/release-notes.md $([[ "$GITHUB_REF_NAME" =~ (a|b|rc)[0-9]+$ ]] && echo --prerelease)
+            --notes-file notes.md $([[ "$GITHUB_REF_NAME" =~ (a|b|rc)[0-9]+$ ]] && echo --prerelease)
