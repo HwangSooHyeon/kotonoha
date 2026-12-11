@@ -60,10 +60,14 @@ if [[ $notarize == 1 ]]; then
 fi
 
 step "DMG 만들기: $(basename "$dmg")"
-ditto "$app" "$staging/Kotonoha.app"
-ln -s /Applications "$staging/Applications"
+# 창 배치: 왼쪽 Kotonoha → 오른쪽 Applications, 가운데 배너 화살표 (packaging/macos/dmg/settings.py)
+# dmgbuild는 이미지를 잠깐 마운트해 배경을 가리키는 별칭을 기록한다. 같은 이름의 디스크가 이미 있으면
+# "Kotonoha 2"로 붙어 별칭이 엇나갈 수 있으니 먼저 꺼내게 한다.
+compgen -G "/Volumes/Kotonoha*" >/dev/null && die "Kotonoha 디스크가 마운트돼 있습니다. Finder에서 꺼낸 뒤 다시 실행하세요: $(ls -d /Volumes/Kotonoha* | tr '\n' ' ')"
 rm -f "$dmg"
-hdiutil create -quiet -volname Kotonoha -srcfolder "$staging" -fs HFS+ -format UDZO "$dmg"
+uv run --project "$root" --frozen dmgbuild -s "$root/packaging/macos/dmg/settings.py" \
+  -D app="$app" -D icon="$root/packaging/icons/icon.icns" -D here="$root/packaging/macos/dmg" \
+  Kotonoha "$dmg"
 codesign --force --timestamp --sign "$identity" "$dmg"
 
 if [[ $notarize == 0 ]]; then
