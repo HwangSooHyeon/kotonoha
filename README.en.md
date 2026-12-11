@@ -53,7 +53,7 @@ If WebKitGTK is missing, the app tells you the command to install it.
 - Arch: `sudo pacman -S webkit2gtk-4.1`
 - openSUSE: `sudo zypper install libwebkit2gtk-4_1-0 typelib-1_0-WebKit2-4_1`
 
-To save an API key, you need a Secret Service keyring (such as GNOME Keyring).
+To save an API key or your ChatGPT sign-in, you need a Secret Service keyring (such as GNOME Keyring).
 I haven't been able to test on a Linux machine myself. If something goes wrong, please let me know.
 
 </details>
@@ -82,11 +82,11 @@ Translation runs on **your own account**. Connecting just one of the supported A
 - **GPT**: your ChatGPT login (paid plan) or an OpenAI API key
 
 Finding, erasing and lettering the text happen on your computer. Only what translation needs is sent to the AI.
-Each page takes about 20–30 seconds, so a 200-page volume takes about 1–1.5 hours.
+On Apple Silicon, each page takes about 20–30 seconds, so a 200-page volume takes about 1–1.5 hours.
 
 ## Your data and copyright
 
-- When translating, it sends downscaled page images, the recognized text, details about the work and the series bible to the AI company.
+- When translating, it sends downscaled page images, the recognized text, details about the work, the series bible and the translation so far to the AI company.
 - The app collects nothing else. See [Privacy and data](docs/privacy.en.md) for details.
 - Kotonoha is **a tool for reading manga you bought yourself**.
 - Please don't share or post the translations without the copyright holder's permission.
