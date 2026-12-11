@@ -36,9 +36,9 @@ Kotonoha が何をどこへ送り、何を PC に残すかをまとめます。
   - macOS: キーチェーン
   - Windows: 資格情報マネージャー
   - Linux: GNOME キーリングなどの Secret Service 対応キーリング。KDE では KWallet の Secret Service を有効にしてください。
-- ChatGPT へのログイン時に、この PC を表すランダムな値 (`ext_agent_host_id`) も OpenAI に送ります。
+- ChatGPT へのログイン時に、この PC を表すランダムな値 (`ext_agent_host_id`) も OpenAI に送ります。\
   最初のログインで一度だけ作り、その後は同じ値を使います。メールアドレスやアカウント情報からは作りません。
-- ChatGPT の「接続を解除」は、OpenAI にトークンの失効を依頼し、PC に保存したトークンを削除します。
+- ChatGPT の「接続を解除」は、OpenAI にトークンの失効を依頼し、PC に保存したトークンを削除します。\
   失効を確認できなかったときはアプリがお知らせするので、ChatGPT の設定から削除してください。
 
 ## そのほかの通信

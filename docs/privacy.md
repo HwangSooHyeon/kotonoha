@@ -36,9 +36,9 @@ Kotonoha가 무엇을 어디로 보내고, 무엇을 PC에 남기는지 정리�
   - macOS: 키체인
   - Windows: 자격 증명 관리자
   - Linux: GNOME 키링 같은 Secret Service 키체인. KDE는 KWallet의 Secret Service를 켜야 합니다.
-- ChatGPT 로그인 때 OpenAI에 이 PC를 가리키는 무작위 값(`ext_agent_host_id`)을 함께 보냅니다.
+- ChatGPT 로그인 때 OpenAI에 이 PC를 가리키는 무작위 값(`ext_agent_host_id`)을 함께 보냅니다.\
   처음 로그인할 때 한 번 만들어 계속 같은 값을 쓰고, 이메일이나 계정 정보로 만들지 않습니다.
-- ChatGPT 「연결 끊기」는 OpenAI에 토큰 폐기를 요청하고 PC에 저장한 토큰을 지웁니다.
+- ChatGPT 「연결 끊기」는 OpenAI에 토큰 폐기를 요청하고 PC에 저장한 토큰을 지웁니다.\
   폐기를 확인받지 못하면 앱이 알려 드리니, ChatGPT 설정에서 직접 지워 주세요.
 
 ## 그 밖의 네트워크

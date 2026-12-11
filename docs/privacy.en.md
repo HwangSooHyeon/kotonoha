@@ -36,9 +36,9 @@ Nothing. The app sends no usage data or statistics, and error logs stay on your 
   - macOS: Keychain
   - Windows: Credential Manager
   - Linux: a Secret Service keyring such as GNOME Keyring. On KDE, turn on KWallet's Secret Service.
-- When you sign in to ChatGPT, the app also sends OpenAI a random value that identifies this computer (`ext_agent_host_id`).
+- When you sign in to ChatGPT, the app also sends OpenAI a random value that identifies this computer (`ext_agent_host_id`).\
   It's created once at your first sign-in and reused after that. It isn't derived from your email or account details.
-- "Disconnect" for ChatGPT asks OpenAI to revoke the token and deletes the token stored on your computer.
+- "Disconnect" for ChatGPT asks OpenAI to revoke the token and deletes the token stored on your computer.\
   If OpenAI doesn't confirm it, the app tells you. Then remove Kotonoha in your ChatGPT settings yourself.
 
 ## Other network use

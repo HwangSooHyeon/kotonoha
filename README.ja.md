@@ -38,7 +38,9 @@
 <summary><b>Windows</b>: 「Windows によって PC が保護されました」と表示されたら</summary>
 
 まだコード署名がないため、SmartScreen に止められることがあります。
+
 「詳細情報 → 実行」を押してください。
+
 ダウンロードしたファイルは、リリースの `SHA256SUMS.txt` で確認できます。
 
 </details>
@@ -47,6 +49,7 @@
 <summary><b>Linux</b>: 起動方法と必要なパッケージ</summary>
 
 ダウンロードしたファイルに実行権限を付けて (`chmod +x`) 開きます。
+
 WebKitGTK がなければ、アプリがインストールのコマンドを案内します。
 
 - Ubuntu・Debian: `sudo apt install libwebkit2gtk-4.1-0 gir1.2-webkit2-4.1`
@@ -55,6 +58,7 @@ WebKitGTK がなければ、アプリがインストールのコマンドを案�
 - openSUSE: `sudo zypper install libwebkit2gtk-4_1-0 typelib-1_0-WebKit2-4_1`
 
 API キーや ChatGPT のログインを保存するには、Secret Service に対応したキーリング (GNOME キーリングなど) が必要です。
+
 Linux の実機ではまだ確認できていません。問題があればぜひお知らせください。
 
 </details>
@@ -101,8 +105,11 @@ Claude Code は Anthropic の、ChatGPT は OpenAI の製品で、このアプ�
 <summary>費用はどのくらいかかりますか?</summary>
 
 アプリ自体は無料で、費用は接続した AI アカウントの使用量に応じてかかります。
+
 Claude API の料金で換算すると、1 ページあたり「バランス」で約 $0.05、「節約」で約 $0.02 です。
+
 有料プランのアカウントなら、プランの使用上限の範囲内で翻訳します。
+
 上限に達して翻訳が止まった場合は、制限が解除されると自動で続きを翻訳します。
 
 </details>
@@ -111,6 +118,7 @@ Claude API の料金で換算すると、1 ページあたり「バランス」�
 <summary>翻訳はどのくらい正確ですか?</summary>
 
 AI による翻訳なので、誤りが出ることがあります。
+
 そのため、冒頭の試し翻訳で仕上がりを先に確かめ、設定集と編集で直せるようにしました。
 
 </details>
@@ -142,6 +150,7 @@ AI の呼び出しが一つ終わるたびに進み具合を保存します。�
 ## 開発に参加する
 
 ビルド、テスト、コマンドラインでの翻訳は[開発ドキュメント](docs/development.md) (韓国語) をご覧ください。
+
 設計の記録は[製品の決定事項](docs/product-decisions.md)と [ADR](docs/adr/) にあります。
 
 ## クレジットとライセンス

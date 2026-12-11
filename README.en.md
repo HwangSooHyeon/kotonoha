@@ -38,7 +38,9 @@ Get the file for your system from [Releases](https://github.com/HwangSooHyeon/ko
 <summary><b>Windows</b>: if you see a "Windows protected your PC" warning</summary>
 
 The app isn't code-signed yet, so SmartScreen may block it.
+
 Click "More info → Run anyway".
+
 You can verify the download with `SHA256SUMS.txt` on the release page.
 
 </details>
@@ -47,6 +49,7 @@ You can verify the download with `SHA256SUMS.txt` on the release page.
 <summary><b>Linux</b>: how to run it and what to install</summary>
 
 Make the file executable (`chmod +x`) and open it.
+
 If WebKitGTK is missing, the app tells you the command to install it.
 
 - Ubuntu, Debian: `sudo apt install libwebkit2gtk-4.1-0 gir1.2-webkit2-4.1`
@@ -55,6 +58,7 @@ If WebKitGTK is missing, the app tells you the command to install it.
 - openSUSE: `sudo zypper install libwebkit2gtk-4_1-0 typelib-1_0-WebKit2-4_1`
 
 To save an API key or your ChatGPT sign-in, you need a Secret Service keyring (such as GNOME Keyring).
+
 I haven't been able to test on a Linux machine myself. If something goes wrong, please let me know.
 
 </details>
@@ -101,8 +105,11 @@ Claude Code is made by Anthropic and ChatGPT by OpenAI. This app isn't affiliate
 <summary>How much does it cost?</summary>
 
 The app is free. The cost depends on how much you use your connected AI account.
+
 At Claude API prices, that's about $0.05 per page with the "Balanced" profile and about $0.02 with "Economy".
+
 With a paid subscription, translation stays within your plan's usage limits.
+
 If translation stops because you hit a limit, it picks up again automatically once the limit resets.
 
 </details>
@@ -111,6 +118,7 @@ If translation stops because you hit a limit, it picks up again automatically on
 <summary>How accurate is the translation?</summary>
 
 It's AI translation, so it can make mistakes.
+
 That's why you can check the trial translation first, and fix things with the series bible and editing.
 
 </details>
@@ -142,6 +150,7 @@ Kotonoha is a manga and webtoon translation app built with the goal of benefitin
 ## Contributing
 
 For building, testing and command-line translation, see the [development guide](docs/development.md) (in Korean).
+
 Design records are in [product decisions](docs/product-decisions.md) and the [ADRs](docs/adr/).
 
 ## Credits and license
