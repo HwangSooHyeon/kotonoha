@@ -16,6 +16,7 @@
 </div>
 
 A desktop app that translates manga and webtoons with AI.
+
 It replaces **only the text in the speech bubbles** and leaves the original artwork untouched.
 
 > [!NOTE]
