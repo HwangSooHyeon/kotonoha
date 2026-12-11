@@ -19,7 +19,8 @@ def rules(pred) -> list[str]:
 
 def test_action_row_does_not_shrink_and_the_footer_does_not_wrap():
     assert any("flex-shrink: 0" in b for b in rules(lambda s: "sheet-foot" in s and ".row" in s))
-    assert all("min-width: 0" in b for b in rules(lambda s: s.strip() == ".preset"))
+    preset = rules(lambda s: s.strip() == ".preset")
+    assert preset and all("min-width: 0" in b for b in preset)  # 설정 칸이 줄어들 수 있어야 단추 자리가 난다
     assert not any("flex-wrap" in b for b in rules(lambda s: "sheet-foot" in s))  # 단추가 늘 아랫줄로 떨어지지 않게
 
 
