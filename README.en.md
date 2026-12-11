@@ -10,7 +10,7 @@
 [Download](#download) · [FAQ](#faq) · [Questions & bug reports](https://github.com/HwangSooHyeon/kotonoha/issues)
 
 [![Latest release](https://img.shields.io/github/v/release/HwangSooHyeon/kotonoha?include_prereleases&label=release)](https://github.com/HwangSooHyeon/kotonoha/releases)
-[![Downloads](https://img.shields.io/github/downloads/HwangSooHyeon/kotonoha/total?label=downloads)](https://github.com/HwangSooHyeon/kotonoha/releases)
+[![Downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FHwangSooHyeon%2Fkotonoha%2Fbadges%2Fdownloads.json&label=downloads)](https://github.com/HwangSooHyeon/kotonoha/releases)
 [![License](https://img.shields.io/github/license/HwangSooHyeon/kotonoha?label=license)](LICENSE)
 
 </div>
@@ -83,6 +83,7 @@ Translation runs on **your own account**. Connecting just one of the supported A
 - **GPT**: your ChatGPT login (paid plan) or an OpenAI API key
 
 Finding, erasing and lettering the text happen on your computer. Only what translation needs is sent to the AI.
+
 On Apple Silicon, each page takes about 20–30 seconds, so a 200-page volume takes about 1–1.5 hours.
 
 ## Your data and copyright

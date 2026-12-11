@@ -10,7 +10,7 @@
 [다운로드](#다운로드) · [자주 묻는 질문](#자주-묻는-질문) · [문의·버그 제보](https://github.com/HwangSooHyeon/kotonoha/issues)
 
 [![최신 릴리스](https://img.shields.io/github/v/release/HwangSooHyeon/kotonoha?include_prereleases&label=%EB%A6%B4%EB%A6%AC%EC%8A%A4)](https://github.com/HwangSooHyeon/kotonoha/releases)
-[![다운로드 수](https://img.shields.io/github/downloads/HwangSooHyeon/kotonoha/total?label=%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C)](https://github.com/HwangSooHyeon/kotonoha/releases)
+[![다운로드 수](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FHwangSooHyeon%2Fkotonoha%2Fbadges%2Fdownloads.json&label=%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C)](https://github.com/HwangSooHyeon/kotonoha/releases)
 [![라이선스](https://img.shields.io/github/license/HwangSooHyeon/kotonoha?label=%EB%9D%BC%EC%9D%B4%EC%84%A0%EC%8A%A4)](LICENSE)
 
 </div>
@@ -83,7 +83,8 @@ Linux 기기로는 직접 확인하지 못했습니다. 문제가 있으면 꼭 
 - **GPT**: ChatGPT 로그인(유료 요금제) 또는 OpenAI API 키
 
 글자 찾기, 지우기, 식자는 PC 안에서 처리하고, AI에는 번역에 필요한 데이터만 보냅니다.
-Apple Silicon 기준으로 한 쪽에 약 20~30초, 200쪽 한 권이면 1~1.5시간쯤 걸립니다.
+
+Apple Silicon 기준으로 한 쪽에 약 20\~30초, 200쪽 한 권이면 1\~1.5시간쯤 걸립니다.
 
 ## 데이터와 저작권
 

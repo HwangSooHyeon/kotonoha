@@ -10,7 +10,7 @@
 [ダウンロード](#ダウンロード) · [よくある質問](#よくある質問) · [お問い合わせ・バグ報告](https://github.com/HwangSooHyeon/kotonoha/issues)
 
 [![最新リリース](https://img.shields.io/github/v/release/HwangSooHyeon/kotonoha?include_prereleases&label=%E3%83%AA%E3%83%AA%E3%83%BC%E3%82%B9)](https://github.com/HwangSooHyeon/kotonoha/releases)
-[![ダウンロード数](https://img.shields.io/github/downloads/HwangSooHyeon/kotonoha/total?label=%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89)](https://github.com/HwangSooHyeon/kotonoha/releases)
+[![ダウンロード数](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FHwangSooHyeon%2Fkotonoha%2Fbadges%2Fdownloads.json&label=%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89)](https://github.com/HwangSooHyeon/kotonoha/releases)
 [![ライセンス](https://img.shields.io/github/license/HwangSooHyeon/kotonoha?label=%E3%83%A9%E3%82%A4%E3%82%BB%E3%83%B3%E3%82%B9)](LICENSE)
 
 </div>
@@ -83,6 +83,7 @@ Linux の実機ではまだ確認できていません。問題があればぜ�
 - **GPT**: ChatGPT へのログイン (有料プラン) または OpenAI の API キー
 
 文字の検出・消去・写植は PC の中で行い、AI には翻訳に必要なデータだけを送ります。
+
 Apple Silicon の場合、1 ページに約 20〜30 秒、200 ページの 1 巻なら 1〜1.5 時間ほどかかります。
 
 ## データと著作権
