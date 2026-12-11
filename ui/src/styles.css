@@ -1130,7 +1130,12 @@ img {
 .sheet-foot.end {
   justify-content: flex-end;
 }
+/* 단추 줄은 줄지 않고, 남는 폭은 왼쪽 설정 칸이 줄어서 맞춘다 (영어 단추가 창 밖으로 삐져나가던 것) */
+.sheet-foot > .row {
+  flex-shrink: 0;
+}
 .preset {
+  flex: 1 1 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
