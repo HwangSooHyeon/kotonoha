@@ -4,16 +4,16 @@ Kotonoha — 만화·웹툰 번역 데스크톱 앱 / manga & webtoon translator
 
 | | 파일 / File / ファイル | |
 |---|---|---|
-| macOS (Apple Silicon, 12+) | `Kotonoha-<version>-macos-arm64.dmg` | 서명·공증됨 / signed & notarized / 署名・公証済み |
-| Windows 10·11 x64 | `Kotonoha-<version>-windows-x64-setup.exe` | 설치판, 관리자 권한 없음 / per-user installer / インストーラー (管理者権限不要) |
-| Windows 10·11 x64 | `Kotonoha-<version>-windows-x64-portable.zip` | 포터블 / portable / ポータブル版 |
-| Linux x86_64 (glibc 2.35+) | `Kotonoha-<version>-linux-x86_64.AppImage` | WebKitGTK 4.1 필요 / needs WebKitGTK 4.1 / WebKitGTK 4.1 が必要 |
+| macOS (Apple Silicon, 12+) | [`Kotonoha-{version}-macos-arm64.dmg`]({download}/Kotonoha-{version}-macos-arm64.dmg) | 서명·공증됨 / signed & notarized / 署名・公証済み |
+| Windows 10·11 x64 | [`Kotonoha-{version}-windows-x64-setup.exe`]({download}/Kotonoha-{version}-windows-x64-setup.exe) | 설치판, 관리자 권한 없음 / per-user installer / インストーラー (管理者権限不要) |
+| Windows 10·11 x64 | [`Kotonoha-{version}-windows-x64-portable.zip`]({download}/Kotonoha-{version}-windows-x64-portable.zip) | 포터블 / portable / ポータブル版 |
+| Linux x86_64 (glibc 2.35+) | [`Kotonoha-{version}-linux-x86_64.AppImage`]({download}/Kotonoha-{version}-linux-x86_64.AppImage) | WebKitGTK 4.1 필요 / needs WebKitGTK 4.1 / WebKitGTK 4.1 が必要 |
 
-받은 파일은 `SHA256SUMS.txt`로 확인할 수 있습니다.
+받은 파일은 [`SHA256SUMS.txt`]({download}/SHA256SUMS.txt)로 확인할 수 있습니다.
 
-You can verify downloads with `SHA256SUMS.txt`.
+You can verify downloads with [`SHA256SUMS.txt`]({download}/SHA256SUMS.txt).
 
-ダウンロードしたファイルは `SHA256SUMS.txt` で確認できます。
+ダウンロードしたファイルは [`SHA256SUMS.txt`]({download}/SHA256SUMS.txt) で確認できます。
 
 Windows 판은 아직 코드 서명이 없습니다. SmartScreen이 막으면 "추가 정보 → 실행"을 누릅니다.
 
@@ -23,15 +23,15 @@ Windows 版にはまだコード署名がありません。SmartScreen に止め
 
 Linux 판은 실행 권한을 주고(`chmod +x`) 엽니다. WebKitGTK 4.1이 없으면 앱이 설치 명령을 알려 드립니다.
 Linux 기기로 직접 확인하지 못해서, 문제가 있으면 Issues로 알려 주시면 큰 도움이 됩니다.
-`*-linux-lgpl-sources.tar.gz`는 AppImage에 함께 실은 LGPL 부품의 소스입니다.
+[`Kotonoha-{version}-linux-lgpl-sources.tar.gz`]({download}/Kotonoha-{version}-linux-lgpl-sources.tar.gz)는 AppImage에 함께 실은 LGPL 부품의 소스입니다.
 
 Make the Linux AppImage executable (`chmod +x`) and open it. If WebKitGTK 4.1 is missing, the app tells you how to install it.
 I couldn't test it on a Linux machine, so reports in Issues help a lot.
-`*-linux-lgpl-sources.tar.gz` is the source of the LGPL components included in the AppImage.
+[`Kotonoha-{version}-linux-lgpl-sources.tar.gz`]({download}/Kotonoha-{version}-linux-lgpl-sources.tar.gz) is the source of the LGPL components included in the AppImage.
 
 Linux 版は実行権限を付けて (`chmod +x`) 開いてください。WebKitGTK 4.1 がなければ、アプリがインストール方法を案内します。
 Linux の実機では確認できていないので、問題があれば Issues で教えていただけると助かります。
-`*-linux-lgpl-sources.tar.gz` は AppImage に含めた LGPL 部品のソースです。
+[`Kotonoha-{version}-linux-lgpl-sources.tar.gz`]({download}/Kotonoha-{version}-linux-lgpl-sources.tar.gz) は AppImage に含めた LGPL 部品のソースです。
 
 ## 처음 실행 / First run / 初回起動
 
