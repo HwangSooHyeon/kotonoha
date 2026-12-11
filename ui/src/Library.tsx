@@ -13,6 +13,8 @@ export const M = msgs({
   ko: {
     volumes: (n: number) => `${n}권`,
     volumesDone: (n: number) => `${n}권 완료`,
+    missing: (n: number, total: number) =>
+      n === total ? "원본 파일을 찾을 수 없어요" : `${total}권 중 ${n}권의 원본 파일을 찾을 수 없어요`,
     dropHere: "만화 zip이나 폴더를 여기로 끌어다 놓으세요",
     intro: "작품 전체를 먼저 읽고 등장인물과 호칭을 잡은 뒤, 원본 이미지의 글자 부분만 번역해 넣어요.",
     formats: "zip · CBZ · 이미지 폴더 (JPG, PNG, WebP, AVIF)",
@@ -45,6 +47,8 @@ export const M = msgs({
   en: {
     volumes: (n: number) => (n === 1 ? "1 volume" : `${n} volumes`),
     volumesDone: (n: number) => `${n} done`,
+    missing: (n: number, total: number) =>
+      n === total ? "Can't find the original files" : `Can't find the original files for ${n} of ${total} volumes`,
     dropHere: "Drop a comic zip or folder here",
     intro:
       "Kotonoha reads the whole work first to pin down the characters and how they address each other, then translates only the text in the original images.",
@@ -78,6 +82,8 @@ export const M = msgs({
   ja: {
     volumes: (n: number) => `${n}巻`,
     volumesDone: (n: number) => `${n}巻完了`,
+    missing: (n: number, total: number) =>
+      n === total ? "元のファイルが見つかりません" : `${total}巻中${n}巻の元のファイルが見つかりません`,
     dropHere: "漫画のzipやフォルダをここにドロップしてください",
     intro: "まず作品全体を読んで登場人物と呼び方を把握してから、元の画像の文字部分だけを翻訳して入れます。",
     formats: "zip · CBZ · 画像フォルダ(JPG、PNG、WebP、AVIF)",
@@ -121,6 +127,9 @@ function WorkCard({ work, onOpen, onMenu }: { work: Work; onOpen: () => void; on
   const m = useT(M);
   const job = headlineJob(work);
   const done = work.bundles.filter((b) => b.job?.status === "done").length;
+  // 표지를 읽지 못하면(원본이 막 사라졌는데 목록이 아직 옛것일 때 등) 깨진 그림 대신 빈 표지
+  const [broken, setBroken] = useState<number | null>(null);
+  const cover = work.cover !== null && work.cover !== broken ? work.cover : null;
   return (
     <button
       type="button"
@@ -133,7 +142,11 @@ function WorkCard({ work, onOpen, onMenu }: { work: Work; onOpen: () => void; on
       }}
     >
       <div className="cover">
-        {work.cover ? <img src={imageUrl(`/canvases/${work.cover}/image`, 360)} alt="" loading="lazy" /> : <div className="cover-empty" />}
+        {cover !== null ? (
+          <img src={imageUrl(`/canvases/${cover}/image`, 360)} alt="" loading="lazy" onError={() => setBroken(cover)} />
+        ) : (
+          <div className="cover-empty" />
+        )}
         {job && isActive(job.status) && (
           <div className="cover-progress">
             <Progress value={job.fraction} status={job.status} />
@@ -151,6 +164,7 @@ function WorkCard({ work, onOpen, onMenu }: { work: Work; onOpen: () => void; on
             {done > 0 && done < work.bundle_count ? ` · ${m.volumesDone(done)}` : ""}
           </span>
         </div>
+        {work.missing_sources > 0 && <div className="small warn-text">{phrase(m.missing(work.missing_sources, work.bundle_count))}</div>}
         {job && (job.status !== "done" || done === work.bundle_count) && (
           <div className="work-status">
             <StatusChip job={job} />
