@@ -1,0 +1,46 @@
+name: badges
+
+# README의 다운로드 배지: 앱 설치 파일(dmg · setup.exe · portable.zip · AppImage)을 받은 횟수만 센다.
+# shields.io의 기본 다운로드 배지는 모든 릴리스를 더해서, 앱이 처음 실행될 때와 CI가 모델·글꼴을 받아 가는
+# 보관용 릴리스(assets-v1)까지 셌다(2026-12-12: 1,109번 중 약 1,070번이 그것).
+# 결과는 badges 가지의 downloads.json(shields.io endpoint 형식)에 둔다. README가
+# https://img.shields.io/endpoint?url=<raw downloads.json> 으로 읽는다.
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: badges
+
+jobs:
+  downloads:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: count app downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 packaging/download_badge.py \
+            <(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[]') > /tmp/downloads.json
+          cat /tmp/downloads.json
+      - name: publish to the badges branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin badges >/dev/null; then
+            git fetch -q origin badges && git switch -q badges
+          else
+            git switch -q --orphan badges
+          fi
+          cp /tmp/downloads.json downloads.json
+          git add downloads.json
+          if git diff --cached --quiet; then echo "no change"; exit 0; fi
+          git commit -q -m "downloads badge: $(python3 -c 'import json;print(json.load(open("downloads.json"))["message"])')"
+          git push -q origin badges

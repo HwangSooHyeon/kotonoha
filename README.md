@@ -10,7 +10,7 @@
 [다운로드](#다운로드) · [자주 묻는 질문](#자주-묻는-질문) · [문의·버그 제보](https://github.com/HwangSooHyeon/kotonoha/issues)
 
 [![최신 릴리스](https://img.shields.io/github/v/release/HwangSooHyeon/kotonoha?include_prereleases&label=%EB%A6%B4%EB%A6%AC%EC%8A%A4)](https://github.com/HwangSooHyeon/kotonoha/releases)
-[![다운로드 수](https://img.shields.io/github/downloads/HwangSooHyeon/kotonoha/total?label=%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C)](https://github.com/HwangSooHyeon/kotonoha/releases)
+[![다운로드 수](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FHwangSooHyeon%2Fkotonoha%2Fbadges%2Fdownloads.json&label=%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C)](https://github.com/HwangSooHyeon/kotonoha/releases)
 [![라이선스](https://img.shields.io/github/license/HwangSooHyeon/kotonoha?label=%EB%9D%BC%EC%9D%B4%EC%84%A0%EC%8A%A4)](LICENSE)
 
 </div>
@@ -38,7 +38,9 @@
 <summary><b>Windows</b>: "PC 보호" 경고가 뜰 때</summary>
 
 아직 코드 서명이 없어서 SmartScreen이 막을 수 있습니다.
+
 「추가 정보 → 실행」을 누르면 됩니다.
+
 받은 파일은 릴리스의 `SHA256SUMS.txt`로 확인할 수 있습니다.
 
 </details>
@@ -47,6 +49,7 @@
 <summary><b>Linux</b>: 실행 방법과 필요한 패키지</summary>
 
 받은 파일에 실행 권한을 주고(`chmod +x`) 엽니다.
+
 WebKitGTK가 없으면 앱이 설치 명령을 알려 드립니다.
 
 - Ubuntu·Debian: `sudo apt install libwebkit2gtk-4.1-0 gir1.2-webkit2-4.1`
@@ -55,6 +58,7 @@ WebKitGTK가 없으면 앱이 설치 명령을 알려 드립니다.
 - openSUSE: `sudo zypper install libwebkit2gtk-4_1-0 typelib-1_0-WebKit2-4_1`
 
 API 키나 ChatGPT 로그인을 저장하려면 Secret Service 키체인(GNOME 키링 등)이 필요합니다.
+
 Linux 기기로는 직접 확인하지 못했습니다. 문제가 있으면 꼭 알려 주세요.
 
 </details>
@@ -83,7 +87,8 @@ Linux 기기로는 직접 확인하지 못했습니다. 문제가 있으면 꼭 
 - **GPT**: ChatGPT 로그인(유료 요금제) 또는 OpenAI API 키
 
 글자 찾기, 지우기, 식자는 PC 안에서 처리하고, AI에는 번역에 필요한 데이터만 보냅니다.
-Apple Silicon 기준으로 한 쪽에 약 20~30초, 200쪽 한 권이면 1~1.5시간쯤 걸립니다.
+
+Apple Silicon 기준으로 한 쪽에 약 20\~30초, 200쪽 한 권이면 1\~1.5시간쯤 걸립니다.
 
 ## 데이터와 저작권
 
@@ -100,8 +105,11 @@ Claude Code는 Anthropic, ChatGPT는 OpenAI의 제품이며, 이 앱은 두 회�
 <summary>비용이 얼마나 드나요?</summary>
 
 앱 자체는 무료이며, 비용은 연결된 AI 계정의 사용량에 따라 발생합니다.
+
 Claude API로 환산하면 한 페이지당 「균형」 조합이면 약 $0.05, 「절약」이면 약 $0.02입니다.
+
 유료 구독 계정이면 요금제의 사용 한도 안에서만 번역합니다.
+
 만약 한도에 도달해 번역이 정지될 경우, 한도 제한이 풀리면 자동으로 이어서 진행합니다.
 
 </details>
@@ -110,6 +118,7 @@ Claude API로 환산하면 한 페이지당 「균형」 조합이면 약 $0.05,
 <summary>번역은 얼마나 정확한가요?</summary>
 
 AI 번역이라 오류가 있을 수 있습니다.
+
 초반부 시험 번역으로 예상 결과를 먼저 확인하고, 설정집과 편집으로 고칠 수 있게 만들었습니다.
 
 </details>
@@ -141,6 +150,7 @@ AI 호출이 한 번 끝날 때마다 진행 사항을 저장하며, 앱을 다�
 ## 개발에 참여하기
 
 빌드, 테스트, 명령줄 번역은 [개발 문서](docs/development.md)를 참고해주세요.
+
 설계 기록은 [제품 결정](docs/product-decisions.md)과 [ADR](docs/adr/)에 있습니다.
 
 ## 크레딧과 라이선스
