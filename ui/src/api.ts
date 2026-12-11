@@ -180,8 +180,11 @@ export type Work = {
   author: string;
   /** 다른 언어 제목·지은이 (작품 분석이 정함). 서재 검색이 이것도 본다 */
   names?: string[];
+  /** 원본이 남은 첫 권의 첫 페이지. 모든 권의 원본이 없으면 null */
   cover: number | null;
   bundle_count: number;
+  /** 원본(zip·폴더)을 옮기거나 지워서 찾을 수 없는 권의 수 */
+  missing_sources: number;
   /** 설정집이 있다 (지울 때 남길지 묻는다) */
   has_bible: boolean;
   bundles: BundleItem[];

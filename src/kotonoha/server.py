@@ -273,14 +273,16 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
 
     def work_json(w, with_bundles: bool = True) -> dict:
         bundles = lib.bundles(w.id)
-        cover = None
-        if bundles and (cs := lib.canvases(bundles[0].id)):
-            cover = cs[0].id
+        # 원본을 옮기거나 지우면 그 권의 그림을 읽을 수 없다: 표지는 원본이 남은 첫 권에서, 없으면 표지 없음
+        # (서재 카드가 깨진 그림 대신 "원본을 찾을 수 없음"을 보인다)
+        here = {b.id: b.source.exists() for b in bundles}
+        cover = next((cs[0].id for b in bundles if here[b.id] and (cs := lib.canvases(b.id))), None)
         # 다른 언어 제목·지은이 (작품 분석이 정함): 서재 검색이 원문 제목을 못 읽는 사람의 검색어도 찾게
         names = list(dict.fromkeys(s for v in lib.work_names(w.id).values() for s in (v.get("title"), v.get("author"))
                                    if s and s not in (w.title, w.author)))
         out = {"id": w.id, "title": w.title, "author": w.author, "names": names, "cover": cover,
-               "bundle_count": len(bundles), "has_bible": lib.has_bible(w.id)}
+               "bundle_count": len(bundles), "missing_sources": sum(not v for v in here.values()),
+               "has_bible": lib.has_bible(w.id)}
         if with_bundles:
             items = []
             for b in bundles:
@@ -288,7 +290,8 @@ def _library_routes(app: FastAPI, auth, st: AppState) -> None:
                 cs = lib.canvases(b.id)
                 pages = sum(len(c.files) for c in cs)
                 items.append({"id": b.id, "name": b.source.name, "volume": b.volume, "source": str(b.source),
-                              "source_exists": b.source.exists(), "pages": pages, "cover": cs[0].id if cs else None,
+                              "source_exists": here[b.id], "pages": pages,
+                              "cover": cs[0].id if cs and here[b.id] else None,
                               "format": b.format, "source_lang": b.source_lang,
                               "job": job_json(jobs[0]) if jobs else None, "jobs": [job_json(j) for j in jobs]})
             out["bundles"] = items

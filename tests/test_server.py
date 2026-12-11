@@ -739,3 +739,33 @@ def test_every_engine_error_shown_on_screen_is_translated():
     export = (Path(__file__).parents[1] / "src" / "kotonoha" / "export.py").read_text(encoding="utf-8")
     for msg in ("PDF cannot hold WebP", "must be an absolute path", "refusing to overwrite"):
         assert msg not in export
+
+
+def test_library_card_when_the_original_is_gone(api, tmp_path):
+    """원본 폴더를 옮기거나 지우면 그 권의 그림을 못 읽는다: 표지는 원본이 남은 권에서, 다 없으면 표지 없음.
+    서재 카드는 깨진 그림 대신 몇 권의 원본이 없는지 보인다 (2026-12-11 사용자: 서재에 깨진 그림)."""
+    client, _, _ = api
+    v1, _ = make_bundle(tmp_path / "작품 1권")
+    v2, _ = make_bundle(tmp_path / "작품 2권")
+    plan = client.post("/api/import/plan", json={"paths": [str(v1), str(v2)]}, headers=H).json()
+    assert [len(w["bundles"]) for w in plan["works"]] == [2]
+    client.post("/api/import/commit", json={"plan": plan, "preset": "balanced"}, headers=H)
+
+    def work():
+        (w,) = client.get("/api/works", headers=H).json()
+        return w, {b["volume"]: b for b in w["bundles"]}
+
+    w, b = work()
+    assert w["missing_sources"] == 0 and w["cover"] == b[1]["cover"] and b[1]["source_exists"]
+    assert client.get(f"/api/canvases/{w['cover']}/image", params={"token": "t"}).status_code == 200
+
+    v1.rename(tmp_path / "옮김")  # 1권 원본이 사라짐 → 표지는 2권에서
+    w, b = work()
+    assert w["missing_sources"] == 1 and not b[1]["source_exists"] and b[1]["cover"] is None
+    assert w["cover"] == b[2]["cover"] and w["cover"] is not None
+    assert client.get(f"/api/canvases/{w['cover']}/image", params={"token": "t"}).status_code == 200
+
+    v2.rename(tmp_path / "옮김2")  # 다 사라짐 → 표지 없음 (깨진 그림을 부르지 않는다)
+    w, b = work()
+    assert w["missing_sources"] == 2 and w["cover"] is None and b[2]["cover"] is None
+    assert client.get("/api/works/{}".format(w["id"]), headers=H).json()["cover"] is None
