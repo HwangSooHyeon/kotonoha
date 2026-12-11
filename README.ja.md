@@ -34,7 +34,7 @@
 メモリ 8GB、ストレージ約 1GB あれば十分です。GPU は不要です。
 
 <details>
-<summary><b>Windows</b>: 「PC が保護されました」と表示されたら</summary>
+<summary><b>Windows</b>: 「Windows によって PC が保護されました」と表示されたら</summary>
 
 まだコード署名がないため、SmartScreen に止められることがあります。
 「詳細情報 → 実行」を押してください。

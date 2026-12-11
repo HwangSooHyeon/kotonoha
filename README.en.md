@@ -61,7 +61,7 @@ I haven't been able to test on a Linux machine myself. If something goes wrong, 
 ## Features
 
 - 📖 **Work analysis**: before translating, it reads the whole work to learn who the characters are and how they address each other.
-- 🖌️ **Replaces only the lettering**: it erases speech bubbles and sound effects and letters in the translation.
+- 🖌️ **Replaces only the lettering**: it erases the text in speech bubbles and sound effects, then sets the translation in its place.
 - 🧪 **Trial translation**: it translates the opening first, and you continue once you're happy with it.
 - 📝 **Series bible**: edit a character, a form of address or a term, and only the lines that use it are translated again.
 - ✏️ **Editing**: fix the translation, the text size and missed speech bubbles right on screen.
@@ -129,7 +129,7 @@ It saves its progress every time an AI call finishes. When you open the app agai
 
 ## Why I'm building this
 
-When I was young, I visited a bookstore on a trip to Japan and found manga I had never seen before. None of them had ever been published in Korea. They were fun just to look at, but I wished I could read them.
+When I was young, I visited a bookstore on a trip to Japan and found manga I had never seen before. They were titles that had never been officially released in Korea. They were fun just to look at, but I wished I could read them.
 
 That's when I first realized that the official translations we read are only a tiny fraction of what's actually published. The same is surely true of Korean works. So I started wishing that lesser-known works could be read too.
 

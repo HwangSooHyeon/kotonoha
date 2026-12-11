@@ -39,7 +39,7 @@ Nothing. The app sends no usage data or statistics, and error logs stay on your 
 - When you sign in to ChatGPT, the app also sends OpenAI a random value that identifies this computer (`ext_agent_host_id`).
   It's created once at your first sign-in and reused after that. It isn't derived from your email or account details.
 - "Disconnect" for ChatGPT asks OpenAI to revoke the token and deletes the token stored on your computer.
-  If OpenAI doesn't confirm the revocation, the app tells you, so you can remove it in your ChatGPT settings.
+  If OpenAI doesn't confirm it, the app tells you. Then remove Kotonoha in your ChatGPT settings yourself.
 
 ## Other network use
 
@@ -54,7 +54,7 @@ Nothing. The app sends no usage data or statistics, and error logs stay on your 
 The app keeps its settings, the downloaded models and fonts, and the library (translation records and series bibles) in its data folder.
 
 - The models and fonts take about 820MB. Each translated volume's records take 20–50MB.
-- The app doesn't copy your original manga files; it reads them where they are. If you move or delete an original, that volume can't be translated again.
+- The app doesn't copy your original manga files; it reads them where they are. If you move or delete an original, viewing, editing, re-translating and exporting that volume won't work properly. Put it back where it was and it works again.
 - Data folder
   - macOS: `~/Library/Application Support/Kotonoha`
   - Windows: `%LOCALAPPDATA%\Kotonoha`
