@@ -406,9 +406,10 @@ export function ImportSheet({ paths, onClose, onDone }: { paths: string[]; onClo
               <input type="checkbox" checked={pilot} onChange={(e) => setPilot(e.target.checked)} />
               <span>{m.pilot}</span>
             </label>
+            {/* 오류는 단추 줄(줄지 않음)이 아니라 이 칸에 둔다. 긴 오류가 단추를 시트 밖으로 밀지 않게 */}
+            {commit.error && <span className="err small">{errText(commit.error)}</span>}
           </div>
           <div className="row gap-sm">
-            {commit.error && <span className="err small">{errText(commit.error)}</span>}
             <Button onClick={onClose}>{m.cancel}</Button>
             <Button kind="primary" onClick={() => commit.mutate()} disabled={!jobs || commit.isPending}>
               {/* 언어를 다 끄면 단추 글자는 그대로 두고 안내는 언어 줄에 띄운다. 긴 안내 글자로 단추가 넓어져 밀리지 않게 */}

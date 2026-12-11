@@ -1130,12 +1130,12 @@ img {
 .sheet-foot.end {
   justify-content: flex-end;
 }
-/* 단추 줄은 줄지 않고, 남는 폭은 왼쪽 설정 칸이 줄어서 맞춘다 (영어 단추가 창 밖으로 삐져나가던 것) */
+/* 단추 줄은 줄지 않는다. 폭이 모자라면 왼쪽 설정 칸(.preset, min-width 0)이 줄어든다 (영어 단추가 시트 밖으로 삐져나가던 것).
+   그래서 이 줄에는 단추만 둔다: 긴 글(오류 등)을 넣으면 그 폭만큼 단추가 밀려난다. */
 .sheet-foot > .row {
   flex-shrink: 0;
 }
 .preset {
-  flex: 1 1 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
