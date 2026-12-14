@@ -88,11 +88,18 @@ class Hub:
             self.unsubscribe(sub)
 
 
+def explorer_select(path: Path) -> str:
+    """탐색기에서 이 파일을 골라 보이는 명령 (Windows는 문자열 명령을 그대로 넘긴다)."""
+    return f'explorer /select,"{path}"'
+
+
 def reveal_in_file_manager(path: Path) -> None:
     if sys.platform == "darwin":
         subprocess.run(["open", "-R", str(path)], check=False)
     elif sys.platform == "win32":
-        subprocess.run(["explorer", f"/select,{path}"], check=False)
+        # 목록으로 넘기면 "/select,경로"가 통째로 따옴표에 싸여 탐색기가 알아듣지 못하고 문서 폴더를 연다
+        # (Windows QA 2026-12-14: 이름에 빈칸이 있는 "… [ko].zip"). 경로만 따옴표에 넣어 문자열로 넘긴다.
+        subprocess.run(explorer_select(path), check=False)
     else:
         subprocess.run(["xdg-open", str(path.parent)], check=False)
 

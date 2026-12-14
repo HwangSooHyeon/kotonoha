@@ -213,26 +213,61 @@ def attach_window(state: AppState, window) -> threading.Event:
     return ready
 
 
-def bring_to_front(window) -> None:
+def bring_to_front(window, platform: str = sys.platform, win_front=None) -> None:
     """앱 창을 앞으로 가져온다 (브라우저 로그인이 끝났을 때). 최소화돼 있으면 되살린다."""
+    if platform == "win32":
+        # Windows는 창을 Win32로 직접 부른다. pywebview의 on_top은 다른 스레드에서 폼 속성(TopMost)을 바로 바꾸는데,
+        # 그동안 파이썬 잠금(GIL)을 쥔 채 창 스레드를 기다린다. 창 스레드가 마침 파이썬 처리기(창 활성화 등)를 돌리려
+        # 하면 서로 기다려 앱이 "응답 없음"이 되고, 로그인 콜백을 기다리던 브라우저 탭도 멈춘다
+        # (Windows QA 2026-12-14: Claude·ChatGPT 로그인 직후). ctypes 호출은 GIL을 놓는다.
+        (win_front or _win_front)()
+        return
     with suppress(Exception):
         window.restore()
     with suppress(Exception):
         window.show()
-    if sys.platform == "darwin":
+    if platform == "darwin":
         import AppKit
         from PyObjCTools import AppHelper
 
         AppHelper.callAfter(lambda: AppKit.NSApp.activateIgnoringOtherApps_(True))
         return
 
-    def nudge() -> None:  # Windows·Linux: 잠깐 맨 위에 두었다 푼다 (포커스를 빼앗지 못하는 창 관리자도 보이게는 된다)
+    def nudge() -> None:  # Linux: 잠깐 맨 위에 두었다 푼다 (포커스를 빼앗지 못하는 창 관리자도 보이게는 된다)
         with suppress(Exception):
             window.on_top = True
             time.sleep(0.3)
             window.on_top = False
 
     threading.Thread(target=nudge, name="kotonoha-focus", daemon=True).start()
+
+
+def _win_front() -> None:
+    """우리 프로세스의 보이는 창을 찾아 최소화를 풀고 앞으로. Windows가 포커스를 넘겨주지 않으면 작업 표시줄 단추가 깜박인다."""
+    import ctypes
+    import os
+
+    user32 = ctypes.windll.user32
+    found: list[int] = []
+    pid = os.getpid()
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    def each(hwnd, _):
+        owner = ctypes.c_ulong()
+        user32.GetWindowThreadProcessId(ctypes.c_void_p(hwnd), ctypes.byref(owner))
+        if owner.value == pid and user32.IsWindowVisible(ctypes.c_void_p(hwnd)):
+            found.append(hwnd)
+            return False
+        return True
+
+    with suppress(Exception):
+        user32.EnumWindows(each, None)
+        if not found:
+            return
+        hwnd = ctypes.c_void_p(found[0])
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        user32.SetForegroundWindow(hwnd)
 
 
 def open_paths_when_ready(state: AppState, paths: list[Path], timeout: float = 60) -> None:

@@ -1186,7 +1186,8 @@ def sfx_placement(rid: int, res: RegionResult, det: DetectedRegion, st: RegionSt
     return Placement(rid, res.translation, ell, (0, 0, 0), (255, 255, 255), st.role or "sfx",
                      st.size or st.pinned or None, page_size=False, refit=not st.size, lang=target,
                      vertical=_upright_sfx(det.box),
-                     shape=shape, target=sfx_target(det, image_shape, min_size), stroke_ratio=SFX_STROKE)
+                     shape=shape, target=sfx_target(det, image_shape, min_size), stroke_ratio=SFX_STROKE,
+                     role_chosen=bool(st.role))
 
 
 def _upright_sfx(box: Box) -> bool:
@@ -1321,7 +1322,8 @@ def render_page(
                                         rc.ink, rc.stroke, role, st.size or st.pinned or None, page_size=not st.size, refit=not st.size,
                                         lang=target, units=res.segments or None, vertical=vertical, shape=shape,
                                         target=None if st.box else source_target(det, img.shape, min_size),
-                                        weight=None if st.role else weights.get(id(det))))
+                                        weight=None if st.role else weights.get(id(det)),
+                                        role_chosen=bool(st.role)))
         first = typeset(image, placements, book, (max_size, min_size))
         # 넘치거나, 좁은 말풍선에서 원문 크기보다 많이 작아진 대사: 더 짧은 번역을 한 번에 받는다 (제품 결정 "좁은 말풍선").
         # 말투·이름을 지켰고 (좁은 말풍선은) 충분히 커질 때만 쓴다. 지난번 크기로 다시 그릴 때는 다시 묻지 않는다.
@@ -1360,7 +1362,8 @@ def render_page(
                 det.box, img.shape, image, [b for b in avoid if b != det.box])
             notes.append(Placement(ri.id, res.translation, ell,
                                    (0, 0, 0), (255, 255, 255), st.role or "annotation", st.size or st.pinned or None,
-                                   page_size=not st.size, refit=not st.size, lang=target, units=res.segments or None))
+                                   page_size=not st.size, refit=not st.size, lang=target, units=res.segments or None,
+                                   role_chosen=bool(st.role)))
         for group, sizes in ((overlays, (max_size, min_size)), (notes, (round(min_size * NOTE_SIZE), min_size))):
             if group:
                 ann = typeset(image, group, book, sizes, force=True)

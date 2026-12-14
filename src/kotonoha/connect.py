@@ -36,6 +36,7 @@ from .ai.claude_cli import ClaudeCodeCLI, find_claude
 from .ai.provider import Block, Completion
 from .backdrop import MODES as BACKDROP_MODES
 from .backdrop import version as backdrop_version
+from .console import NO_WINDOW
 from .i18n import describe_error, no_keyring, tr
 
 log = logging.getLogger(__name__)
@@ -147,7 +148,7 @@ class Settings:
 # ---------- Claude Code ----------
 def _run(cmd: list[str], timeout: float = 20) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=timeout, check=False,
-                          stdin=subprocess.DEVNULL)
+                          stdin=subprocess.DEVNULL, **NO_WINDOW)
 
 
 def claude_status(exe: str | None = None, run: Callable[[list[str]], subprocess.CompletedProcess] = _run) -> dict:
@@ -228,7 +229,7 @@ class Task:
             self.state, self.output, self.error = "running", "", ""
             try:
                 self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                              stderr=subprocess.STDOUT, env=env)
+                                              stderr=subprocess.STDOUT, env=env, **NO_WINDOW)
             except OSError as e:
                 self.state, self.error = "failed", str(e)
                 self.on_change()
