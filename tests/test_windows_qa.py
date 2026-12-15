@@ -1,6 +1,7 @@
 """Windows QA(2026-12-14)에서 나온 문제들: 콘솔 창, 로그인 뒤 멈춤, 폴더 열기, 보통·굵게."""
 
 import importlib
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -175,6 +176,7 @@ def test_app_mutex_is_visible_to_other_processes(monkeypatch):
     from kotonoha import desktop
 
     monkeypatch.setattr(desktop, "_mutex", None)
+    monkeypatch.setattr(desktop, "APP_MUTEX", f"Kotonoha.Test.{os.getpid()}")  # 같은 프로세스의 다른 시험이 main()으로 이미 쥐었을 수 있다
     k32 = ctypes.windll.kernel32
     assert not k32.OpenMutexW(0x00100000, False, desktop.APP_MUTEX)  # SYNCHRONIZE
     desktop.hold_app_mutex()
