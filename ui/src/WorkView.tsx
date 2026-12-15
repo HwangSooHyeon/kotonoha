@@ -11,6 +11,7 @@ import { phrase } from "./phrase";
 const M = msgs({
   ko: {
     viewResults: "결과 보기",
+    awake: "번역하는 동안에는 컴퓨터가 잠자기에 들지 않아요. 다만 노트북 덮개를 닫으면 잠들어 번역이 멈추니 열어 두세요.",
     approveTitle: "시험 번역을 승인하고 나머지를 번역해요",
     continue: "계속 번역",
     reveal: "번역본 위치 열기",
@@ -39,6 +40,7 @@ const M = msgs({
   },
   en: {
     viewResults: "View results",
+    awake: "Your computer won't go to sleep while translating. Closing a laptop's lid still puts it to sleep and stops the translation, so keep it open.",
     approveTitle: "Approve the pilot and translate the rest",
     continue: "Continue translating",
     reveal: "Show in folder (translation)", // 보이는 글(Show in folder)이 읽는 이름 안에 들게 (Voice Control)
@@ -67,6 +69,7 @@ const M = msgs({
   },
   ja: {
     viewResults: "結果を見る",
+    awake: "翻訳中はパソコンがスリープしません。ただし、ノートパソコンのふたを閉じるとスリープして翻訳が止まるので、開けたままにしてください。",
     approveTitle: "試し翻訳を承認して残りを翻訳します",
     continue: "翻訳を続ける",
     reveal: "翻訳版の場所を開く",
@@ -183,6 +186,7 @@ function BundleRow({ b, onView }: { b: BundleItem; onView: (job: Job) => void })
                     </span>
                   </div>
                   {job.status !== "done" && !needsPilotReview(job) && <Progress value={job.fraction} status={job.status} />}
+                  {job.status === "running" && <div className="muted small">{m.awake}</div>}
                 </div>
                 <JobActions job={job} onView={() => onView(job)} labeled />
               </div>
