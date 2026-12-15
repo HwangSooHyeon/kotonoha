@@ -95,10 +95,14 @@ jobs:
           $running = Start-Process -FilePath "$app\Kotonoha.exe" -PassThru
           Start-Sleep -Seconds 10
           if ($running.HasExited) { Write-Error "app did not stay open"; exit 1 }
-          $p = Start-Process -FilePath "$app\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait -PassThru
+          $p = Start-Process -FilePath "$app\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES',"/LOG=$PWD\uninstall.log" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Write-Error "uninstall failed"; exit 1 }
           foreach ($i in 1..30) { if (-not (Test-Path $app)) { break }; Start-Sleep -Seconds 1 }
-          if (Test-Path $app) { Get-ChildItem -Recurse $app | Select-Object -First 20 FullName; Write-Error "install folder left behind"; exit 1 }
+          if (Test-Path $app) {
+            Select-String -Path uninstall.log -Pattern 'Failed|Removed all|running|mutex' | ForEach-Object { $_.Line }
+            Get-ChildItem -Force -Recurse $app | Select-Object -First 20 | ForEach-Object { $_.FullName }
+            Write-Error "install folder left behind"; exit 1
+          }
           # 조용한 제거는 서재·모델을 지우지 않는다 (지우기는 첫 화면의 체크박스로만)
           if (-not (Test-Path "$env:LOCALAPPDATA\Kotonoha\logs")) { Write-Error "silent uninstall deleted the data folder"; exit 1 }
       - uses: actions/upload-artifact@v7

@@ -140,3 +140,47 @@ def test_the_editor_choice_reaches_the_font_book(tmp_path, monkeypatch):
     seen.clear()
     render(tmp_path / "b", "구급차 도착!!", FakeProvider({"items": []}))
     assert seen and not any(chosen for _, chosen in seen)
+
+
+# ---------- 제거 프로그램 ----------
+ISS = Path(__file__).resolve().parents[1] / "packaging" / "windows" / "kotonoha.iss"
+
+
+def test_uninstaller_looks_for_the_mutex_the_app_holds():
+    from kotonoha import desktop
+
+    assert f"AppMutex = '{desktop.APP_MUTEX}'" in ISS.read_text(encoding="utf-8")
+
+
+def test_uninstaller_deletes_data_only_when_asked_and_never_the_install_folder():
+    iss = ISS.read_text(encoding="utf-8")
+    assert "if not UninstallSilent then" in iss  # 조용한 제거(업데이트·관리 도구)는 묻지도 지우지도 않는다
+    assert "and DeleteData then" in iss
+    assert "DelTree(ExpandConstant('{localappdata}\\Kotonoha')" in iss
+    assert "DelTree(ExpandConstant('{app}" not in iss  # 사용자가 고른 설치 폴더를 통째로 지우지 않는다
+
+
+def test_app_mutex_is_only_held_on_windows(monkeypatch):
+    from kotonoha import desktop
+
+    monkeypatch.setattr(desktop, "_mutex", None)
+    desktop.hold_app_mutex(platform="darwin")
+    assert desktop._mutex is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows 뮤텍스")
+def test_app_mutex_is_visible_to_other_processes(monkeypatch):
+    import ctypes
+
+    from kotonoha import desktop
+
+    monkeypatch.setattr(desktop, "_mutex", None)
+    k32 = ctypes.windll.kernel32
+    assert not k32.OpenMutexW(0x00100000, False, desktop.APP_MUTEX)  # SYNCHRONIZE
+    desktop.hold_app_mutex()
+    try:
+        h = k32.OpenMutexW(0x00100000, False, desktop.APP_MUTEX)
+        assert h
+        k32.CloseHandle(h)
+    finally:
+        k32.CloseHandle(desktop._mutex)

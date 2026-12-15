@@ -270,6 +270,21 @@ def _win_front() -> None:
         user32.SetForegroundWindow(hwnd)
 
 
+APP_MUTEX = "Kotonoha.App"  # packaging/windows/kotonoha.iss의 제거 프로그램이 이 이름으로 앱이 켜져 있는지 본다
+_mutex = None  # 프로세스가 끝날 때까지 쥐고 있는다 (끝나면 Windows가 놓는다)
+
+
+def hold_app_mutex(platform: str = sys.platform) -> None:
+    """Windows: 켜져 있다는 표시. 켜진 채로 제거하면 잠긴 파일이 남으므로 제거 프로그램이 먼저 닫는다."""
+    global _mutex
+    if platform != "win32" or _mutex is not None:
+        return
+    import ctypes
+
+    with suppress(Exception):
+        _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, APP_MUTEX)
+
+
 def open_paths_when_ready(state: AppState, paths: list[Path], timeout: float = 60) -> None:
     """화면이 알림(SSE)을 받기 시작하면 끌어다 놓은 것과 같은 알림을 보낸다."""
 
@@ -415,6 +430,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("paths", nargs="*", type=Path, help="열면서 가져올 zip·CBZ·폴더")
     a = ap.parse_args(argv)
     self_test = a.self_test or a.self_test_ui or a.self_test_drop is not None
+    hold_app_mutex()
     if sys.platform.startswith("linux"):  # 시스템 프로그램이 묶은 라이브러리를 쓰지 않게, 시스템 GTK·WebKitGTK를 쓰게 (linux.py)
         from . import linux
 
