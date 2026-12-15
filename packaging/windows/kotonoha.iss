@@ -92,12 +92,12 @@ japanese.AppStillRunning=Kotonoha を終了できませんでした。ご自身�
 
 [Code]
 const
-  AppMutex = 'Kotonoha.App';  { desktop.py의 APP_MUTEX와 같은 이름 }
+  AppMutex = 'Kotonoha.App';  // desktop.py의 APP_MUTEX와 같은 이름
 
 var
   DeleteData: Boolean;
 
-{ 앱이 켜져 있으면 (창 없이 남은 프로세스 포함) 묻고 닫는다. 켜진 채로 지우면 잠긴 파일이 남는다. }
+// 앱이 켜져 있으면 (창 없이 남은 프로세스 포함) 묻고 닫는다. 켜진 채로 지우면 잠긴 파일이 남는다.
 function CloseRunningApp(): Boolean;
 var
   Code, I: Integer;
@@ -119,7 +119,7 @@ begin
   Result := False;
 end;
 
-{ 첫 화면: 서재·모델도 지울지 체크박스로 묻는다. 취소하면 False. }
+// 첫 화면: 서재·모델도 지울지 체크박스로 묻는다. 취소하면 False.
 function AskDeleteData(): Boolean;
 var
   Form: TSetupForm;
@@ -128,7 +128,7 @@ var
   OK, Cancel: TNewButton;
 begin
 #if Ver >= EncodeVer(6, 6, 0)
-  Form := CreateCustomForm(440, 150, False, True);  { 6.6부터 크기를 DPI에 맞춰 스스로 늘린다 }
+  Form := CreateCustomForm(440, 150, False, True);  // 6.6부터 크기를 DPI에 맞춰 스스로 늘린다
 #else
   Form := CreateCustomForm();
   Form.ClientWidth := ScaleX(440);
@@ -198,5 +198,5 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if (CurUninstallStep = usPostUninstall) and DeleteData then
-    DelTree(ExpandConstant('{localappdata}\Kotonoha'), True, True, True);  { 설치 폴더({localappdata}\Programs\Kotonoha)와 다르다 }
+    DelTree(ExpandConstant('{localappdata}\Kotonoha'), True, True, True);  // 설치 폴더({localappdata}\Programs\Kotonoha)와 다르다
 end;
