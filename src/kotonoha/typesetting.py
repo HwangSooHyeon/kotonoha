@@ -132,11 +132,19 @@ class FontBook:
     weights: dict[str, list[FontChain]] = field(default_factory=dict)
     contrast: float = 1.0  # 굵기 대비: 원문 굵기 비를 이만큼 제곱한다 (1이면 원문 그대로, 크면 가는 것은 더 가늘게 굵은 것은 더 굵게)
 
-    def chain(self, role: str, weight: float | None = None) -> FontChain:
+    def chain(self, role: str, weight: float | None = None, chosen: bool = False) -> FontChain:
         """weight: 원문 획 굵기 ÷ 보통 대사의 획 굵기. 기본 굵기의 획에 이 값을 곱한 굵기에
-        가장 가까운 것을 고른다 (원문이 가늘면 가늘게, 굵으면 굵게)."""
+        가장 가까운 것을 고른다 (원문이 가늘면 가늘게, 굵으면 굵게).
+        chosen: 사람이 편집에서 보통·굵게를 골랐다. 보통은 기본 굵기, 굵게는 그보다 한 단계 굵은 것
+        (한국어: 본명조 Bold → 본고딕 Bold). 두 역할이 같은 글꼴이면 골라도 바뀌지 않았다 (Windows QA 2026-12-14)."""
         base = self.roles.get(role) or self.roles["dialogue"]
         family = self.weights.get("dialogue") if role in ("dialogue", "shout") else None
+        if chosen and family and role == "shout":
+            normal = face_stroke(self.roles["dialogue"].faces[0])
+            heavier = [c for c in family if face_stroke(c.faces[0]) > normal * 1.05]
+            return min(heavier, key=lambda c: face_stroke(c.faces[0])) if heavier else base
+        if chosen:
+            return base
         if weight is None or not family:
             return base
         # 원문 굵기를 잴 수 있으면 어조(외침)가 아니라 잰 굵기를 따른다: AI는 "!!"만 있어도 외침으로 본다
@@ -662,6 +670,7 @@ class Placement:
     target: int | None = None  # 원문 글자 크기를 따른 최대 크기 (없으면 페이지 기본 최대)
     stroke_ratio: float = 0.09  # 테두리 두께 = 글자 크기 × 이 값
     weight: float | None = None  # 원문 획 굵기 ÷ 보통 대사의 획 굵기 (FontBook.chain)
+    role_chosen: bool = False  # 사람이 편집에서 보통·굵게를 골랐다 (FontBook.chain)
 
     def area(self) -> Area:
         return self.shape if self.shape is not None else as_area(self.ellipse)
@@ -762,7 +771,7 @@ def _typeset(image: np.ndarray, placements: list[Placement], fonts: FontBook, si
 
     fits = {}
     for p in placements:
-        chain = fonts.chain(p.role, p.weight)
+        chain = fonts.chain(p.role, p.weight, p.role_chosen)
         fits[p.region_id] = _at(p, chain, p.size) if p.size else _fit(p, chain, cap(p), min_size)
         if fits[p.region_id] is None and p.size and p.refit:
             fits[p.region_id] = _fit(p, chain, cap(p), min_size)
@@ -774,7 +783,7 @@ def _typeset(image: np.ndarray, placements: list[Placement], fonts: FontBook, si
     out = image.copy()
     res = TypesetResult(np.empty(0))
     for p in placements:
-        chain = fonts.chain(p.role, p.weight)
+        chain = fonts.chain(p.role, p.weight, p.role_chosen)
         own = fits[p.region_id]
         if p.size or p.target or not p.page_size:
             lay = own

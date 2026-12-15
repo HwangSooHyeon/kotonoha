@@ -18,6 +18,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from ..console import NO_WINDOW
 from .provider import AuthRequired, BadOutput, Block, Completion, LimitReached, Refused, Transient
 
 ISOLATION = [
@@ -92,6 +93,7 @@ class ClaudeCodeCLI:
                     text=True,
                     encoding="utf-8",
                     timeout=self.timeout,
+                    **NO_WINDOW,
                 )
             except subprocess.TimeoutExpired as e:
                 raise Transient(f"claude timed out after {self.timeout}s") from e
