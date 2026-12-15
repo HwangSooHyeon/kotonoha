@@ -91,6 +91,7 @@ from .library import (
 from .library import Brush as BrushRec
 from .typesetting import (
     SOURCE_SIZE_MAX,
+    Area,
     Ellipse,
     FontBook,
     Placement,
@@ -1084,7 +1085,7 @@ def clean_key(replaced: list[RegionRec], brush: BrushRec | None, whole: dict[int
     return hashlib.sha1(json.dumps(data).encode()).hexdigest()
 
 
-NOTE_SIZE = 1.6  # 배경 글자 주석의 최대 크기 = 최소 글자 크기 × 이 값
+NOTE_SIZE = 0.75  # 배경 글자 주석의 최대 크기 = 페이지 기본 최대 크기 × 이 값 (QA 2026-12-14: 최소 × 1.6은 간판 번역이 안 보였다)
 SFX_STROKE = 0.16  # 효과음 덧쓰기의 흰 테두리 두께 (글자 크기 비)
 SFX_BUBBLE_PAD = 0.03  # 말풍선 안 효과음의 여백 (대사의 절반: 효과음은 말풍선을 거의 채운다)
 
@@ -1201,11 +1202,17 @@ def sfx_target(det: DetectedRegion, image_shape, min_size: int) -> int:
     return max(source_target(det, image_shape, min_size) or 0, round(min(x1 - x0, y1 - y0) * 0.7), min_size)
 
 
+def note_size(image_shape) -> int:
+    """배경 글자 주석의 최대 크기."""
+    max_size, min_size = default_sizes(image_shape)
+    return max(min_size, round(max_size * NOTE_SIZE))
+
+
 def note_ellipse(box: Box, image_shape, image: np.ndarray | None = None, avoid: list[Box] = ()) -> Ellipse:
     """주석 자리 (product-decisions "식자": 원문 옆 빈 쪽에 작은 글씨와 흰 테두리로).
     원문 아래·위·오른쪽·왼쪽 가운데, 페이지 안에 들어가고 다른 글자와 겹치지 않으며 바탕이 가장 고른 쪽.
     이미지를 주지 않으면 아래."""
-    min_size = default_sizes(image_shape)[1]
+    min_size = note_size(image_shape)
     x0, y0, x1, y1 = box
     rx, ry = max(x1 - x0, min_size * 6) / 2, min_size * 1.6
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
@@ -1225,6 +1232,67 @@ def note_ellipse(box: Box, image_shape, image: np.ndarray | None = None, avoid: 
         if best is None or score < best[0]:
             best = (score, ex, ey)
     return (best[1], best[2], rx, ry) if best else (*cands[0], rx, ry)
+
+
+FREE_WIDTH = 0.75  # 말풍선 밖 세로쓰기 원문을 가로로 눕힐 때 쓸 폭 = 원문 높이 × 이 값 (원문 폭보다 좁게는 잡지 않는다)
+FREE_STROKE = 0.12  # 말풍선 밖 글자의 테두리 두께 (원문에 테두리가 없을 때: 그림 위에서도 읽히게)
+BORDER_DARK = 70  # 칸 테두리(검은 선)나 검은 칸 사이로 보는 밝기
+BORDER_SHARE = 0.9  # 한 줄(열)에서 이만큼이 어두우면 칸 경계로 본다
+
+
+def contrast(ink) -> tuple[int, int, int]:
+    """글자 색과 대비되는 테두리 색: 어두운 글자면 흰색, 밝은 글자면 검은색."""
+    r, g, b = (ink or (0, 0, 0))[:3]
+    return (0, 0, 0) if 0.299 * r + 0.587 * g + 0.114 * b > 140 else (255, 255, 255)
+
+
+def scene_bounds(image: np.ndarray, box: Box) -> tuple[int, int, int, int]:
+    """원문 글자가 든 칸(장면)의 경계: 글자 상자에서 바깥쪽으로 가며 처음 만나는 칸 테두리(가로·세로로 거의 다 어두운 선).
+    테두리 없이 페이지 끝까지 그린 칸이면 페이지 끝이다."""
+    gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY) if image.ndim == 3 else image
+    h, w = gray.shape
+    x0, y0, x1, y1 = (min(max(round(v), 0), lim) for v, lim in zip(box, (w, h, w, h), strict=True))
+    dark = gray < BORDER_DARK
+    rows = dark[:, x0:x1].mean(axis=1) if x1 > x0 else np.zeros(h)
+    cols = dark[y0:y1, :].mean(axis=0) if y1 > y0 else np.zeros(w)
+    top = next((y + 1 for y in range(y0 - 1, -1, -1) if rows[y] >= BORDER_SHARE), 0)
+    bottom = next((y for y in range(y1, h) if rows[y] >= BORDER_SHARE), h)
+    left = next((x + 1 for x in range(x0 - 1, -1, -1) if cols[x] >= BORDER_SHARE), 0)
+    right = next((x for x in range(x1, w) if cols[x] >= BORDER_SHARE), w)
+    return left, top, right, bottom
+
+
+def free_area(box: Box, image: np.ndarray, avoid: list[Box] = (), margin: float = 0) -> Area:
+    """말풍선 밖 글자(배경 위 내레이션·독백)를 넣을 직사각형 (QA 2026-12-14: 원문 상자로 만든 타원이 페이지·칸 밖으로 나갔다).
+
+    세로쓰기 원문(세로로 긴 상자)은 가로로 눕혀 원문 높이의 FREE_WIDTH만큼 폭을 쓰고, 원문 첫 글자 높이(위)에서 시작한다.
+    그 직사각형을 원문이 든 칸 안(여백 margin)으로 옮기고, 넘치는 쪽은 자른다. 옆의 다른 글자·말풍선(avoid)과는
+    겹치지 않게 그쪽 변을 당긴다."""
+    x0, y0, x1, y1 = box
+    bw, bh = x1 - x0, y1 - y0
+    sx0, sy0, sx1, sy1 = scene_bounds(image, box)
+    sx0, sy0, sx1, sy1 = sx0 + margin, sy0 + margin, sx1 - margin, sy1 - margin
+    cx = (x0 + x1) / 2
+    if bh > bw:  # 세로쓰기: 위에서 시작
+        width, top, height = max(bw, bh * FREE_WIDTH), y0, bh
+    else:
+        width, height = bw, max(bh, bw * 0.4)
+        top = (y0 + y1) / 2 - height / 2
+    left = cx - width / 2
+    left = min(max(left, sx0), sx1 - width)  # 칸 안으로 옮긴다
+    top = min(max(top, sy0), sy1 - height)
+    right, bottom = min(left + width, sx1), min(top + height, sy1)
+    left, top = max(left, sx0), max(top, sy0)
+    for a in avoid:  # 옆 글자·말풍선 쪽 변을 당긴다 (원문 상자와 겹치는 것은 원문 자신이나 그 안의 것)
+        if a[3] <= top or a[1] >= bottom or _overlap(a, box) > 0:
+            continue
+        if a[2] <= x0 + bw * 0.5 and a[2] > left:
+            left = min(a[2] + margin, x0)
+        elif a[0] >= x1 - bw * 0.5 and a[0] < right:
+            right = max(a[0] - margin, x1)
+    left, top, right, bottom = (round(v) for v in (left, top, right, bottom))
+    mask = np.ones((max(1, bottom - top), max(1, right - left)), bool)
+    return Area(left, top, mask, (left + right) / 2, (top + bottom) / 2)
 
 
 def _overlap(a: Box, b: Box) -> float:
@@ -1316,14 +1384,23 @@ def render_page(
                 placements.append(sfx_placement(ri.id, res, det, st, target, img.shape, min_size, bubble=image))
                 continue
             role = st.role or ("shout" if res.tone == "shout" else "dialogue")
-            shape = None if st.box or det.bubble_box is None else bubble_area(image, det.box, det.bubble_box)
+            free = not st.box and not in_bubble(det.box, det.bubble_box)
+            if st.box:
+                shape = None
+            elif free:  # 말풍선 밖: 칸 안의 직사각형에 (테두리 없는 원문이면 흰 테두리를 두른다)
+                shape = free_area(det.box, img, [d.box for d in regions if d is not det]
+                                  + [d.bubble_box for d in regions if d is not det and d.bubble_box], min_size)
+            else:
+                shape = bubble_area(image, det.box, det.bubble_box)
+            stroke = rc.stroke if rc.stroke is not None or not free else contrast(rc.ink)
             placements.append(Placement(ri.id, res.translation, placement("replace", det.box, det.bubble_box, st.box,
                                                                           img.shape),
-                                        rc.ink, rc.stroke, role, st.size or st.pinned or None, page_size=not st.size, refit=not st.size,
+                                        rc.ink, stroke, role, st.size or st.pinned or None, page_size=not st.size, refit=not st.size,
                                         lang=target, units=res.segments or None, vertical=vertical, shape=shape,
                                         target=None if st.box else source_target(det, img.shape, min_size),
                                         weight=None if st.role else weights.get(id(det)),
-                                        role_chosen=bool(st.role)))
+                                        role_chosen=bool(st.role),
+                                        **({"stroke_ratio": FREE_STROKE} if free and rc.stroke is None else {})))
         first = typeset(image, placements, book, (max_size, min_size))
         # 넘치거나, 좁은 말풍선에서 원문 크기보다 많이 작아진 대사: 더 짧은 번역을 한 번에 받는다 (제품 결정 "좁은 말풍선").
         # 말투·이름을 지켰고 (좁은 말풍선은) 충분히 커질 때만 쓴다. 지난번 크기로 다시 그릴 때는 다시 묻지 않는다.
@@ -1364,7 +1441,7 @@ def render_page(
                                    (0, 0, 0), (255, 255, 255), st.role or "annotation", st.size or st.pinned or None,
                                    page_size=not st.size, refit=not st.size, lang=target, units=res.segments or None,
                                    role_chosen=bool(st.role)))
-        for group, sizes in ((overlays, (max_size, min_size)), (notes, (round(min_size * NOTE_SIZE), min_size))):
+        for group, sizes in ((overlays, (max_size, min_size)), (notes, (note_size(img.shape), min_size))):
             if group:
                 ann = typeset(image, group, book, sizes, force=True)
                 typesets.append(ann)
