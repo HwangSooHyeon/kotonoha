@@ -12,13 +12,14 @@ from kotonoha import console
 
 # ---------- 콘솔 창 ----------
 def test_console_programs_start_without_a_window_on_windows(monkeypatch):
-    monkeypatch.setattr(sys, "platform", "win32")
     try:
+        monkeypatch.setattr(sys, "platform", "win32")
         assert importlib.reload(console).NO_WINDOW == {"creationflags": 0x08000000}  # CREATE_NO_WINDOW
+        monkeypatch.setattr(sys, "platform", "darwin")
+        assert importlib.reload(console).NO_WINDOW == {}  # 다른 OS에서는 아무것도 넘기지 않는다
     finally:
         monkeypatch.undo()
         importlib.reload(console)
-    assert console.NO_WINDOW == {}  # 다른 OS에서는 아무것도 넘기지 않는다
 
 
 @pytest.fixture
