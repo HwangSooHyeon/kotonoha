@@ -91,8 +91,16 @@ jobs:
           Get-Content installed.json
           if ($p.ExitCode -ne 0) { exit 1 }
           if (-not (Select-String -Path installed.json -Pattern '"installed": true' -Quiet)) { Write-Error "not seen as installed"; exit 1 }
+          # QA(12-14): 앱이 켜진 채 제거하면 잠긴 파일이 남아 "일부 요소를 제거할 수 없음"이 떴다 → 제거 프로그램이 앱을 닫는다
+          $running = Start-Process -FilePath "$app\Kotonoha.exe" -PassThru
+          Start-Sleep -Seconds 10
+          if ($running.HasExited) { Write-Error "app did not stay open"; exit 1 }
           $p = Start-Process -FilePath "$app\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait -PassThru
           if ($p.ExitCode -ne 0) { Write-Error "uninstall failed"; exit 1 }
+          foreach ($i in 1..30) { if (-not (Test-Path $app)) { break }; Start-Sleep -Seconds 1 }
+          if (Test-Path $app) { Get-ChildItem -Recurse $app | Select-Object -First 20 FullName; Write-Error "install folder left behind"; exit 1 }
+          # 조용한 제거는 서재·모델을 지우지 않는다 (지우기는 첫 화면의 체크박스로만)
+          if (-not (Test-Path "$env:LOCALAPPDATA\Kotonoha\logs")) { Write-Error "silent uninstall deleted the data folder"; exit 1 }
       - uses: actions/upload-artifact@v7
         with:
           name: Kotonoha-windows-x64
